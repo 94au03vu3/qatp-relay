@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         股市爆料同學會-輔助工具
 // @namespace    http://tampermonkey.net/
-// @version      3.9.2
+// @version      3.9.3
 // @description  架構躍進版：智慧零點擊Profile路由、Google試算表雲端同步、雙欄拓寬佈局、失焦複製防禦與批次防踩踏
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/watchlist*
@@ -211,7 +211,7 @@ function initMainApp() {
     const ACC_STATE = GM_getValue("cm_acc_state", DEFAULT_ACC_STATE);
 
 
-    // 出廠真理源定錨：v3.9.2 配置
+    // 出廠真理源定錨：v3.9.3 配置
     const DEFAULT_CATEGORIES = [
         {
             catId: 0,
@@ -625,8 +625,11 @@ function initMainApp() {
         if (moduleKey === "stockfindetail") return CONFIG.stockfindetail;
         if (moduleKey === "div_comp") return CONFIG.div_comp;
         if (moduleKey === "dividend") {
-            const wList = CONFIG.white_list.split(',').map(s=>s.trim()).filter(Boolean);
-            const bList = CONFIG.black_list.split(',').map(s=>s.trim()).filter(Boolean);
+            // 8th OBS-D: 白黑名單字串安全轉型保護
+            const safeWhite = String(CONFIG.white_list || "");
+            const safeBlack = String(CONFIG.black_list || "");
+            const wList = safeWhite.split(',').map(s=>s.trim()).filter(Boolean);
+            const bList = safeBlack.split(',').map(s=>s.trim()).filter(Boolean);
             const isETF = code.startsWith('00') || wList.includes(code);
             const isAnnual = bList.includes(code);
             return (isETF && !isAnnual) ? CONFIG.div_etf : CONFIG.div_stock;
@@ -1359,8 +1362,10 @@ function initMainApp() {
                 const kept = [];
                 rows.forEach((cells, idx) => {
                     const isSub = subRows.has(idx);
+                    // 8th OBS-A: 前置存在性守衛 (iCash >= 0 || iStk >= 0)
                     const isEmptyPlaceholder = isSub
                         && (iDate >= 0 && cells[iDate] === '-')
+                        && (iCash >= 0 || iStk >= 0)
                         && (iCash < 0 || parseFloat(cells[iCash]) === 0)
                         && (iStk < 0 || parseFloat(cells[iStk]) === 0)
                         && (iExStk < 0 || cells[iExStk] === '-');
@@ -1465,8 +1470,9 @@ function initMainApp() {
             requiresExpand: false,
             delay: 1000,
             domParserFn: async (doc, limit) => {
+                // BN-BS-DEBT: 擴充為 13 欄 TSV (新增有息負債 4 項)
                 let res = [getMetaHeader(doc, "資產負債表(季表) | 單位: 仟元")];
-                res.push("日期\t現金及約當現金\t應收帳款及票據\t存貨\t流動資產\t固定資產\t總資產\t總負債\t股東權益總額");
+                res.push("日期\t現金及約當現金\t應收帳款及票據\t存貨\t流動資產\t固定資產\t總資產\t短期借款\t應付短期票券\t一年內到期長期負債\t長期負債\t總負債\t股東權益總額");
 
 
                 const radioGroup = doc.querySelector('.balanceSheet__nav .cm-radioGroup__wrapper');
@@ -1538,6 +1544,10 @@ function initMainApp() {
                             curAsset: (aCurIdx !== -1 && r[aCurIdx]) ? r[aCurIdx] : "-",
                             fixAsset: (aFixIdx !== -1 && r[aFixIdx]) ? r[aFixIdx] : "-",
                             totalAsset: (aTotalIdx !== -1 && r[aTotalIdx]) ? r[aTotalIdx] : "-",
+                            shortBorrow: "-",
+                            shortNotes: "-",
+                            oneYearLongDebt: "-",
+                            longDebt: "-",
                             totalDebt: "-",
                             equity: "-"
                         });
@@ -1547,11 +1557,21 @@ function initMainApp() {
 
                 const dHeaders = debtData.headers;
                 const dDateIdx = dHeaders.findIndex(t => t.includes("日期") || t.includes("季度"));
+                const dShortIdx = dHeaders.findIndex(t => t.includes("短期借款"));
+                const dNotesIdx = dHeaders.findIndex(t => t.includes("短期票券") || t.includes("商業本票"));
+                const dOneYearIdx = dHeaders.findIndex(t => t.includes("一年內到期"));
+                let dLongIdx = dHeaders.findIndex(t => t === "長期負債");
+                if (dLongIdx === -1) dLongIdx = dHeaders.findIndex(t => t.includes("長期負債") && !t.includes("一年內"));
                 const dTotalIdx = dHeaders.findIndex(t => t.includes("總負債") || t.includes("負債總計"));
                 debtData.rows.forEach(r => {
                     const date = r[dDateIdx !== -1 ? dDateIdx : 0];
                     if (mergedMap.has(date)) {
-                        mergedMap.get(date).totalDebt = (dTotalIdx !== -1 && r[dTotalIdx]) ? r[dTotalIdx] : "-";
+                        const entry = mergedMap.get(date);
+                        entry.shortBorrow = (dShortIdx !== -1 && r[dShortIdx]) ? r[dShortIdx] : "-";
+                        entry.shortNotes = (dNotesIdx !== -1 && r[dNotesIdx]) ? r[dNotesIdx] : "-";
+                        entry.oneYearLongDebt = (dOneYearIdx !== -1 && r[dOneYearIdx]) ? r[dOneYearIdx] : "-";
+                        entry.longDebt = (dLongIdx !== -1 && r[dLongIdx]) ? r[dLongIdx] : "-";
+                        entry.totalDebt = (dTotalIdx !== -1 && r[dTotalIdx]) ? r[dTotalIdx] : "-";
                     }
                 });
 
@@ -1568,7 +1588,7 @@ function initMainApp() {
 
 
                 mergedMap.forEach(v => {
-                    res.push(`${v.date}\t${v.cash}\t${v.rec}\t${v.inv}\t${v.curAsset}\t${v.fixAsset}\t${v.totalAsset}\t${v.totalDebt}\t${v.equity}`);
+                    res.push(`${v.date}\t${v.cash}\t${v.rec}\t${v.inv}\t${v.curAsset}\t${v.fixAsset}\t${v.totalAsset}\t${v.shortBorrow}\t${v.shortNotes}\t${v.oneYearLongDebt}\t${v.longDebt}\t${v.totalDebt}\t${v.equity}`);
                 });
 
 
@@ -1755,6 +1775,13 @@ function initMainApp() {
     function executeSinglePageScrape(moduleKey) {
         const mod = MODULE_REGISTRY[moduleKey];
         if (!mod) return;
+
+
+        // 8th OBS-C: 函式最頂部統一清理並重設殘留 singleScrapePoller
+        if (singleScrapePoller) {
+            clearInterval(singleScrapePoller);
+            singleScrapePoller = null;
+        }
         
         const isKlineModule = (moduleKey === "kline" || moduleKey === "market_kline");
 
@@ -1777,8 +1804,6 @@ function initMainApp() {
             const originalScrollY = window.scrollY;
             window.scrollTo({ top: document.body.scrollHeight / 2, behavior: 'smooth' });
             showToast("⏳ 等待 K 線資料載入中...");
-            
-            if (singleScrapePoller) clearInterval(singleScrapePoller);
             
             let checkCount = 0;
             singleScrapePoller = setInterval(() => {
@@ -2039,7 +2064,8 @@ function initMainApp() {
 
 
         const isOpen = drawer.classList.contains('open');
-        const drawerWidth = getDynamicUIParams().drawerW;
+        const uiParams = getDynamicUIParams();
+        const drawerWidth = uiParams.drawerW;
 
 
         let rawLeft = parseFloat(panel.style.left);
@@ -2056,7 +2082,13 @@ function initMainApp() {
             GM_setValue(`cm_${side}_open`, true);
         } else {
             if (side === 'left') {
-                const newLeft = currentLeft + drawerWidth;
+                // 6th P3-04: 收合左抽屜時依目標寬度補上視窗右緣上界夾緊保護
+                const rightDrawer = document.getElementById('drawer-right');
+                const rightIsOpen = rightDrawer ? rightDrawer.classList.contains('open') : false;
+                const targetPanelW = uiParams.centerW + (rightIsOpen ? drawerWidth : 0);
+                const rawNewLeft = currentLeft + drawerWidth;
+                const maxLeft = Math.max(0, window.innerWidth - targetPanelW);
+                const newLeft = Math.max(0, Math.min(rawNewLeft, maxLeft));
                 panel.style.left = newLeft + 'px';
             }
             drawer.classList.remove('open');
@@ -2316,7 +2348,7 @@ function initMainApp() {
         panel.innerHTML = `
             <div id="cm-panel-head">
                 <button id="cm-toggle-left" class="cm-toggle-btn">◀ 設定</button>
-                <span>數據助手 v3.9.2</span>
+                <span>數據助手 v3.9.3</span>
                 <button id="cm-toggle-right" class="cm-toggle-btn">參數 ▶</button>
             </div>
 
@@ -2794,7 +2826,10 @@ function initMainApp() {
 
 
         const applyJsonData = (data, isFull = false) => {
-            if (!data || typeof data !== 'object') return;
+            // 6th P3-02 / 8th OBS-G: 拒絕非物件、null 與陣列輸入
+            if (!data || typeof data !== 'object' || Array.isArray(data)) {
+                return { ok: false, errorHandled: false };
+            }
             if (data.limit_div_stock !== undefined) { const val = safeInt(data.limit_div_stock, 7); GM_setValue("limit_div_stock", val); document.getElementById('cfg-div-s').value = val; }
             if (data.limit_div_etf !== undefined) { const val = safeInt(data.limit_div_etf, 24); GM_setValue("limit_div_etf", val); document.getElementById('cfg-div-e').value = val; }
             // P3-03: 字串欄位型別守衛
@@ -2806,8 +2841,9 @@ function initMainApp() {
                 if (data.font_offset !== undefined) { const val = safeInt(data.font_offset, 0); GM_setValue("font_offset", val); document.getElementById('cfg-font').value = val; }
                 if (typeof data.kline_sort === 'string') { const val = data.kline_sort.trim(); GM_setValue("cm_kline_sort", val); document.getElementById('cfg-kline-sort').value = val; }
                 if (typeof data.sync_sheet_url === 'string') { const val = data.sync_sheet_url.trim(); GM_setValue("cm_sync_sheet_url", val); if (document.getElementById('cfg-sync-sheet-url')) document.getElementById('cfg-sync-sheet-url').value = val; }
-                if (data.default_stock_prof !== undefined) { GM_setValue("cm_default_stock_prof", safeInt(data.default_stock_prof, 4)); if (document.getElementById('cfg-def-stock-prof')) document.getElementById('cfg-def-stock-prof').value = data.default_stock_prof; }
-                if (data.default_etf_prof !== undefined) { GM_setValue("cm_default_etf_prof", safeInt(data.default_etf_prof, 10)); if (document.getElementById('cfg-def-etf-prof')) document.getElementById('cfg-def-etf-prof').value = data.default_etf_prof; }
+                // 6th P3-03: default_stock_prof / default_etf_prof 下拉框回寫統一採 safeInt 轉換後整數
+                if (data.default_stock_prof !== undefined) { const val = safeInt(data.default_stock_prof, 4); GM_setValue("cm_default_stock_prof", val); if (document.getElementById('cfg-def-stock-prof')) document.getElementById('cfg-def-stock-prof').value = val; }
+                if (data.default_etf_prof !== undefined) { const val = safeInt(data.default_etf_prof, 10); GM_setValue("cm_default_etf_prof", val); if (document.getElementById('cfg-def-etf-prof')) document.getElementById('cfg-def-etf-prof').value = val; }
                 if (data.limit_eps !== undefined) { const val = safeInt(data.limit_eps, 12); GM_setValue("limit_eps", val); document.getElementById('cfg-eps').value = val; }
                 if (data.limit_rev !== undefined) { const val = safeInt(data.limit_rev, 12); GM_setValue("limit_rev", val); document.getElementById('cfg-rev').value = val; }
                 if (data.limit_income !== undefined) { const val = safeInt(data.limit_income, 8); GM_setValue("limit_income", val); if (document.getElementById('cfg-income')) document.getElementById('cfg-income').value = val; }
@@ -2839,22 +2875,56 @@ function initMainApp() {
                     } else {
                         console.warn("CM Scraper: 匯入之 categories 結構異常，已略過分類還原");
                         showToast("⚠️ 分類群組結構異常，已略過分類還原", "error");
+                        return { ok: false, errorHandled: true };
                     }
                 }
             }
+            return { ok: true, errorHandled: false };
         };
 
 
         document.getElementById('cm-btn-exp-sh').onclick = () => { const str = JSON.stringify(getSharedJson(), null, 2); document.getElementById('cm-json-io-shared').value = str; showToast("✅ 共用設定已匯出"); };
         document.getElementById('cm-btn-exp-cp-sh').onclick = () => { const str = JSON.stringify(getSharedJson(), null, 2); document.getElementById('cm-json-io-shared').value = str; GM_setClipboard(str); showToast("✅ 共用設定已匯出並複製"); };
-        document.getElementById('cm-btn-imp-sh').onclick = () => { try { const str = document.getElementById('cm-json-io-shared').value; if(!str) return showToast("⚠️ 請先貼上 JSON"); applyJsonData(JSON.parse(str), false); showToast("✅ 匯入成功"); } catch(e) { showToast("⚠️ 格式錯誤"); } };
-        document.getElementById('cm-btn-imp-ap-sh').onclick = () => { try { const str = document.getElementById('cm-json-io-shared').value; if(!str) return showToast("⚠️ 請先貼上 JSON"); applyJsonData(JSON.parse(str), false); setTimeout(()=>location.reload(), 500); } catch(e) { showToast("⚠️ 格式錯誤"); } };
+        document.getElementById('cm-btn-imp-sh').onclick = () => {
+            try {
+                const str = document.getElementById('cm-json-io-shared').value;
+                if(!str) return showToast("⚠️ 請先貼上 JSON");
+                const res = applyJsonData(JSON.parse(str), false);
+                if (res && res.ok) showToast("✅ 匯入成功");
+                else if (!res || !res.errorHandled) showToast("⚠️ 格式錯誤");
+            } catch(e) { showToast("⚠️ 格式錯誤"); }
+        };
+        document.getElementById('cm-btn-imp-ap-sh').onclick = () => {
+            try {
+                const str = document.getElementById('cm-json-io-shared').value;
+                if(!str) return showToast("⚠️ 請先貼上 JSON");
+                const res = applyJsonData(JSON.parse(str), false);
+                if (res && res.ok) setTimeout(()=>location.reload(), 500);
+                else if (!res || !res.errorHandled) showToast("⚠️ 格式錯誤");
+            } catch(e) { showToast("⚠️ 格式錯誤"); }
+        };
 
 
         document.getElementById('cm-btn-exp-fl').onclick = () => { const str = JSON.stringify(getFullJson(), null, 2); document.getElementById('cm-json-io-full').value = str; showToast("✅ 完整設定已匯出"); };
         document.getElementById('cm-btn-exp-cp-fl').onclick = () => { const str = JSON.stringify(getFullJson(), null, 2); document.getElementById('cm-json-io-full').value = str; GM_setClipboard(str); showToast("✅ 完整設定已匯出並複製"); };
-        document.getElementById('cm-btn-imp-fl').onclick = () => { try { const str = document.getElementById('cm-json-io-full').value; if(!str) return showToast("⚠️ 請先貼上 JSON"); applyJsonData(JSON.parse(str), true); showToast("✅ 匯入成功"); } catch(e) { showToast("⚠️ 格式錯誤"); } };
-        document.getElementById('cm-btn-imp-ap-fl').onclick = () => { try { const str = document.getElementById('cm-json-io-full').value; if(!str) return showToast("⚠️ 請先貼上 JSON"); applyJsonData(JSON.parse(str), true); setTimeout(()=>location.reload(), 500); } catch(e) { showToast("⚠️ 格式錯誤"); } };
+        document.getElementById('cm-btn-imp-fl').onclick = () => {
+            try {
+                const str = document.getElementById('cm-json-io-full').value;
+                if(!str) return showToast("⚠️ 請先貼上 JSON");
+                const res = applyJsonData(JSON.parse(str), true);
+                if (res && res.ok) showToast("✅ 匯入成功");
+                else if (!res || !res.errorHandled) showToast("⚠️ 格式錯誤");
+            } catch(e) { showToast("⚠️ 格式錯誤"); }
+        };
+        document.getElementById('cm-btn-imp-ap-fl').onclick = () => {
+            try {
+                const str = document.getElementById('cm-json-io-full').value;
+                if(!str) return showToast("⚠️ 請先貼上 JSON");
+                const res = applyJsonData(JSON.parse(str), true);
+                if (res && res.ok) setTimeout(()=>location.reload(), 500);
+                else if (!res || !res.errorHandled) showToast("⚠️ 格式錯誤");
+            } catch(e) { showToast("⚠️ 格式錯誤"); }
+        };
     }
 
 
