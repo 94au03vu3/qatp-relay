@@ -85,220 +85,256 @@
    
 ---
 
-# 【貳、 QA 測試驗證任務書 (QATP)】
+## 【貳、 QA 測試驗證任務書 (QATP)】
 
-> 🔒 **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`1.0.7` ｜ **2. 目標語系**：`JavaScript (Userscript / DOM / ES2020+)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> **表頭規格預設值顯式定錨**：  
+> **1. 目標版本號**：`1.2.0` ｜ **2. 目標語系**：`JavaScript (Userscript / Track 1)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
 
-> 🔒 **QP-02🚀 QATP 預判標籤總則與安全港閉環（引用前綴 v1.9.5-final【邊界 3】）**：  
-> ① QA 與仲裁階段判定 `[FAIL]`（阻斷簽核）之允許集合，**嚴格限縮於三類：P0 嚴重架構缺陷、P1 架構安全缺陷、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）**。  
-> ② **🛡️ 嚴格落實非失真安全港**：  
->    - 輔助性讓步延遲（如等待 Overlay 選單動畫或按鈕狀態渲染之短暫 `setTimeout`）未列入主矩陣者（**惟代碼本體欠缺必要讓步或輪詢無上限造成死循環者，不適用安全港，恒屬 P0 阻斷**）；  
->    - 反向驗證清單中標記 `[N/A]` 且附帶合理跨軌無涉自述者（**惟該指標若為 Zero-Meltdown、救援入口存活、資料完整性等不可豁免門禁之最後驗證依據，不得入港，應列 🟡 提請補證**）；  
->    - 非實質語義差異之區域變數命名或排版微瑕；  
->    👉 以上項目**嚴禁預判或終判為 `[FAIL]`**，一律列為 P3 工單衛生觀察項。
+> **QATP 預判標籤總則與安全港閉環**：  
+> ① 預判 `[FAIL]`（阻斷簽核）之允許集合限縮於：**P0 工安級缺陷、P1 架構安全級缺陷、法定契約項（功能虛報、數據造假、頭部版本號未宣告或未遞增）**。  
+> ② **非失真安全港**：輔助性讓步延遲未列入主矩陣者（非造成死循環或 CPU 飆高之欠缺讓步）、跨軌無涉且附帶合理無涉說明之 `[N/A]` 項目（非 Zero-Meltdown、救援入口存活、資料完整性門禁之最後依據）、或單純非實質命名微瑕，一律不得預判 `[FAIL]`，僅列為 P3 觀察項。
 
 ---
 
 ### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，凡發現異常須附 4 要素記錄於【3.3.1】：
-* **0.1 【外部請求、剪貼簿與 DOM 注入安全排查】**：查核 Google Sheets 同步請求（`fetch` / `GM_xmlhttpRequest`）是否僅限於指定白名單端點；查核全份代碼是否 100% 免疫 `innerHTML` / `outerHTML` / `insertAdjacentHTML` 與 `eval()`；查核 `@name` / 標題字串寫入剪貼簿與 `input` 時是否具備 Trusted Types 安全性。
-* **0.2 【字串與正則邊界吞噬排查】**：逐一複掃 `extractScriptMeta()`、`isUiNoiseLine()`、`DEFAULT_CONFIG`（`primaryRegex`、`fallbackRegex`、`cleanRegex`）及 `extractTitleFromText()` 內建 `verCheckRegex`，確認無 `.*`/`.*?` 與 `s` 旗標共構、無空交替分支 `(?:|...)`、且無裸露無界 `\s*` 跨行吞噬風險（注意：`DEFAULT_CONFIG` 內之正則字面量 `\n`、`\\s` 為合法 JS 轉義序列，嚴禁誤判）。
-* **0.3 【非同步資源競爭、死鎖、狀態殘留與定時器洩漏排查】**：查核 `isRunningPipeline` 是否於所有分支與例外情境均透過 `finally` 確保釋放；查核 Tier 1 選單未命中時是否關閉 `.cdk-overlay-container` 避免阻塞頁面；查核 Tier 2 開啟 `textarea` 後是否確實觸發退出且不誤觸頁面頂部標題編輯按鈕；查核 `setInterval(() => injectUI(false), 1500)` 在節點已存在時是否為 O(1) 無重複掛載監聽器。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：從清單外獨立複查前 10 行 `@version      1.0.7`、頂層環境判斷與異常隔離，以及 `GM_registerMenuCommand` 無條件註冊存活能力。
-* **0.5 🛡️ 【災難救援與執行環境能力邊界排查 (Runtime Context Feasibility)】**：查核 `loadConfig()`、`saveConfig()` 與 `resetUiPosition()` 在油猴沙盒（`GM_getValue`/`GM_setValue`）與標準網頁 Context（`localStorage` 降級）下的邊界相容性，確認不會因 `GM_*` 缺失而導致重置與設定讀取拋錯。
+QA 必須於展開測試案例前，依以下五大維度完成獨立白箱排查，並於【3.3.1】附 4 要素回報發現項：
+* **0.1 【URL / 跨網域請求與路徑穿越排查】**：檢查 `openRelayRepoBranch`、`mirrorToGitHubRelay` 及 `fetchLatestRelayHeadSha` 是否對 `owner`、`repo`、`branch` 執行 URL 編碼，檢查 `fileName` 是否排除 `..` 與前導 `/`，並檢查 `a[href*="/raw/"]` 透過 `new URL(..., window.location.origin)` 解析時是否受 `@connect gist.githubusercontent.com` 覆蓋。
+* **0.2 【字串替換與正則邊界吞噬排查】**：檢查 `applyTemplateVariables` 是否全面使用箭頭函式 `() => val` 阻斷 `$` 展開；檢查 `BRANCH_NAME_REGEX` 及 `classifyClipboardText` 內所有正規表示式是否不存在「`.*?` 與 `s` 旗標共構」或「空交替分支」，確認 JS 正則字面量內 `\n` 皆為合法轉義。
+* **0.3 【監聽器生命週期、競態與洩漏排查】**：檢查 `bindElementDrag` 與 `mountDockOrb` 於 `onMouseUp` 是否主動執行 `removeEventListener` 卸載 `blur` 與 `mouseleave`；檢查 `window._qatpResizeAttached`、`window._qatpKeyboardAttached`、`window._qatpMiddleClickAttached` 與 `window._qatpHotkeyConflictWarned` 單例守衛於 Turbo/PJAX 重複呼叫 `init()` 時是否不發生重複綁定。
+* **0.4 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查頭部 `// @version      1.2.0`、元數據閉合、`GM_registerMenuCommand` 守衛與 `init()` `safeExec` 異常隔離，確認載入期 0 未捕獲例外。
+* **0.5 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查設定復位／位置重置相關邏輯及 `GM_*` 呼叫於標準沙盒與無 `GM_*` 頁面環境下是否具備防崩潰守衛（`typeof GM_* === 'function'`），並評估雙 Context 救援指令可行性。
 
 ---
 
-### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
+### 1. 🛡️ 架構妥協與驗收豁免須知 (By-Design Exceptions)
 
-> 🛑 **QP-04🚀 不可豁免鐵律與合法對稱面**：  
-> 載入期崩潰（Zero-Meltdown 違規）、資料靜默損壞或系統級破壞性覆蓋於任何環境均不得列為豁免；非目標情境與刻意妥協之架構邊界，必須於下方兩面並陳，禁止單面引用。
+1. **通用文件放棄剪貼簿自動盲塞（維持人工擺放檔名）**
+   * **說明**：`classifyClipboardText` 刻意僅辨識 QATP、交接檔與生產代碼，不對一般中文或自然語言審查文件進行剪貼簿自動猜測塞入；通用文件須由使用者於 Gist 手動擺放檔名後再以實體 C 或熱鍵推倉。
+   * **對稱面**：若於通用文件場景測試剪貼簿「⚡ 智能裝配」回傳 `TYPE_UNKNOWN` 提示，屬預期性排除；非目標語系（如後端 Python／桌面 AHK 軌）之相關名詞與平台專屬行為不適用於本 Userscript 流程。
+   * **不可豁免鐵律自查**：無衝突（不影響腳本載入存活，亦不造成既有檔案靜默遺失）。
 
-1. **【妥協條目 A】Tier 1 `Copy as markdown` 暫時借用系統剪貼簿**：
-   * **豁免邊界**：執行提取過程中點擊官方 `Copy as markdown` 按鈕會暫時寫入系統剪貼簿（且最終 `applyNewTitle()` 亦會將新標題寫入剪貼簿）；本版依設計不注入 `unsafeWindow` 代理攔截原生 `writeText()`。
-   * **合法對稱面**：若目標瀏覽器拒絕 `navigator.clipboard.readText()` 權限或讀回空值，系統必須平滑降級至 Tier 2 或 Tier 3 完成命名，不得拋出未捕獲錯誤；而當 `readText()` 授權正常時，必須以原生 Markdown 無損內容為優先提取源。
-   * **不可豁免鐵律自查**：無衝突（不影響腳本冷啟動存活，且不造成專案標題資料損壞）。
+2. **離線保底模板降級邊界**
+   * **說明**：當試算表 CSV 連線失敗或未匹配帳號插槽時，`assemblePrompt` 與通用中繼平滑降級至 `'gist & grep'` 或 `buildOfflineFallbackPrompt` 本地規約，不反映試算表線上動態文案屬架構妥協邊界。
+   * **對稱面**：此降級僅於離線、無插槽或試算表缺欄時生效；若本地環境有網路且設定完整時仍跳過雲端模板，則不適用本豁免。
+   * **不可豁免鐵律自查**：無衝突（保障極端環境可用性且產出無未替換佔位符）。
 
-2. **【妥協條目 B】腳本外框前段切片（`14,000` 字元）與純 CLI Python 無標頭特徵不強猜**：
-   * **豁免邊界**：`extractScriptMeta()` 僅掃描前 `14,000` 字元；純 CLI Python 腳本若既無 `# 腳本名稱：` 註解、無 0 縮排頂層模組 Docstring、亦無視窗 `.title()` 呼叫（僅含 `__version__`），外框解析器預期回傳 `null` 並交由一般對話正則或前三行打分兜底處理。
-   * **合法對稱面**：凡符合 JS UserScript（`@name`/`@version`）、AHK（`; 腳本名稱：` / `Gui()`）或 Python（`# 腳本名稱：` / 0 縮排 Docstring / `.title()`）外框規格者，前 `14,000` 字元內必須 100% 精準提取；非上述外框結構之片段交由一般對話管線處理，不視為解析缺陷。
-   * **不可豁免鐵律自查**：無衝突（專為阻斷長腳本第 2,000+ 行正文註解反向劫持標題之防禦設計）。
+3. **空白熱鍵與空白續審關鍵字之停用語意**
+   * **說明**：`generalInitHotkey`、`generalFollowupHotkey`、`smartAssemblyHotkey` 或 `cloudGeneralFollowupKeyword` 刻意設為空字串 `""` 時代表停用對應熱鍵或關閉續審自動複製，不得強制回補預設值。
+   * **對稱面**：僅當上述四項欄位被明確賦予空字串時保留停用狀態；若欄位在 JSON 中缺失或型態非字串，仍須回退 `DEFAULT_CONFIG_V2_1_2` 預設值。
+   * **不可豁免鐵律自查**：無衝突（不阻斷入口存活且防止設定意外覆寫）。
+
+4. **全量繼承 `v1.1.1` 妥協案 1 至 16**
+   * **說明**：包含焦點手勢剪貼簿限制、One-Shot 開新開關、無副檔名 `note`、Git Trees 無 `base_tree` 清場、3 插槽 Fail-Fast 阻斷、編輯態跨頁哨兵解耦與 `handoff` 剪貼簿零污染生死合約。
+   * **對稱面**：`handoff` 與靜默 `general_followup` 推倉完成後剪貼簿維持空白／原內容屬法定預期；非目標語系情境下無瀏覽器 SPA／油猴沙盒差異項目均視為 By-Design。
+   * **不可豁免鐵律自查**：無衝突。
 
 ---
 
 ### 2. 四大維度測試案例清單 (Test Cases)
 
+*(所有代碼位置嚴格採用上下文語意錨點，不依賴脆弱行號)*
+
 #### 🌟 維度一：新功能驗收 (TC-NEW-xx)
 
-* **TC-NEW-01：Tier 1 `Copy as markdown` 原生無損複製成功路徑與 150ms 等待契約**
-  * **測試情境**：啟用 `useNativeCopyEngine: true`，目標模型回覆包含折疊的 `Thoughts` 區塊與長段 JS 代碼。
-  * **操作步驟**：
-    1. 模擬最後一輪 `ms-chat-turn` 含有 `button[aria-label="View more actions"]`。
-    2. 模擬點擊後 `.cdk-overlay-container` 出現 `[role="menuitem"]`（文字為 `Copy as markdown` 或 `複製為 Markdown`）。
-    3. 觸發 `runPipeline()`，驗證等待時序與剪貼簿讀回內容交接至 `extractTitleFromText()`。
-  * **預期結果**：成功點擊選單項、完整等待 `150ms` 後呼叫 `navigator.clipboard.readText()`，取得純淨 Markdown 原文（不含 `Thoughts` 與 UI 按鈕雜訊），並直接回傳不誤觸 Tier 2 或 Tier 3。
-  * **代碼 AST 語意錨點推演**：位於 `fetchLastReplyText 內 緊鄰 if (config.useNativeCopyEngine) 處`，輪詢 `.cdk-overlay-container` 至多 15 次（間隔 `40ms`）命中 `copyItem` 後，執行 `copyItem.click()` 並固定 `await new Promise(r => setTimeout(r, 150))` 再呼叫 `navigator.clipboard.readText()`。
+* **TC-NEW-01：元數據版本號、`@connect` 白名單與實體 A 正名驗證**
+  * **測試情境**：驗證腳本頭部版本宣告、`@connect` 清單擴充及實體 A 第 4 顆按鈕／油猴選單／設定面板正名。
+  * **操作步驟**：1. 檢視元數據區；2. 檢視實體 A DOM 按鈕清單與按鈕文字；3. 檢查 `GM_registerMenuCommand` 註冊項目與設定面板「📑 排版外觀」顯隱核取方塊文字。
+  * **預期結果**：頭部前 10 行含 `// @version      1.2.0` 且包含 `// @connect      gist.githubusercontent.com`；實體 A 維持 5 顆按鈕，第 4 顆顯示 `🌐 手動投送 (Repo)`，選單與設定項同步正名，且關閉 `buttonVisibility.relayClaude` 仍可隱藏該按鈕。
+  * **語意錨點**：腳本頂部元數據 `// @version      1.2.0` 處、`mountToolbar` 內緊鄰 `btnRelay.textContent = '🌐 手動投送 (Repo)'` 處、`openConfigModal` 內緊鄰 `visRelayClaude = makeVisCb` 處。
 
-* **TC-NEW-02：Tier 1 失敗自動退場並無縫降級 Tier 2（Edit `textarea`）與 Tier 3（潔淨 DOM）**
-  * **測試情境**：情境 A — 點擊更多選單後逾時無 `Copy as markdown` 項；情境 B — `navigator.clipboard.readText()` 拋出權限錯誤或回傳空白字串；情境 C — 無 Edit 按鈕時退至 Tier 3 DOM。
-  * **操作步驟**：
-    1. 針對情境 A/B 推演控制流走向與浮層關閉動作。
-    2. 針對情境 B 驗證找到輪次操作區 Edit 按鈕（非頁面頂部 `Edit prompt title and description`），讀出 `textarea.value` 後退出編輯狀態。
-    3. 針對情境 C 驗證 `extractCleanDomText()` 對 `ms-thought-chunk` 與 `.thoughts-container` 的移除動作。
-  * **預期結果**：情境 A 必須點擊 `.cdk-overlay-backdrop` 或派發 `Escape` 關閉浮層；情境 B 讀取 `textarea.value` 後必須點擊 `Cancel`/`取消`/`Stop editing` 或派發 `Escape` 還原唯讀視圖；情境 C 回傳之 `.innerText` 絕對不包含思考過程文字與按鈕字元。
-  * **代碼 AST 語意錨點推演**：位於 `fetchLastReplyText 內 緊鄰 const editBtn = findTurnEditButton(lastTurn) 處` 與 `extractCleanDomText 內 緊鄰 const noiseEls = clone.querySelectorAll 處`；`findTurnEditButton` 明確比對 `TITLE_EDIT_LABEL = 'Edit prompt title and description'` 並排除 `ms-text-chunk, markdown-renderer, ms-thought-chunk, .thoughts-container` 內部按鈕。
+* **TC-NEW-02：實體 C (`#gist-qatp-general-bar`) 渲染、拖曳記憶、開關顯隱與全域重置**
+  * **測試情境**：驗證實體 C 獨立浮動條之渲染佈局、座標持久化、顯隱切換及位置重置連動。
+  * **操作步驟**：1. 確認預設載入後渲染 `#gist-qatp-general-bar` 並含 3 顆按鈕；2. 拖曳實體 C 至新座標並重載頁面驗證位置保留；3. 於設定關閉「啟用通用協作中繼條」儲存驗證移除；4. 重新啟用並點擊「重置所有浮動位置」與油猴重置命令。
+  * **預期結果**：實體 C 座標記憶於 `gist_qatp_general_bar_pos_v1`，拖曳受 `VIEWPORT_MARGIN = 8` 限制；關閉開關即自 DOM 移除；點擊重置後立即歸位至 `DEFAULT_GENERAL_BAR_POSITION` (`top: 340, right: 24`) 經邊界夾取之安全座標。
+  * **語意錨點**：`mountGeneralBar` 內緊鄰 `bar.id = 'gist-qatp-general-bar'` 處、`resetGeneralBarPosition` 函式體、`openConfigModal` 內緊鄰 `btnResetPos.addEventListener` 處。
 
-* **TC-NEW-03：多語系腳本外框解析 — JS Userscript 長腳本防誤觸與版號保護截斷**
-  * **測試情境**：輸入超過 `4,000` 行（約 `180,000` 字元）之 JS Userscript 回覆，其中 `@name` 為超長名稱（62 字元）且 `@version` 為 `1.2.0`，且在檔案第 `20,000` 字元以後的註解內故意包含 `主旨：【錯誤劫持標題】`。
-  * **操作步驟**：
-    1. 設定 `config.parseScriptMeta = true`、`config.maxLength = 60`。
-    2. 傳入上述文本至 `extractTitleFromText()`。
-  * **預期結果**：`extractScriptMeta()` 僅掃描前 `14,000` 字元，成功抽出 `@name` 與 `@version`；檔案後半段註解的 `主旨：【錯誤劫持標題】` 完全不參與匹配；最終輸出長度為 `60` 字元以內且尾端完整保留 ` v1.2.0`（名稱前端自動縮減以讓位給版號）。
-  * **代碼 AST 語意錨點推演**：位於 `extractScriptMeta 內 緊鄰 const head = text.slice(0, 14000) 處` 及 `extractTitleFromText 內 緊鄰 const allowedLen = Math.max(1, max - verSuffix.length) 處`。
+* **TC-NEW-03：實體 C【🔗 開倉確認】動態網址構建與未匹配阻斷**
+  * **測試情境**：驗證【🔗 開倉確認】在已匹配帳號與未匹配帳號 Gist 頁面下之開窗行為與斜線分支編碼。
+  * **操作步驟**：1. 於已配對帳號之 Gist 頁（設定倉庫 `qatp-relay`、分支 `feat/v1.2`），點擊【🔗 開倉確認】；2. 切換至未設定於 `relaySlots` 之他人 Gist 頁再次點擊。
+  * **預期結果**：場景 1 調用 `window.open` 開啟 `https://github.com/{owner}/qatp-relay/tree/feat/v1.2`（斜線不被誤編碼為 `%2F`）；場景 2 彈出黃字警告 Toast 且不開啟新分頁。
+  * **語意錨點**：`openRelayRepoBranch` 內緊鄰 `encodedBranch = branch.split('/').map` 與 `window.open` 處。
 
-* **TC-NEW-04：多語系腳本外框解析 — AHK 與 Python 外框及模板變數替換**
-  * **測試情境**：分別輸入三種合法樣本：(a) AHK v2 含 `; 腳本名稱：檔案總管助手` 與僅含 `Gui("+AlwaysOnTop", "桌面快捷看板")`；(b) Python 含 `__version__ = "2.3.1"` 與 0 縮排頂層 Docstring `"""批次轉檔神器 (內部測試版)"""`；(c) Python 函式內部縮排 Docstring `    """Toast 顯示"""` 搭配 `root.title(f"小工具 v{__version__}")`。
-  * **操作步驟**：分別將樣本 (a)、(b)、(c) 傳入 `extractScriptMeta()` 與 `extractTitleFromText()` 進行白箱符號推演。
-  * **預期結果**：樣本 (a) 依序抽出 `檔案總管助手` / `桌面快捷看板`；樣本 (b) 抽出 `批次轉檔神器 v2.3.1`（正確剝除尾端括號備註並附加版本號）；樣本 (c) 因 `^` 鎖定 0 縮排而忽略函式內縮排 Docstring，正確回退命中 `.title()` 並替換 `{__version__}` 為 `小工具 v2.3.1`。
-  * **代碼 AST 語意錨點推演**：位於 `extractScriptMeta 內 緊鄰 const ahkStartMatch = head.match 處` 與 `緊鄰 const pyStartMatch = head.match 處`；Python 候選 2 採用 `/^(?:"""|''')[^\S\r\n]*([^\r\n]+)/m` 鎖定行首 0 縮排。
+* **TC-NEW-04：通用首輪投送 (`general_init`) 編輯態防自殺跳轉、中文檔名與 `{file_list}` 展開**
+  * **測試情境**：驗證在編輯態含有中文／任意檔名（如 `2.2.10.txt`、`修改意見.txt`）時點擊【📤 通用首輪投送】或觸發預設 `F4` 熱鍵之全流程。
+  * **操作步驟**：1. 於編輯態備妥多檔後點擊【📤 通用首輪投送】；2. 追蹤 `SESSION_KEY_RELAY` 寫入與 `triggerSaveAction(false)`；3. 模擬跳轉至檢視態後 `checkSessionGuards` 喚醒推倉；4. 檢查 Git Trees payload 與剪貼簿產出。
+  * **預期結果**：編輯態埋設 `SESSION_KEY_RELAY = 'general_init'` 後立即 return，未於切頁前發送 API；檢視態成功將全部檔名（含中文）無 `base_tree` 推倉，並依 `cloudGeneralInitKeyword` 拉取模板或離線保底，將 `{file_list}` 置換為 `- \`檔名\`` 之 `\n` 清單連同 `{target_repo_url}`、`{commit_sha}`、`{target_gist_url}` 寫入剪貼簿。
+  * **語意錨點**：`mirrorToGitHubRelay` 內緊鄰 `isEditorEnvironment()` 分支、`mode === 'general_init'` 分支與 `fileListText = treeItems.map` 處。
 
-* **TC-NEW-05：程式碼前序（Preamble）`主旨：【...】` 覆寫優先權驗證**
-  * **測試情境**：模型回覆開頭先寫出純文字 `主旨：【客製專案覆寫名稱】`，空兩行後接續輸出完整的 `// ==UserScript==` 區塊（內含 `// @name 原始工具名`）。
-  * **操作步驟**：將該複合文本傳入 `extractTitleFromText()`。
-  * **預期結果**：系統先以 `extractScriptMeta()` 定位 `meta.startIndex`，再於 `text.slice(0, meta.startIndex)` 前序區間命中 `主旨：【客製專案覆寫名稱】`，最終回傳 `客製專案覆寫名稱`，不被下方 `@name` 覆蓋。
-  * **代碼 AST 語意錨點推演**：位於 `extractTitleFromText 內 緊鄰 const preamble = text.slice(0, meta.startIndex) 處`，當 `preambleCandidates.length > 0` 時優先回傳 `overrideTitle`。
+* **TC-NEW-05：通用續審投送 (`general_followup`) 雙模式開關與靜默剪貼簿防污染**
+  * **測試情境**：驗證「續審時同步複製提示詞」勾選、取消勾選，以及 `cloudGeneralFollowupKeyword` 留空三種情境。
+  * **操作步驟**：1. 預置系統剪貼簿為已知字串 `"KEEP_ME"`；2. 分別在（A）開關開啟且關鍵字非空、（B）開關關閉、（C）開關開啟但關鍵字清空三種狀態下，於檢視態觸發 `mirrorToGitHubRelay('general_followup')`。
+  * **預期結果**：情境 A 推倉後將置換過 `{commit_sha}` 與 `{file_list}` 之續審指令寫入剪貼簿；情境 B 與 C 完成覆蓋推倉並彈綠字 Toast 報告 `shortSha`，**絕對不呼叫 `writeToClipboard`**，剪貼簿維持 `"KEEP_ME"` 原貌。
+  * **語意錨點**：`mirrorToGitHubRelay` 內緊鄰 `if (mode === 'general_followup')` 與 `config.generalFollowupCopyPrompt === true && followupKw.length > 0` 處。
 
-* **TC-NEW-06：Tab 1 雙開關 UI 渲染、Trusted Types 淨化與 JSON 雙向接線**
-  * **測試情境**：開啟設定面板，檢查第二排雙開關（`原生無損複製 (Markdown)`、`腳本標頭識別 (JS/PY/AHK)`）建立方式與資料同步。
-  * **操作步驟**：
-    1. 檢查 `openConfigModal()` 建立 `checkWrap2` 及其子元件之 DOM API。
-    2. 檢查取消勾選兩者後點擊 `💾 儲存設定`、`📋 複製設定 JSON` 及 `📥 從剪貼簿匯入 JSON`（貼入兩者皆為 `false` 且 `dockSwipeMode: 'config'` 之 JSON）。
-  * **預期結果**：全部元件皆以 `document.createElement` + `textContent` 建立（0 處 `innerHTML`）；視窗標題顯示 `(v1.0.7)`；儲存、匯出 JSON 與匯入 JSON 均正確讀寫 `useNativeCopyEngine` 與 `parseScriptMeta`，且匯入後即時更新勾選框與 `microTip` 文案。
-  * **代碼 AST 語意錨點推演**：位於 `openConfigModal 內 緊鄰 const checkWrap2 = document.createElement('div') 處` 及 `btnExportJson.onclick`、`btnImportJson.onclick`、`btnSave.onclick` 內部賦值語句。
+* **TC-NEW-06：雙熱鍵調度、留空停用、儲存撞鍵攔截與舊版 JSON 匯入衝突警示**
+  * **測試情境**：驗證新基線熱鍵（`F8`/`F4`/`+F4`）、空白停用保存、設定頁儲存期衝突阻斷與匯入 `v1.1.1` JSON 衝突警告。
+  * **操作步驟**：1. 驗證全新載入預設鍵為 `F8`、`F4`、`+F4`；2. 將 `generalFollowupHotkey` 清空並儲存、重載檢查是否維持空字串；3. 將 `smartAssemblyHotkey` 與 `generalInitHotkey` 同設為 `F4` 點擊儲存；4. 匯入含 `smartAssemblyHotkey: "F4"` 且無新熱鍵欄位之 `v1.1.1` JSON。
+  * **預期結果**：清空停用儲存重載後仍為 `""`；儲存撞鍵時彈紅字 Toast 並阻斷寫入；匯入 `v1.1.1` JSON 成功合併 3 組插槽並立即彈出 6000ms 黃字警示 Toast 提示 `F4` 衝突引導至「⚡ 裝配策略」調整。
+  * **語意錨點**：`findHotkeyConflicts` 函式體、`loadConfig` 內緊鄰 `typeof raw.smartAssemblyHotkey === 'string'` 處、`openConfigModal` 內 `btnConfirmImport` 與 `btnSave` 處。
+
+* **TC-NEW-07：`assemblePrompt()` 查詢中繼倉 `HEAD` SHA 修復與離線共用保底降級**
+  * **測試情境**：驗證點擊【📋 僅提取 QATP】時對含 `{target_repo_url}` 與 `{commit_sha}` 模板之處理、無插槽降級及斷網離線保底。
+  * **操作步驟**：1. 試算表 `'repo & grep'` 模板含 `{target_repo_url}` 與 `{commit_sha}`，於已配對帳號頁點擊【📋 僅提取 QATP】；2. 切換至未配對帳號頁或模擬 `GET` 失敗再點擊；3. 模擬 `fetchCloudCSV()` 全面離線拋錯再點擊。
+  * **預期結果**：場景 1 僅呼叫 `fetchLatestRelayHeadSha` (`GET`) 取得最新 7 碼 SHA 代入，未發起 `POST`/`PATCH` 推倉；場景 2 平滑降級為 `'gist & grep'` 或 `buildOfflineFallbackPrompt('qatp_gist', ...)`，輸出絕不殘留未替換佔位符；場景 3 透過 `buildOfflineFallbackPrompt` 成功寫入 `vNext-2` 保底指令並彈黃字提醒。
+  * **語意錨點**：`fetchLatestRelayHeadSha`、`assemblePrompt` 與 `runExtractAndCopyPipeline` 內緊鄰 `usedOfflineFallback` 處。
+
+* **TC-NEW-08：箭頭函式 `.replace(..., () => val)` 抗 `$` 符號展開與 `{branch}` 替換**
+  * **測試情境**：驗證模板變數值（例如檔名、網址或分支名）包含 `$$`、`$1`、`$&`、`$'` 時是否安全透傳。
+  * **操作步驟**：將 `{file_list}` 內含檔名 `price_$$100_$&_$'.txt` 或自訂變數傳入 `applyTemplateVariables`，比對輸出字串與原輸入字元。
+  * **預期結果**：輸出中 `price_$$100_$&_$'.txt` 字元 100% 原樣保留，未發生 `$$` 被壓縮為單 `$` 或 `$&` 展開為占位符本體之變形；`{branch}` 正確替換為目標分支名。
+  * **語意錨點**：`applyTemplateVariables` 函式體內所有 `.replace(..., () => safeVal(...))` 處。
+
+* **TC-NEW-09：檢視態大檔 `Raw` 抓取備援與動態外觀覆寫權重驗證 (CSS Specificity Guard)**
+  * **測試情境**：驗證大檔截斷卡片備援抓取流程，以及設定面板變更動態樣式屬性之即時覆寫優先序。
+  * **操作步驟**：1. 模擬檢視態卡片 `.blob-code-inner` 為空或出現 `Sorry about that, but we can't show files that are this big` 橫幅且具 `a[href*="/raw/"]` 連結時執行 `mirrorToGitHubRelay`；2. 於設定面板變更 `buttonFontSize`（如 `12` ➔ `20`）、切換 `layoutMode` 與 `showGeneralBar` 並儲存，觀察頁面不重整狀態下之真實渲染。
+  * **預期結果**：大檔卡片成功發起 `requestSingleUrl(rawUrl)` 取得完整原文推入 Git Tree；設定儲存後無需重整頁面，字級、排版與顯隱立即生效，且 `injectStyles()` 樣式表未對使用者可調屬性施加 `!important` 或高權重覆寫壓制。
+  * **語意錨點**：`isViewCardTruncated`、`mirrorToGitHubRelay` 內緊鄰 `needRawFallback` 處、`injectStyles` 內樣式規則處。
 
 ---
 
-#### 🔄 維度二：關鍵防禦機制實體存活審查 (AST Defense Invariant Audit) (TC-REG-xx)
+#### 🔄 維度二：關鍵防禦機制實體存活審查 (TC-REG-xx)
 
-* **TC-REG-01：P0 頭部版本宣告與 Zero-Meltdown 頂層安全／救援入口存活審查**
-  * **測試情境**：驗證腳本在未渲染完成或使用者頁面 DOM 異常時，腳本載入期不崩潰且選單指令存活。
-  * **操作步驟**：盤點頭部前 10 行 `@version`、頂層立即執行環境變數存取、`loadConfig()` 異常捕獲與 `GM_registerMenuCommand` 註冊順序。
-  * **預期結果**：前 10 行 `@version` 為 `1.0.7`；頂層無未包覆之 `JSON.parse` 或空物件屬性存取；`GM_registerMenuCommand` 先於 `setInterval` 執行且具備 `typeof` 保護。
-  * **代碼 AST 語意錨點推演**：位於檔案頂部元數據區塊、`loadConfig 內 try ... catch` 及 `GM_registerMenuCommand` 條件註冊區塊。
+* **TC-REG-01：RFC 4180 CSV 解析與雙軌拉取 (INV-01)**
+  * **測試情境**：驗證雙引號轉義、欄內換行、主備端點切換容錯機制存活。
+  * **操作步驟**：輸入含 `""` 與欄內 `\n` 之多列 CSV 測試 `parseRFC4180CSV`，並模擬主端點失敗切換備援端點。
+  * **預期結果**：欄位維度無錯位，備援端點可正常接手回傳文本。
+  * **語意錨點**：`parseRFC4180CSV` 與 `fetchCloudCSV` 函式體。
 
-* **TC-REG-02：正則換行邊界與「換行存活性驗證 (Newline Vitality Verification)」**
-  * **測試情境**：輸入包含多段落文字與換行符之樣本（共 6 行、5 個 `\n` 換行符），驗證正則清洗與提取管線不致無差別吞噬全文換行或壓扁整段文本。
-    * 測試樣本：
-      `【第一段】主旨：測試標題提取\n\n### 第二段標題\n內容描述第一行\n內容描述第二行\n`
-  * **操作步驟**：
-    1. 白箱檢查 `DEFAULT_CONFIG.primaryRegex`、`fallbackRegex`、`cleanRegex`、`extractScriptMeta()` 全數正則及 `isUiNoiseLine()`，確認無 dotAll `s` + `.*`/`.*?` 共構與空交替分支 `(?:|...)`。
-    2. 推演上述 6 行樣本經 `text.slice(0, 3000).split(/\r?\n/)` 切分與 `cleanRegex` 清洗後之換行結構與行數存活狀況。
-  * **預期結果**：
-    - `text` 切分後完整保留原有非空行數（4 行非空行，結構未被單一正則跨行吞噬壓扁）；
-    - `cleanRegex`（`/^[【\[#*\s：:]+|[】\]#*\s]+$/gi`）因具有 `^` 與 `$` 嚴格起訖錨點，僅修剪單一候選字串首尾符號，對多行原文無破壞性吞噬；
-    - `extractScriptMeta()` 之 JS 區塊正則顯式限定 `{1,3500}` 字元範圍並以 `==UserScript==` 為非空錨點，絕不發生無限回溯或全文換行抹除。
-  * **代碼 AST 語意錨點推演**：位於 `DEFAULT_CONFIG` 正則常數定義、`extractScriptMeta` 與 `pickLastValidTitle` 內 `t.replace(rClean, '').trim()` 處。
+* **TC-REG-02：雙軌編輯器水合 5000ms 輪詢與空槽清理 (INV-02)**
+  * **測試情境**：驗證 `hydrateSlot` 等冪比較、CodeMirror/Textarea 雙軌注入及 `purgeEmptySlots` 倒序原生按鈕清理。
+  * **操作步驟**：推演 3 個卡片槽含 1 個空槽觸發 `triggerSaveAction(false)`；推演等冪相同內容注入 `hydrateSlot`。
+  * **預期結果**：空槽經原生 `.js-remove-gist-file` 點擊移除（保留至少 1 槽）；相同內容回傳 `{ modified: false }`。
+  * **語意錨點**：`purgeEmptySlots` 與 `hydrateSlot` 函式體。
 
-* **TC-REG-03：動態外觀級聯防呆驗證 (CSS Specificity Guard) 與頂部錨定彈窗無跳動保留**
-  * **測試情境**：使用者於設定面板將把手切換為「靠右側」與「幻影藍 (`blue`)」主題並儲存；隨後切換 Tab 1 與 Tab 2。
-  * **操作步驟**：檢查腳本是否注入任何全域 `<style>` 或 `GM_addStyle` 規則，並追蹤 `btnSave.onclick` ➔ `injectUI(true)` 對 `#gas-dock-orb` 行內樣式之重繪流程，以及 `openConfigModal()` 遮罩層 Flex 屬性。
-  * **預期結果**：全腳本無全域樣式表與 `!important` 宣告；`injectUI(true)` 移除舊節點並以 `style.cssText` 寫入 `right:0;` 與藍色主題色票，即時生效無須重整；遮罩層保留 `align-items: flex-start` 與 `padding-top: max(60px, calc(50vh - 250px))`，雙頁籤高度切換時頂部 Y 軸靜止。
-  * **代碼 AST 語意錨點推演**：位於 `openConfigModal 內 overlay.style.cssText` 與 `injectUI 內 dockOrb.style.cssText` 賦值處。
+* **TC-REG-03：三階剪貼簿多態辨識與不盲塞通用文件門禁 (INV-03)**
+  * **測試情境**：驗證 QATP ➔ Handoff ➔ Code 首尾雙錨定之辨識序位，與一般中文自然語言文件排他性。
+  * **操作步驟**：分別輸入含 Markdown 表格交接檔、含 `==UserScript==` 代碼、以及一般中文審查備忘錄文本至 `classifyClipboardText`。
+  * **預期結果**：前兩者正確歸類為 `TYPE_HANDOFF` 與 `TYPE_CODE`；一般中文審查備忘錄判定為 `TYPE_UNKNOWN`，絕不猜測塞入槽位。
+  * **語意錨點**：`classifyClipboardText` 函式體內第 1 至第 5 階門禁處。
 
-* **TC-REG-04：Angular 原型鏈穿透寫入與 `isUiNoiseLine` 擴充過濾存活**
-  * **測試情境**：目標對話輪次僅有 Tier 3 DOM 降級輸出且頂部混入 ` ```javascript `、`javascript`、`Thoughts`、`Expand to view model thoughts`、`Model • 7:23 PM`、`1,200 tokens`，且不含明確 `主旨：` 前綴。
-  * **操作步驟**：追蹤 `isUiNoiseLine()` 逐行過濾結果與 `pickBestCandidateFromLines()` 候選提取，再追蹤 `applyNewTitle()` 寫入對話框流程。
-  * **預期結果**：所有代碼圍欄、語言標籤、`Thoughts`、時間戳與 Token 計數行皆被 `isUiNoiseLine()` 濾除；`applyNewTitle()` 仍採 `Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set` 搭配 `input`/`change` 事件觸發 Save 按鈕。
-  * **代碼 AST 語意錨點推演**：位於 `isUiNoiseLine 內 各正規表示式判斷處` 及 `applyNewTitle 內 nativeSetter.call(inputEl, newTitle) 處`。
+* **TC-REG-04：演進版 INV-04 等冪熱更新與 `handoff` 剪貼簿防污染合約 (妥協案 13, 15, 16)**
+  * **測試情境**：驗證雙槽就緒熱更新代碼自動觸發存檔推倉，以及第 3 動 `handoff` 推倉絕不觸碰剪貼簿。
+  * **操作步驟**：1. 雙槽皆有內容時觸發熱更新不同代碼與相同代碼；2. 觸發 `handoff` 完成 3 檔推倉後檢查 `writeToClipboard` 調用次數與 Git Trees payload 是否含 `base_tree`。
+  * **預期結果**：相異代碼觸發 `SESSION_KEY_RELAY = '1'` 與自動存檔，相同代碼提示跳過；`handoff` 結束後 `writeToClipboard` 調用次數為 `0`，Git Trees payload 不含 `base_tree`。
+  * **語意錨點**：`runSmartAssemblyPipeline` 分支 A/C 與 `mirrorToGitHubRelay` 內 `if (mode === 'handoff')` 及 `POST .../git/trees` 處。
 
-* **TC-REG-05：`QP-Track1-DualLayer-Rescue` 雙層儲存相容與救援入口復位驗證**
-  * **測試情境**：驗證在擴充套件沙盒 Context（具 `GM_getValue`/`GM_setValue`）與降級 Context（無 `GM_*` 僅有 `localStorage`）下，組態讀寫與位置重置功能均正常運作。
-  * **操作步驟**：
-    1. 追蹤 `loadConfig()` 與 `saveConfig()` 對 `GM_getValue`/`GM_setValue` 與 `localStorage` 之 `typeof` 分流保護。
-    2. 追蹤 `resetUiPosition()` 呼叫後的欄位重設、持久寫入與 `injectUI(true)` 重繪結果。
-  * **預期結果**：在有無 `GM_*` API 之雙環境下皆不拋出 `ReferenceError`；呼叫 `resetUiPosition()` 後 `dockSide`、`dockTop`、`actionOrbPos`、`showActionOrb`、`dockSwipeMode`、`dockTheme` 均還原為預設值並寫入當前生效儲存層。
-  * **代碼 AST 語意錨點推演**：位於 `loadConfig`、`saveConfig` 與 `resetUiPosition 內 緊鄰 injectUI(true) 處`。
+* **TC-REG-05：換行存活性驗證 (Newline Vitality Verification)**
+  * **測試情境**：驗證多段落檔案正文提取、檔案清單 `{file_list}` 格式化及離線保底提示詞之換行符保留性。
+  * **操作步驟**：輸入包含 15 行（含 `\r\n` 與連續空行段落）的多檔案測試樣本至檢視態萃取管線，並組裝 `{file_list}` 與 `buildOfflineFallbackPrompt`。
+  * **預期結果**：萃取與格式化處理後所有 `\r\n` 統一正規化為 `\n`，段落間既有 `\n` 換行總數落入預期非壓扁區間，`{file_list}` 維持逐行 `- \`檔名\`` 換行排列，絕無全文被正規表示式壓扁為單行之現象。
+  * **語意錨點**：`mirrorToGitHubRelay` 內 `map((l) => l.innerText).join('\n').replace(/\r\n/g, '\n')` 與 `fileListText = treeItems.map(...).join('\n')` 處。
+
+* **TC-REG-06：`bindElementDrag` 失焦監聽器主動清理防禦 (`ITEM-BL-02`)**
+  * **測試情境**：驗證重複開始與釋放拖曳實體 A/B/C 與吸附手柄後，事件監聽器是否成對卸載。
+  * **操作步驟**：對實體 C 連續執行 5 次 `mousedown` ➔ `mouseup` 循環（模擬正常釋放而非觸發 `blur`）。
+  * **預期結果**：每次 `onMouseUp` 執行時均成對調用 `window.removeEventListener('blur', onMouseUp)` 與 `document.removeEventListener('mouseleave', onMouseUp)`，無殘留監聽器堆積。
+  * **語意錨點**：`bindElementDrag` 與 `mountDockOrb` 內 `onMouseUp` 函式體。
+
+* **TC-REG-07：分支名稱正則安全守衛 (`ITEM-BL-03`)**
+  * **測試情境**：驗證 `BRANCH_NAME_REGEX` 對違法 Git 分支名（連續 `..` 與尾部 `.lock`）之阻斷及正常斜線分支放行。
+  * **操作步驟**：以 `main`、`feat/v1.2-hotfix`、`feat..test`、`release.lock`、`feat/.lock` 分別測試設定儲存驗證與 `loadConfig` 回退。
+  * **預期結果**：`main` 與 `feat/v1.2-hotfix` 通過；`feat..test`、`release.lock`、`feat/.lock` 於設定面板儲存遭紅字 Toast 攔截，於 `loadConfig` 遇異常值安全回退為 `'main'`。
+  * **語意錨點**：頂部常數 `BRANCH_NAME_REGEX`、`loadConfig` 內 `BRANCH_NAME_REGEX.test` 處、`openConfigModal` 內 `btnSave` 處。
 
 ---
 
 #### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
-* **TC-RISK-01：非同步重入鎖 (`isRunningPipeline`) 防連點與例外釋放保證**
-  * **測試情境**：使用者於 100ms 內快速連續點擊懸浮光球 `✍️` 兩次，或第一次執行過程中 `fetchLastReplyText()` / `applyNewTitle()` 意外拋出執行期異常。
-  * **操作步驟**：推演第一次進入 `runPipeline()` 處於 `await fetchLastReplyText()` 掛起期間第二次呼叫 `runPipeline()` 的行為，以及發生例外後的 `isRunningPipeline` 狀態。
-  * **預期結果**：第二次呼叫因 `if (isRunningPipeline) return;` 立即返回，絕不觸發第二次 `View more actions` 點擊導致選單錯亂開關；一旦首次執行結束或拋出例外，`finally` 區塊必將 `isRunningPipeline` 還原為 `false`，確保後續手動點擊可正常恢復運作。
-  * **代碼 AST 語意錨點推演**：位於 `runPipeline 內 緊鄰 if (isRunningPipeline) return; 處` 與 `finally { isRunningPipeline = false; } 處`。
+* **TC-RISK-01：三檔字體流式排版與視窗極限邊界夾取**
+  * **測試情境**：測試字型 `12px` / `15px` / `20px` 搭配 `single` / `double` / `horizontal` 排版在窄視窗（寬度 `768px`）下之渲染與縮放夾取。
+  * **操作步驟**：依序切換三檔字型與三種佈局，並將視窗寬度縮放至 `768px` 觸發 `resize` 事件。
+  * **預期結果**：三實體（A/B/C）文字與按鈕無裁切、無重疊、`flex-shrink: 0` 生效，且經 `applyPosition` 夾取後皆完全停留於 `[8px, window.innerWidth - 8px]` 可視區內。
+  * **語意錨點**：`injectStyles` 內 `.gist-qatp-btn`、`applyPosition` 與 `bindElementDrag` 內 `resize` 監聽處。
 
-* **TC-RISK-02：Tier 1 / Tier 2 UI 狀態殘留與標題鉛筆誤觸防禦**
-  * **測試情境**：(a) Tier 1 點擊 `View more actions` 後找不到 `Copy as markdown` 按鈕；(b) Tier 2 搜尋輪次編輯按鈕時，頁面上存在 `button[aria-label="Edit prompt title and description"]` 或回覆正文內含有文字為 `edit` 之按鈕。
-  * **操作步驟**：推演情境 (a) 浮層退場邏輯，以及情境 (b) `findTurnEditButton()` 之過濾條件。
-  * **預期結果**：情境 (a) 必觸發 `.cdk-overlay-backdrop.click()` 或 `Escape` 鍵盤事件，並等待 `40ms` 避免遮罩攔截後續點擊；情境 (b) 因 `TITLE_EDIT_LABEL` 比對與 `!btn.closest('ms-text-chunk, markdown-renderer, ms-thought-chunk, .thoughts-container')` 雙重過濾，絕不會誤開標題對話框或誤點內文按鈕。
-  * **代碼 AST 語意錨點推演**：位於 `fetchLastReplyText 內 const backdrop = document.querySelector(...) 處` 與 `findTurnEditButton 內 const actionScope = ... 處`。
+* **TC-RISK-02：SPA `turbo:load` / `pjax:end` 重複觸發之等冪性與單例守衛**
+  * **測試情境**：連續派發 3 次 `turbo:load` 與 `pjax:end` 事件。
+  * **操作步驟**：模擬 GitHub SPA 連續切頁調用 `init()` 多次。
+  * **預期結果**：`#gist-qatp-toolbar`、`#gist-qatp-general-bar`、`#gist-qatp-file-board`、`#gist-qatp-dock-orb` 均保持單一實例；`window._qatpResizeAttached`、`_qatpKeyboardAttached`、`_qatpMiddleClickAttached`、`_qatpHotkeyConflictWarned` 防止重複掛載監聽器與重複警告。
+  * **語意錨點**：`init` 函式、`warnHotkeyConflictOnBoot` 與各模組頂部 `document.getElementById` 檢查處。
 
-* **TC-RISK-03：極端純符號標題、無效版號與 `maxLength` 極限邊界截斷**
-  * **測試情境**：(a) `@name` 為 `...` 或 `---` 等純標點符號；(b) `@name` 已有 `v1.2.0` 尾綴且 `@version` 同為 `1.2.0`（不得重複拼接為 `v1.2.0 v1.2.0`）；(c) `maxLength` 設為 `10` 而 `@version` 為 `1.0.7`（總長小於版號極限情境）。
-  * **操作步驟**：將 (a)、(b)、(c) 代入 `extractTitleFromText()` 版號組合與有效性驗證公式。
-  * **預期結果**：(a) 命中 `/^[\.\…\s—\-_]+$/` 過濾器並顯示無效主旨提示而不覆蓋標題；(b) `verCheckRegex` 偵測到 `cleanName` 已包含 `1.2.0` 時使 `verSuffix` 為空字串，不重複附加版號；(c) `Math.max(1, max - verSuffix.length)` 保證不出現負數裁切長度且不拋出字串越界錯誤。
-  * **代碼 AST 語意錨點推演**：位於 `extractTitleFromText 內 緊鄰 const verCheckRegex = new RegExp 處` 與 `緊鄰 const allowedLen = Math.max(1, max - verSuffix.length) 處`。
+* **TC-RISK-03：`QP-Track1-DualLayer-Rescue` 雙環境脫困與無 `GM_*` 降級防護**
+  * **測試情境**：驗證無特權 API（Page Context 缺失 `GM_*`）時腳本執行與設定／座標復位之容錯行為。
+  * **操作步驟**：1. 模擬 `GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_registerMenuCommand` 為 `undefined` 執行 `init()`；2. 檢視雙 Context 救援策略指引：於擴充套件沙盒 Context 與預設 Page Context 分別測試設定復位，確認沙盒 Context 正常讀寫 GM 儲存，Page Context 不發生未捕獲 `ReferenceError` 崩潰並觸發降級警示。
+  * **預期結果**：全腳本於無 `GM_*` 環境不拋出未捕獲例外；沙盒 Context 透過 `GM_*` 正常復位；Page Context 若執行降級救援能正常輸出 Context 切換警告提示並維持無崩潰降級。
+  * **語意錨點**：`loadConfig`、`saveConfig`、`resetToolbarPosition`、`resetGeneralBarPosition` 及底部 `GM_registerMenuCommand` 守衛處。
+
+* **TC-RISK-04：大檔 Raw URL 抓取失敗之降級保護與中鍵點擊實體 C 隔離**
+  * **測試情境**：1. 卡片觸發 `needRawFallback` 但 `requestSingleUrl` 拋出網路異常時；2. 滑鼠中鍵點擊實體 C 按鈕區域時。
+  * **操作步驟**：模擬 `requestSingleUrl` reject 觀察降級；於實體 C 按鈕上點擊滑鼠中鍵 (`button === 1`)。
+  * **預期結果**：Raw 抓取失敗時平滑降級嘗試 `textarea`/`.blob-wrapper` 而非整條管線崩潰；中鍵點擊 `#gist-qatp-general-bar` 被 `setupMiddleClickDispatcher` 排除清單精準放行，不會誤觸發智能裝配。
+  * **語意錨點**：`mirrorToGitHubRelay` 內 `rawErr` catch 區塊、`setupMiddleClickDispatcher` 內 `#gist-qatp-general-bar` 選擇器處。
+
+* **TC-RISK-05：輸入框穿透守衛與無修飾熱鍵打字安全**
+  * **測試情境**：焦點位於 Gist 檔名 `input`、描述欄或 `.CodeMirror` 內時按下 `F4`、`+F4`、`F8` 與一般字元。
+  * **操作步驟**：將無修飾普通字母設為熱鍵測試於 `input` 內打字；將 `F4` / `+F4` / `F8` 設為熱鍵測試功能鍵／組合鍵行為。
+  * **預期結果**：一般文字輸入於編輯框內正常放行不攔截；功能鍵 `F4`/`F8` 或含 `Ctrl`/`Alt` 組合鍵依熱鍵引擎規格精準觸發對應管線；`+F4` 因僅帶 `Shift` 屬功能鍵 `F4` 仍可正常觸發通用續審。
+  * **語意錨點**：`setupKeyboardDispatcher` 內 `isEditable`、`isFunctionKey`、`hasModifier` 判斷處。
 
 ---
 
 #### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (Static Mock Data-Flow Trace) (TC-DEBT-xx)
 
-* **TC-DEBT-01：舊版 `v1.0.6` 與殘缺損壞設定檔靜態遷移自癒推演**
-  * **測試情境**：本機儲存中存有 `v1.0.6` 舊版組態（缺少 `useNativeCopyEngine`、`parseScriptMeta`），或外部匯入殘缺 JSON（`actionOrbPos: null`、`useNativeCopyEngine: "yes"`、`maxLength: "abc"`）。
-  * **操作步驟**：分別推演 `loadConfig()` 與 `btnImportJson.onclick` 執行後之 `config` 狀態。
-  * **預期結果**：舊版 `v1.0.6` 資料讀取後自動補齊 `useNativeCopyEngine: true` 與 `parseScriptMeta: true`；損壞資料經型別守衛後自動修復 `actionOrbPos` 物件與各布林欄位為預設安全值，`parseInt('abc', 10) || 60` 安全回退為 `60`，UI 重繪 0 崩潰。
-  * **代碼 AST 語意錨點推演**：位於 `loadConfig 內 緊鄰 Object.assign({}, DEFAULT_CONFIG, ...) 處` 與 `btnImportJson.onclick 內 if (!config.actionOrbPos || typeof config.actionOrbPos !== 'object') 處`。
+* **TC-DEBT-01：全新安裝零狀態 (`null`) 與殘缺舊版 `v1.1.1` / `v1` 組態自癒**
+  * **測試情境**：模擬 Storage 回傳 `null`、缺少 `showGeneralBar` / `generalInitHotkey` / `cloudGeneralInitKeyword` 之舊版物件、以及含無效 `relayRepoBranch: "../bad"` 或 `fileBoardMaxWidth: 9999` 之異常物件。
+  * **操作步驟**：將上述四種殘缺物件注入 `loadConfig()`。
+  * **預期結果**：`null` 時完整產出 `DEFAULT_CONFIG_V2_1_2`；缺失欄位自動補齊預設值；越界寬度回退 `380`，非法分支回退 `'main'`，0 觸發 `TypeError`。
+  * **語意錨點**：`loadConfig` 函式體。
 
-* **TC-DEBT-02：變數讀寫活性雙向核驗 (Write-Only Zombie Audit)**
-  * **測試情境**：盤點全份 `v1.0.7` 代碼中所有模組級變數與函式內宣告之狀態變數（特別是新增的 `isRunningPipeline`、`useNativeCopyEngine`、`parseScriptMeta`、`verSuffix`、`preamble`、`rawMarkdown`）。
-  * **操作步驟**：靜態掃描所有變數之寫入點與後續讀取點。
-  * **預期結果**：所有宣告變數之寫入與讀取路徑皆形成閉環，無「只寫不讀（Write-Only）」之殭屍變數或死代碼分支。
-  * **代碼 AST 語意錨點推演**：全模組範圍內 `isRunningPipeline`、`config.useNativeCopyEngine`、`config.parseScriptMeta`、`extractScriptMeta` 回傳結構體之讀寫交叉比對。
+* **TC-DEBT-02：JSON 匯入殘缺物件、超額插槽截斷與歷史 `buttonVisibility` 合併**
+  * **測試情境**：匯入包含 5 組 `relaySlots` 且缺少 `buttonVisibility.relayClaude`、包含非法分支名之舊版 JSON。
+  * **操作步驟**：觸發 `openConfigModal` 內 `btnConfirmImport` 解析該 JSON。
+  * **預期結果**：`relaySlots` 安全截斷為前 3 組；`buttonVisibility` 深層合併補齊預設 `true`；非法 `relayRepoBranch` 自動重置為 `'main'`。
+  * **語意錨點**：`openConfigModal` 內 `btnConfirmImport.addEventListener` 處。
+
+* **TC-DEBT-03：變數讀寫活性雙向核驗 (Zombie Variable Audit)**
+  * **測試情境**：全量掃描 `1.2.0` 內所有頂層常數與區域變數，核驗是否存在僅寫入從未讀取（Write-Only）之殭屍變數。
+  * **操作步驟**：比對 `SESSION_KEY_*`、`STORAGE_*`、`DEFAULT_*`、`BRANCH_NAME_REGEX`、`safeFileRegex` 及 `runSmartAssemblyPipeline` 等函式內區域變數讀寫次數。
+  * **預期結果**：所有業務變數讀寫成對閉環（`v1.1.1` 原存在之未讀區域變數 `existingCodeHasContent` / `existingQatpHasContent` 亦已於 `v1.2.0` 移除）；僅 `qatpRegex` 屬已知歷史相容欄位保留於 Schema 中不阻斷。
+  * **語意錨點**：全局常數區、`DEFAULT_CONFIG_V2_1_2`、`runSmartAssemblyPipeline` 函式體。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
-QA 回傳之驗收報告必須嚴格包含以下章節：
-
 #### 3.1 測試環境與涵蓋範圍總覽
-* 顯式確認四項規格定錨：`目標版本號: 1.0.7`、`目標語系: JavaScript (Userscript)`、`By-Design 豁免清單: 已核對`、`Profile: Profile-WebScript`。
-* 彙總 Phase 0 靜態排查結果與四大維度（`TC-NEW-01~06`、`TC-REG-01~05`、`TC-RISK-01~03`、`TC-DEBT-01~02`）執行結論。
+* 必須顯式確認以下四項定錨：
+  1. 目標版本號：`1.2.0`
+  2. 目標語系：`JavaScript (Userscript / Track 1)`
+  3. By-Design 豁免清單：同第 1 節 4 項聲明
+  4. Profile：`Profile-WebScript`
 
 #### 3.2 四大維度逐項檢驗表格
-* 逐條列出上述 16 項測試案例，必須包含欄位：`TC 編號`、`測試目標`、`白箱語意錨點推演結論`、`四態終審標籤 ([PASS] / [PASS (By-Design)] / [PASS (Retired)] / [FAIL] / [🟡 未決待處置])`。
-* 涉及動態實機依賴之項目，其靜態邏輯審查部分仍於本表格給出四態終審標籤，動態實機操作與日誌驗證移入下方 3.2.1 專區追蹤。
+| 測試編號 | 測試名稱 | 執行方式 | 預期結果摘要 | 終審標籤 |
+| :--- | :--- | :--- | :--- | :--- |
+| `TC-NEW-01` ~ `09` | 新功能驗收 (逐條展開) | 靜態白箱／互動推演 | 逐條記錄驗證證據 | `[PASS]` \| `[PASS (By-Design)]` \| `[PASS (Retired)]` \| `[FAIL]` \| `[🟡 未決待處置]` |
+| `TC-REG-01` ~ `07` | 關鍵防禦與換行存活 (逐條展開) | 靜態白箱推演 | 逐條記錄存活證據 | 同上 |
+| `TC-RISK-01` ~ `05` | 架構風險與極端情境 (逐條展開) | 靜態推演／雙環境檢驗 | 逐條記錄防呆證據 | 同上 |
+| `TC-DEBT-01` ~ `03` | 殘缺自癒與變數活性 (逐條展開) | 靜態資料流追蹤 | 逐條記錄自癒證據 | 同上 |
 
 #### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
+
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | AI Studio 4,000+ 行腳本 Tier 1 無損提取與版號保護更名實測 | `fetchLastReplyText 內 緊鄰 copyItem.click() 處` 與 `extractScriptMeta 內 緊鄰 head = text.slice(0, 14000) 處` | 於 Google AI Studio 開啟含 `Thoughts` 與 4,000+ 行 UserScript 之對話，點擊 `✍️` 並貼回專案標題前後對比與 Console 無報錯截圖 | 待回填 |
-| **MV-02** | 剪貼簿權限拒絕降級 Tier 2 / Tier 3 並隔離 `Thoughts` 實測 | `fetchLastReplyText 內 緊鄰 findTurnEditButton(lastTurn) 處` 與 `extractCleanDomText 處` | 關閉瀏覽器剪貼簿讀取權限後點擊 `✍️`，確認不卡死、不殘留選單或編輯態，且成功以正文主旨完成更名 | 待回填 |
-| **MV-03** | Tab 1 雙開關設定面板、Trusted Types 零報錯與動態外觀覆寫實測 | `openConfigModal 內 緊鄰 checkWrap2 處` 與 `injectUI 內 dockOrb.style.cssText 處` | 點擊把手開啟設定（確認無 Trusted Types Console Error）、切換把手左右側與配色、驗證 Tab 1/2 切換頂部無跳動及 JSON 匯出入生效 | 待回填 |
-| **MV-04** | 高頻連點懸浮球 `✍️` 重入鎖實測 | `runPipeline 內 緊鄰 if (isRunningPipeline) return; 處` | 1 秒內連續點擊 `✍️` 兩次以上，確認畫面僅觸發單次選單開啟與單次 Toast 更名結果 | 待回填 |
-| **MV-05** | `QP-Track1-DualLayer-Rescue` 雙環境 Context 位置重置與持久化實測 | `loadConfig`、`saveConfig` 與 `resetUiPosition 內 緊鄰 injectUI(true) 處` | 透過油猴選單執行 `📍 僅重置更名工具位置` 驗證擴充套件沙盒重置正常，並確認雙開關狀態於重整頁面後正確還原 | 待回填 |
+| **MV-01** | 編輯態點擊【🌐 手動投送 (Repo)】跳轉檢視態自動推倉全鏈路 | `mirrorToGitHubRelay` 內 `isEditorEnvironment()` 分支與 `checkSessionGuards` 哨兵 0 | 貼回編輯態存檔跳轉至檢視態後之 Toast 提示與倉庫 Commit 截圖／記錄 | 待回填 |
+| **MV-02** | 設定面板側邊手柄換邊百分比高度記憶（60% 換邊驗證） | `openConfigModal` 內 `btnSave` 緊鄰 `STORAGE_ORB_KEY` 與 `applyOrbPosition` 處 | 拖曳手柄至約 60% 高度後至設定切換左右邊儲存，確認垂直比例保留且無殘影 | 待回填 |
+| **MV-03** | QATP 第 3 動 `handoff` 自動推倉與剪貼簿零污染驗證 | `runSmartAssemblyPipeline` 分支 C／`executeHandoffPipeline` 與 `mirrorToGitHubRelay` 內 `mode === 'handoff'` 處 | 確認 3 檔推倉成功且系統剪貼簿未被覆寫 | 待回填 |
+| **MV-04** | 中文多檔名 Gist（如 `2.2.10.txt`、`修改意見.txt`）以 `F4` 通用首輪投送 ➔ 修改後 `+F4` 續審 ➔ 點擊【🔗 開倉確認】➔ 匯入 `v1.1.1` JSON 觸發 `F4` 撞鍵黃字警示 | `setupKeyboardDispatcher`、`openRelayRepoBranch`、`mirrorToGitHubRelay` (`general_init`/`general_followup`) 與 `btnConfirmImport` 撞鍵檢核處 | 貼回 `{file_list}` 剪貼簿輸出、雙沙盒開啟倉庫連結確認及舊版 JSON 匯入黃字警示截圖 | 待回填 |
+| **MV-05** | `QP-Track1-DualLayer-Rescue` 雙環境脫困實測與三檔字體 (`12`/`15`/`20px`) 動態外觀即時覆寫驗證 | `injectStyles`、`openConfigModal` 內 `btnSave` 與 `loadConfig` / `reset*Position` 內 `GM_*` 守衛處 | 貼回於 DevTools 擴充套件沙盒 Context 與預設 Page Context 測試復位指令結果，以及免重整切換字級截圖 | 待回填 |
 
 *專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
 
 #### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-凡判定 `[FAIL]` 或發現異常者，必須附帶 **缺陷復現 4 要素**：
-1. **具體代碼位置**：語意錨點格式（嚴禁行號）。
-2. **最小復現邏輯推演**：觸發極端前置輸入之逐步步驟。
-3. **實際行為 vs 預期行為**：代碼實體行為佐證 vs 規格要求對比。
-4. **置信度標記與證據鏈**：🔴 確認缺陷 / 🟡 疑似風險 / ⚪ 需實機驗證/人審回報。
+凡判定 `[FAIL]` 或回報異常者，必須附帶 **缺陷復現 4 要素**：1. 具體代碼位置（語意錨點、零行號）；2. 最小復現邏輯推演；3. 實際行為 vs 預期行為；4. 置信度標記與證據鏈（🔴 確認缺陷 / 🟡 疑似風險 / ⚪ 需實機驗證/人審回報）。
 
 #### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-承接 Phase 0（0.1 至 0.5 項）獨立白箱排查發現，於此專屬區塊回報；若 0 發現，亦須明確宣告 `Phase 0 清單外排查：0 缺陷`。
+承接 Phase 0（`0.1` 至 `0.5`）排查結果在此回報；若無實質缺陷僅有微瑕觀察（例如 `isViewCardTruncated` 中 `clone` 未移除檔名節點在極端檔名恰好含 `truncated` 時會多觸發一次非破壞性 Raw 備援抓取），依安全港原則標註為 P3 觀察項，嚴禁升級為阻斷型 FAIL。
 
 #### 3.4 最終 PASS / FAIL 簽核結論與發布建議
-* 依循 **6-A / 6-B 分階段簽核機制**：
-  * 當 3.2 表格內全部靜態案例完成四態閉環且無未處置之 `🟡` 或 `[FAIL]` 時，由主審簽發【6-A 技術手冊封存核准】（解除 ENG 交付責任），並將 3.2.1 `MV-01 ~ MV-05` 獨立列管至【6-B 現場實機與維運追蹤待辦】。
-  * 若存在任何 `[FAIL]` 或未決 `🟡`，嚴禁簽發 6-A 封存，退回雙門禁暫緩簽核並立即啟動階段 4.5 白箱仲裁。
+* **6-A 技術手冊封存（解耦交付責任）**：當 3.2 表格內全量靜態 TC 均完成四態閉環（`[PASS]` / `[PASS (By-Design)]` / `[PASS (Retired)]`）、AST 數學閉環無誤且無任何未處置之 🟡 標記時，簽發 **【6-A 技術手冊封存核准】**，解除 ENG 交付責任並准許進入階段 5 產出交接檔。
+* **6-B 維運追蹤管理（解耦動態實機）**：3.2.1 專區內之 `MV-01` 至 `MV-05` 獨立納入 6-B 維運待辦日誌追蹤，不阻礙 6-A 封存。
+* **雙門禁 Fallback 回退**：若 3.2 表格存在 `[FAIL]` 或未決 `[🟡 未決待處置]`，嚴禁 6-A 封存，強制退回雙門禁暫緩簽核機制。
 
 ---
 
-> 📡 **【肆、 任務切換監聽就緒】**：本輪 QATP 任務書已輸出完畢。一旦收到 QA 驗收報告，我將依據【壹點伍、白箱優先鐵律與實機證據分層】執行階段 4.5 仲裁；若收到後續技術交接檔，將立即啟動階段 6 語意錨點脫敏、等式數學閉環與 6-A/6-B 分階段簽核審查。
+> **【階段切換提示】**：【肆、 跨輪次任務切換解除鎖定協定】常駐待命。您可直接將上方【貳、 QA 測試驗證任務書】複製指派給 QA 執行審查並回傳報告；若 QA 報告出現異議我將進入階段 4.5 強制仲裁；若全數靜態通過，請回傳 QA 報告或指示推進階段 5。
