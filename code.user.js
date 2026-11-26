@@ -28,9 +28,10 @@
 
 
     // ==========================================
-    // 1. 組態與本機儲存定義 (v1.0.7 Schema)
+    // 1. 組態與本機儲存定義 (v1.0.7 Schema & DEF-04/07 淨化守衛)
     // ==========================================
     const STORAGE_KEY = 'gas_auto_title_syncer_v1';
+    const CSS_PX_REGEX = /^-?\d+(?:\.\d+)?px$/i;
 
 
     const DOCK_THEMES = {
@@ -77,6 +78,104 @@
     };
 
 
+    function parseUserRegex(rawStr) {
+        if (!rawStr || typeof rawStr !== 'string') return null;
+        const str = rawStr.trim();
+        if (!str) return null;
+        const m = str.match(/^\/(.*)\/([a-z]*)$/i);
+        try {
+            const re = m ? new RegExp(m[1], m[2]) : new RegExp(str, 'i');
+            if (re.test('')) return null;
+            re.lastIndex = 0;
+            return re;
+        } catch (e) {
+            return null;
+        }
+    }
+
+
+    function sanitizeConfig(rawObj) {
+        const raw = (rawObj && typeof rawObj === 'object') ? rawObj : {};
+
+
+        const dockSide = (raw.dockSide === 'left' || raw.dockSide === 'right')
+            ? raw.dockSide
+            : DEFAULT_CONFIG.dockSide;
+
+
+        const dockTheme = (typeof raw.dockTheme === 'string' && Object.prototype.hasOwnProperty.call(DOCK_THEMES, raw.dockTheme))
+            ? raw.dockTheme
+            : DEFAULT_CONFIG.dockTheme;
+
+
+        const dockSwipeMode = (raw.dockSwipeMode === 'action' || raw.dockSwipeMode === 'config' || raw.dockSwipeMode === 'switchSide')
+            ? raw.dockSwipeMode
+            : DEFAULT_CONFIG.dockSwipeMode;
+
+
+        const maxTopBound = Math.max(400, (typeof window !== 'undefined' && window.innerHeight ? window.innerHeight - 70 : 1080));
+        const dockTop = (typeof raw.dockTop === 'number' && Number.isFinite(raw.dockTop))
+            ? Math.max(40, Math.min(maxTopBound, Math.round(raw.dockTop)))
+            : DEFAULT_CONFIG.dockTop;
+
+
+        const parsedMaxLen = parseInt(raw.maxLength, 10);
+        const maxLength = Number.isFinite(parsedMaxLen)
+            ? Math.max(10, Math.min(100, parsedMaxLen))
+            : DEFAULT_CONFIG.maxLength;
+
+
+        let actionOrbPos = Object.assign({}, DEFAULT_CONFIG.actionOrbPos);
+        if (raw.actionOrbPos && typeof raw.actionOrbPos === 'object' &&
+            typeof raw.actionOrbPos.right === 'string' && CSS_PX_REGEX.test(raw.actionOrbPos.right.trim()) &&
+            typeof raw.actionOrbPos.bottom === 'string' && CSS_PX_REGEX.test(raw.actionOrbPos.bottom.trim())) {
+            actionOrbPos = {
+                right: raw.actionOrbPos.right.trim(),
+                bottom: raw.actionOrbPos.bottom.trim()
+            };
+        }
+
+
+        const primaryRegex = (typeof raw.primaryRegex === 'string' && (!raw.primaryRegex.trim() || parseUserRegex(raw.primaryRegex) !== null))
+            ? raw.primaryRegex.trim()
+            : DEFAULT_CONFIG.primaryRegex;
+
+
+        const fallbackRegex = (typeof raw.fallbackRegex === 'string' && (!raw.fallbackRegex.trim() || parseUserRegex(raw.fallbackRegex) !== null))
+            ? raw.fallbackRegex.trim()
+            : DEFAULT_CONFIG.fallbackRegex;
+
+
+        const cleanRegex = (typeof raw.cleanRegex === 'string' && (!raw.cleanRegex.trim() || parseUserRegex(raw.cleanRegex) !== null))
+            ? raw.cleanRegex.trim()
+            : DEFAULT_CONFIG.cleanRegex;
+
+
+        const sheetSyncUrl = typeof raw.sheetSyncUrl === 'string'
+            ? raw.sheetSyncUrl.trim()
+            : DEFAULT_CONFIG.sheetSyncUrl;
+
+
+        return {
+            dockSide,
+            dockTop,
+            dockTheme,
+            dockSwipeMode,
+            showActionOrb: typeof raw.showActionOrb === 'boolean' ? raw.showActionOrb : DEFAULT_CONFIG.showActionOrb,
+            actionOrbPos,
+            primaryRegex,
+            fallbackRegex,
+            cleanRegex,
+            maxLength,
+            autoSave: typeof raw.autoSave === 'boolean' ? raw.autoSave : DEFAULT_CONFIG.autoSave,
+            useNativeCopyEngine: typeof raw.useNativeCopyEngine === 'boolean' ? raw.useNativeCopyEngine : DEFAULT_CONFIG.useNativeCopyEngine,
+            parseScriptMeta: typeof raw.parseScriptMeta === 'boolean' ? raw.parseScriptMeta : DEFAULT_CONFIG.parseScriptMeta,
+            fallbackToFirstLine: typeof raw.fallbackToFirstLine === 'boolean' ? raw.fallbackToFirstLine : DEFAULT_CONFIG.fallbackToFirstLine,
+            sheetSyncUrl
+        };
+    }
+
+
     function loadConfig() {
         let saved = null;
         try {
@@ -88,30 +187,7 @@
         } catch (e) {}
 
 
-        const merged = Object.assign({}, DEFAULT_CONFIG, (saved && typeof saved === 'object') ? saved : {});
-
-
-        if (!merged.actionOrbPos || typeof merged.actionOrbPos !== 'object') {
-            merged.actionOrbPos = Object.assign({}, DEFAULT_CONFIG.actionOrbPos);
-        }
-        if (typeof merged.useNativeCopyEngine !== 'boolean') {
-            merged.useNativeCopyEngine = DEFAULT_CONFIG.useNativeCopyEngine;
-        }
-        if (typeof merged.parseScriptMeta !== 'boolean') {
-            merged.parseScriptMeta = DEFAULT_CONFIG.parseScriptMeta;
-        }
-        if (typeof merged.fallbackToFirstLine !== 'boolean') {
-            merged.fallbackToFirstLine = DEFAULT_CONFIG.fallbackToFirstLine;
-        }
-        if (typeof merged.showActionOrb !== 'boolean') {
-            merged.showActionOrb = DEFAULT_CONFIG.showActionOrb;
-        }
-        if (typeof merged.autoSave !== 'boolean') {
-            merged.autoSave = DEFAULT_CONFIG.autoSave;
-        }
-
-
-        return merged;
+        return sanitizeConfig(saved);
     }
 
 
@@ -196,10 +272,14 @@
 
     function findTurnEditButton(lastTurn) {
         const TITLE_EDIT_LABEL = 'Edit prompt title and description';
-        const directBtn = lastTurn.querySelector('button[aria-label="Edit"], button[mattooltip="Edit"]');
-        if (directBtn && directBtn.getAttribute('aria-label') !== TITLE_EDIT_LABEL) {
-            return directBtn;
-        }
+        const directBtns = Array.from(lastTurn.querySelectorAll('button[aria-label="Edit"], button[mattooltip="Edit"]'));
+        const directMatch = directBtns.find(btn =>
+            btn.getAttribute('aria-label') !== TITLE_EDIT_LABEL &&
+            !btn.closest('ms-text-chunk, markdown-renderer, ms-thought-chunk, .thoughts-container')
+        );
+        if (directMatch) return directMatch;
+
+
         const actionScope = lastTurn.querySelector('.turn-actions, .actions-wrapper, [role="toolbar"], .model-turn-header') || lastTurn;
         const buttons = Array.from(actionScope.querySelectorAll('button'));
         return buttons.find(btn => {
@@ -220,7 +300,24 @@
         const clone = targetEl.cloneNode(true);
         const noiseEls = clone.querySelectorAll('ms-thought-chunk, .thoughts-container, mat-icon, button, .turn-actions, .actions-wrapper, [role="toolbar"], .model-turn-header');
         noiseEls.forEach(el => el.remove());
-        return clone.innerText || '';
+
+
+        const brEls = Array.from(clone.querySelectorAll('br'));
+        brEls.forEach(br => {
+            if (br.parentNode) {
+                br.parentNode.replaceChild(document.createTextNode('\n'), br);
+            }
+        });
+
+
+        const blockEls = Array.from(clone.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6, pre, blockquote, tr'));
+        blockEls.forEach(el => {
+            el.appendChild(document.createTextNode('\n'));
+        });
+
+
+        const rawText = clone.textContent || '';
+        return rawText.replace(/\n{3,}/g, '\n\n');
     }
 
 
@@ -316,18 +413,6 @@
     // ==========================================
     // 5. 多語系腳本標頭識別 ➔ 正則匹配 ➔ 前三行特徵打分 ➔ 清洗管線
     // ==========================================
-    function parseUserRegex(rawStr) {
-        if (!rawStr || typeof rawStr !== 'string') return null;
-        const str = rawStr.trim();
-        const m = str.match(/^\/(.*)\/([a-z]*)$/i);
-        try {
-            return m ? new RegExp(m[1], m[2]) : new RegExp(str, 'i');
-        } catch (e) {
-            return null;
-        }
-    }
-
-
     function extractAllMatches(text, regex) {
         if (!regex || !text) return [];
         const flags = regex.flags.includes('g') ? regex.flags : regex.flags + 'g';
@@ -338,11 +423,18 @@
             gRegex = regex;
         }
         const matches = [];
+        const MAX_ITERATIONS = 1000;
+        let iterations = 0;
         let m;
-        while ((m = gRegex.exec(text)) !== null) {
+        while (iterations < MAX_ITERATIONS && (m = gRegex.exec(text)) !== null) {
+            iterations++;
             const val = m[1] || m[0];
             if (val && val.trim()) matches.push(val.trim());
             if (!gRegex.global) break;
+            if (m[0].length === 0) {
+                if (gRegex.lastIndex >= text.length) break;
+                gRegex.lastIndex += 1;
+            }
         }
         return matches;
     }
@@ -370,13 +462,13 @@
 
 
         // 2. AutoHotkey (.ahk / .ahk2)
-        const ahkStartMatch = head.match(/^[^\S\r\n]*#Requires[^\S\r\n]+AutoHotkey|^[^\S\r\n]*;[^\S\r\n]*腳本名稱[：:]|```ahk/im);
+        const ahkStartMatch = head.match(/^[^\S\r\n]*#Requires[^\S\r\n]+AutoHotkey|^[^\S\r\n]*;[^\S\r\n]*腳本名稱[：:]|```ahk|^[^\S\r\n]*(?:[a-zA-Z0-9_]+[^\S\r\n]*:=[^\S\r\n]*)?Gui[^\S\r\n]*\(/im);
         if (ahkStartMatch) {
             const ahkStart = ahkStartMatch.index;
-            const ahkSlice = head.slice(ahkStart);
-            let nameMatch = ahkSlice.match(/^[^\S\r\n]*;[^\S\r\n]*(?:腳本|專案|工具)?名稱[：:][^\S\r\n]*([^\r\n]+)/m);
+            const ahkScope = /^```/i.test(ahkStartMatch[0]) ? head.slice(ahkStart) : head;
+            let nameMatch = ahkScope.match(/^[^\S\r\n]*;[^\S\r\n]*(?:腳本|專案|工具)?名稱[：:][^\S\r\n]*([^\r\n]+)/m);
             if (!nameMatch) {
-                nameMatch = ahkSlice.match(/\bGui[^\S\r\n]*\([^\S\r\n]*(?:["'][^"'\r\n]*["'])?[^\S\r\n]*,[^\S\r\n]*["']([^"'\r\n]+)["']/i);
+                nameMatch = ahkScope.match(/\bGui[^\S\r\n]*\([^\S\r\n]*(?:["'][^"'\r\n]*["'])?[^\S\r\n]*,[^\S\r\n]*["']([^"'\r\n]+)["']/i);
             }
             if (nameMatch && nameMatch[1].trim()) {
                 return {
@@ -713,17 +805,18 @@
 
 
     // ==========================================
-    // 7. 雲端試算表同步與 CSV 解析引擎 (含 GID 穿透)
+    // 7. 雲端試算表同步與 CSV 解析引擎 (DEF-02 白名單與安全請求)
     // ==========================================
     function getGoogleSheetsCsvUrl(rawUrl) {
-        if (!rawUrl) return null;
-        const match = rawUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-        if (!match) return rawUrl;
+        if (!rawUrl || typeof rawUrl !== 'string') return null;
+        const trimmed = rawUrl.trim();
+        const match = trimmed.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/i);
+        if (!match) return null;
         const docId = match[1];
 
 
         let gid = '';
-        const gidMatch = rawUrl.match(/[#?&]gid=([0-9]+)/);
+        const gidMatch = trimmed.match(/[#?&]gid=([0-9]+)/);
         if (gidMatch) {
             gid = `&gid=${gidMatch[1]}`;
         }
@@ -733,31 +826,29 @@
 
     function fetchCloudData(url) {
         return new Promise((resolve, reject) => {
-            fetch(url, { credentials: 'omit' })
-                .then(res => {
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    return res.text();
-                })
-                .then(text => resolve(text))
-                .catch(fetchErr => {
-                    if (typeof GM_xmlhttpRequest !== 'undefined') {
-                        GM_xmlhttpRequest({
-                            method: 'GET',
-                            url: url,
-                            anonymous: true,
-                            onload: (res) => {
-                                if (res.status >= 200 && res.status < 300) {
-                                    resolve(res.responseText);
-                                } else {
-                                    reject(new Error(`GM_xhr HTTP ${res.status}`));
-                                }
-                            },
-                            onerror: (err) => reject(err)
-                        });
-                    } else {
-                        reject(fetchErr);
-                    }
+            if (typeof GM_xmlhttpRequest !== 'undefined') {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    url: url,
+                    anonymous: true,
+                    onload: (res) => {
+                        if (res.status >= 200 && res.status < 300) {
+                            resolve(res.responseText);
+                        } else {
+                            reject(new Error(`GM_xhr HTTP ${res.status}`));
+                        }
+                    },
+                    onerror: (err) => reject(new Error((err && err.error) ? err.error : 'GM_xhr 連線錯誤'))
                 });
+            } else {
+                fetch(url, { credentials: 'omit' })
+                    .then(res => {
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return res.text();
+                    })
+                    .then(text => resolve(text))
+                    .catch(err => reject(err));
+            }
         });
     }
 
@@ -1123,11 +1214,11 @@
 
         btnFetchSheet.onclick = async () => {
             const rawUrl = sheetUrlInp.value.trim();
-            if (!rawUrl) {
-                showToast('⚠️ 請先輸入有效的 Google 試算表網址！');
+            const csvUrl = getGoogleSheetsCsvUrl(rawUrl);
+            if (csvUrl === null) {
+                showToast('⚠️ 請輸入有效的 Google 試算表網址 (docs.google.com)！');
                 return;
             }
-            const csvUrl = getGoogleSheetsCsvUrl(rawUrl);
             btnFetchSheet.disabled = true;
             btnFetchSheet.textContent = '⏳ 連線同步中...';
 
@@ -1179,21 +1270,43 @@
                 }
 
 
+                // DEF-01：寫入 config 前執行語法與零寬守衛驗證
                 let updatedCount = 0;
+                let rejectedCount = 0;
+
+
                 if (hasValidPrimary) {
-                    inp1.value = pendingPrimary;
-                    config.primaryRegex = pendingPrimary;
-                    updatedCount++;
+                    if (parseUserRegex(pendingPrimary) !== null) {
+                        inp1.value = pendingPrimary;
+                        config.primaryRegex = pendingPrimary;
+                        updatedCount++;
+                    } else {
+                        rejectedCount++;
+                    }
                 }
                 if (hasValidFallback) {
-                    inp2.value = pendingFallback;
-                    config.fallbackRegex = pendingFallback;
-                    updatedCount++;
+                    if (parseUserRegex(pendingFallback) !== null) {
+                        inp2.value = pendingFallback;
+                        config.fallbackRegex = pendingFallback;
+                        updatedCount++;
+                    } else {
+                        rejectedCount++;
+                    }
                 }
                 if (hasValidClean) {
-                    inp3.value = pendingClean;
-                    config.cleanRegex = pendingClean;
-                    updatedCount++;
+                    if (parseUserRegex(pendingClean) !== null) {
+                        inp3.value = pendingClean;
+                        config.cleanRegex = pendingClean;
+                        updatedCount++;
+                    } else {
+                        rejectedCount++;
+                    }
+                }
+
+
+                if (updatedCount === 0) {
+                    showToast('⚠️ 雲端正則均存在語法錯誤或退化零寬匹配，已拒絕寫入並維持原值！');
+                    return;
                 }
 
 
@@ -1201,7 +1314,11 @@
                 saveConfig(config);
 
 
-                showToast(`✅ 成功從雲端同步 ${updatedCount} 組正則！\n(已即時更新 Tab 1 欄位)`);
+                if (rejectedCount > 0) {
+                    showToast(`⚠️ 已同步 ${updatedCount} 組有效正則；另有 ${rejectedCount} 組退化零寬正則遭拒！`);
+                } else {
+                    showToast(`✅ 成功從雲端同步 ${updatedCount} 組正則！\n(已即時更新 Tab 1 欄位)`);
+                }
             } catch (err) {
                 showToast(`❌ 雲端同步失敗：${err.message || '連線錯誤'}`);
             } finally {
@@ -1240,7 +1357,7 @@
         btnExportJson.onmouseover = () => btnExportJson.style.background = '#3b82f6';
         btnExportJson.onmouseout = () => btnExportJson.style.background = '#2563eb';
         btnExportJson.onclick = () => {
-            const exportData = Object.assign({}, config, {
+            const exportData = sanitizeConfig(Object.assign({}, config, {
                 dockSwipeMode: swipeSel.value,
                 showActionOrb: orbChk.checked,
                 fallbackToFirstLine: firstLineChk.checked,
@@ -1254,7 +1371,7 @@
                 maxLength: parseInt(lenInp.value, 10) || 60,
                 autoSave: chkBox.checked,
                 sheetSyncUrl: sheetUrlInp.value.trim()
-            });
+            }));
             const jsonStr = JSON.stringify(exportData, null, 2);
             if (typeof GM_setClipboard !== 'undefined') {
                 GM_setClipboard(jsonStr);
@@ -1289,31 +1406,30 @@
 
             try {
                 const parsed = JSON.parse(jsonText);
-                if (typeof parsed !== 'object' || parsed === null) throw new Error('無效的 JSON 結構');
-
-
-                if (parsed.dockSwipeMode) {
-                    swipeSel.value = parsed.dockSwipeMode;
-                    microTip.textContent = getMicrocopyText(swipeSel.value);
+                if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+                    throw new Error('無效的 JSON 結構');
                 }
-                if (typeof parsed.showActionOrb === 'boolean') orbChk.checked = parsed.showActionOrb;
-                if (typeof parsed.fallbackToFirstLine === 'boolean') firstLineChk.checked = parsed.fallbackToFirstLine;
-                if (typeof parsed.useNativeCopyEngine === 'boolean') nativeCopyChk.checked = parsed.useNativeCopyEngine;
-                if (typeof parsed.parseScriptMeta === 'boolean') scriptMetaChk.checked = parsed.parseScriptMeta;
-                if (parsed.dockSide) sideSel.value = parsed.dockSide;
-                if (parsed.dockTheme) themeSel.value = parsed.dockTheme;
-                if (parsed.primaryRegex) inp1.value = parsed.primaryRegex;
-                if (parsed.fallbackRegex) inp2.value = parsed.fallbackRegex;
-                if (parsed.cleanRegex) inp3.value = parsed.cleanRegex;
-                if (parsed.maxLength) lenInp.value = parsed.maxLength;
-                if (typeof parsed.autoSave === 'boolean') chkBox.checked = parsed.autoSave;
-                if (parsed.sheetSyncUrl) sheetUrlInp.value = parsed.sheetSyncUrl;
 
 
-                config = Object.assign({}, config, parsed);
-                if (!config.actionOrbPos || typeof config.actionOrbPos !== 'object') {
-                    config.actionOrbPos = Object.assign({}, DEFAULT_CONFIG.actionOrbPos);
-                }
+                config = sanitizeConfig(Object.assign({}, config, parsed));
+
+
+                swipeSel.value = config.dockSwipeMode;
+                microTip.textContent = getMicrocopyText(swipeSel.value);
+                orbChk.checked = config.showActionOrb;
+                firstLineChk.checked = config.fallbackToFirstLine;
+                nativeCopyChk.checked = config.useNativeCopyEngine;
+                scriptMetaChk.checked = config.parseScriptMeta;
+                sideSel.value = config.dockSide;
+                themeSel.value = config.dockTheme;
+                inp1.value = config.primaryRegex;
+                inp2.value = config.fallbackRegex;
+                inp3.value = config.cleanRegex;
+                lenInp.value = config.maxLength;
+                chkBox.checked = config.autoSave;
+                sheetUrlInp.value = config.sheetSyncUrl;
+
+
                 saveConfig(config);
                 injectUI(true);
                 showToast('✅ 設定已由剪貼簿成功還原並載入！');
@@ -1355,19 +1471,34 @@
         btnSave.onmouseover = () => btnSave.style.background = '#a855f7';
         btnSave.onmouseout = () => btnSave.style.background = '#9333ea';
         btnSave.onclick = () => {
-            config.dockSwipeMode = swipeSel.value;
-            config.showActionOrb = orbChk.checked;
-            config.fallbackToFirstLine = firstLineChk.checked;
-            config.useNativeCopyEngine = nativeCopyChk.checked;
-            config.parseScriptMeta = scriptMetaChk.checked;
-            config.dockSide = sideSel.value;
-            config.dockTheme = themeSel.value;
-            config.primaryRegex = inp1.value.trim();
-            config.fallbackRegex = inp2.value.trim();
-            config.cleanRegex = inp3.value.trim();
-            config.maxLength = parseInt(lenInp.value, 10) || 60;
-            config.autoSave = chkBox.checked;
-            config.sheetSyncUrl = sheetUrlInp.value.trim();
+            const v1 = inp1.value.trim();
+            const v2 = inp2.value.trim();
+            const v3 = inp3.value.trim();
+
+
+            if ((v1 && parseUserRegex(v1) === null) ||
+                (v2 && parseUserRegex(v2) === null) ||
+                (v3 && parseUserRegex(v3) === null)) {
+                showToast('⚠️ 正則表達式語法無效或會匹配空字串（退化零寬匹配），已拒絕儲存並維持原值！');
+                return;
+            }
+
+
+            config = sanitizeConfig(Object.assign({}, config, {
+                dockSwipeMode: swipeSel.value,
+                showActionOrb: orbChk.checked,
+                fallbackToFirstLine: firstLineChk.checked,
+                useNativeCopyEngine: nativeCopyChk.checked,
+                parseScriptMeta: scriptMetaChk.checked,
+                dockSide: sideSel.value,
+                dockTheme: themeSel.value,
+                primaryRegex: v1,
+                fallbackRegex: v2,
+                cleanRegex: v3,
+                maxLength: parseInt(lenInp.value, 10) || 60,
+                autoSave: chkBox.checked,
+                sheetSyncUrl: sheetUrlInp.value.trim()
+            }));
             saveConfig(config);
             overlay.remove();
             injectUI(true);
@@ -1393,7 +1524,7 @@
 
 
     // ==========================================
-    // 9. 多工手勢把手與懸浮執行球核心引擎
+    // 9. 多工手勢把手與懸浮執行球核心引擎 (DEF-06 失焦釋放保護)
     // ==========================================
     function getHoverCursor(mode, isLeft) {
         if (mode === 'config') {
@@ -1462,6 +1593,7 @@
                 const initialTop = dockOrb.offsetTop;
                 let dragDirection = null;
                 let isThresholdPassed = false;
+                let cleanedUp = false;
 
 
                 dockOrb.style.transition = 'none';
@@ -1510,9 +1642,12 @@
                 }
 
 
-                function onMouseUp() {
+                function finishDockDrag() {
+                    if (cleanedUp) return;
+                    cleanedUp = true;
                     window.removeEventListener('mousemove', onMouseMove);
-                    window.removeEventListener('mouseup', onMouseUp);
+                    window.removeEventListener('mouseup', finishDockDrag);
+                    window.removeEventListener('blur', finishDockDrag);
 
 
                     dockOrb._isDragging = false;
@@ -1554,7 +1689,8 @@
 
 
                 window.addEventListener('mousemove', onMouseMove);
-                window.addEventListener('mouseup', onMouseUp);
+                window.addEventListener('mouseup', finishDockDrag);
+                window.addEventListener('blur', finishDockDrag);
             });
 
 
@@ -1583,6 +1719,7 @@
                     const rect = newActionOrb.getBoundingClientRect();
                     initialR = window.innerWidth - rect.right;
                     initialB = window.innerHeight - rect.bottom;
+                    let cleanedUp = false;
                     newActionOrb.style.cursor = 'grabbing';
 
 
@@ -1597,9 +1734,12 @@
                     }
 
 
-                    function onMouseUp() {
+                    function finishActionDrag() {
+                        if (cleanedUp) return;
+                        cleanedUp = true;
                         window.removeEventListener('mousemove', onMouseMove);
-                        window.removeEventListener('mouseup', onMouseUp);
+                        window.removeEventListener('mouseup', finishActionDrag);
+                        window.removeEventListener('blur', finishActionDrag);
                         newActionOrb.style.cursor = 'grab';
 
 
@@ -1610,8 +1750,11 @@
                             runPipeline();
                         }
                     }
+
+
                     window.addEventListener('mousemove', onMouseMove);
-                    window.addEventListener('mouseup', onMouseUp);
+                    window.addEventListener('mouseup', finishActionDrag);
+                    window.addEventListener('blur', finishActionDrag);
                 });
 
 
