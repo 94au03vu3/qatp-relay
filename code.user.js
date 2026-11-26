@@ -16,14 +16,17 @@
 // @connect      docs.google.com
 // @connect      googleusercontent.com
 // @connect      api.github.com
+// @connect      gist.github.com
 // @connect      gist.githubusercontent.com
 // @description:zh-TW
 // @downloadURL https://update.greasyfork.org/scripts/601102/GitHub%20Gist%20%E4%B8%80%E9%8D%B5%20QATP%20%E5%B7%A5%E5%85%B7.user.js
 // @updateURL https://update.greasyfork.org/scripts/601102/GitHub%20Gist%20%E4%B8%80%E9%8D%B5%20QATP%20%E5%B7%A5%E5%85%B7.meta.js
 // ==/UserScript==
 
+
 (function () {
   'use strict';
+
 
   // ==========================================
   // 常數與設定宣告 (M01 / M04 / v1.2.0)
@@ -33,6 +36,7 @@
   const SESSION_KEY_SMART = 'gist_qatp_pending_smart';
   const SESSION_KEY_RELAY = 'gist_qatp_pending_relay';
 
+
   const STORAGE_POS_KEY = 'gist_qatp_toolbar_pos_v1';
   const STORAGE_BOARD_POS_KEY = 'gist_qatp_board_pos_v1';
   const STORAGE_GENERAL_BAR_POS_KEY = 'gist_qatp_general_bar_pos_v1';
@@ -40,27 +44,33 @@
   const STORAGE_CONFIG_KEY_V2 = 'gist_qatp_config_v2';
   const STORAGE_CONFIG_KEY_V1 = 'gist_qatp_config_v1';
 
+
   const VIEWPORT_MARGIN = 8;
+
 
   const DEFAULT_POSITION = {
     top: 72,
     right: 24
   };
 
+
   const DEFAULT_BOARD_POSITION = {
     top: 72,
     right: 320
   };
+
 
   const DEFAULT_GENERAL_BAR_POSITION = {
     top: 340,
     right: 24
   };
 
+
   const DEFAULT_ORB_POSITION = {
     side: 'left',
     topPercent: 40
   };
+
 
   // v1.2.0 預設設定物件 (Deep Fallback 基線)
   const DEFAULT_CONFIG_V2_1_2 = {
@@ -113,6 +123,7 @@
     cloudGeneralFollowupKeyword: '通用審查-續審',
     generalFollowupCopyPrompt: true,
 
+
     // --- 跨倉中繼欄位 ---
     relayRepoName: 'qatp-relay',
     relayRepoBranch: 'main',
@@ -123,11 +134,18 @@
     ]
   };
 
+
   // 全域統一檔名合法性正則 (P3-02: OBS-A 純點號防禦加固)
   const safeFileRegex = /^(?!\.+$)[a-zA-Z0-9_\-\.]+$/;
 
+
   // 分支名稱正則守衛 (ITEM-BL-03: 禁止連續雙點 .. 與尾部 .lock)
   const BRANCH_NAME_REGEX = /^(?!.*\.\.)(?!.*\.lock$)[a-zA-Z0-9_\-\.\/]+$/;
+
+
+  // 當 GM 寫入失敗時，於當前頁面階段維持暫態套用
+  let transientConfigCache = null;
+
 
   // ==========================================
   // 正則字串解析器 (支援 /pattern/flags 格式)
@@ -147,38 +165,49 @@
     }
   }
 
+
   // ==========================================
   // 配置管理器模組 (Config Manager)
   // ==========================================
   function loadConfig() {
     let raw = null;
-    try {
-      if (typeof GM_getValue === 'function') {
-        raw = GM_getValue(STORAGE_CONFIG_KEY_V2, null);
-        if (!raw) {
-          raw = GM_getValue(STORAGE_CONFIG_KEY_V1, null);
+    if (transientConfigCache && typeof transientConfigCache === 'object') {
+      raw = transientConfigCache;
+    } else {
+      try {
+        if (typeof GM_getValue === 'function') {
+          raw = GM_getValue(STORAGE_CONFIG_KEY_V2, null);
+          if (!raw) {
+            raw = GM_getValue(STORAGE_CONFIG_KEY_V1, null);
+          }
         }
+      } catch (e) {
+        console.warn('[QATP] 無法讀取 GM 設定，使用基線設定', e);
       }
-    } catch (e) {
-      console.warn('[QATP] 無法讀取 GM 設定，使用基線設定', e);
     }
+
 
     if (!raw || typeof raw !== 'object') {
       return JSON.parse(JSON.stringify(DEFAULT_CONFIG_V2_1_2));
     }
 
+
     const config = JSON.parse(JSON.stringify(DEFAULT_CONFIG_V2_1_2));
+
 
     config.layoutMode = ['single', 'double', 'horizontal'].includes(raw.layoutMode) ? raw.layoutMode : DEFAULT_CONFIG_V2_1_2.layoutMode;
     config.orbSide = (raw.orbSide === 'left' || raw.orbSide === 'right') ? raw.orbSide : DEFAULT_CONFIG_V2_1_2.orbSide;
     config.showFileBoard = typeof raw.showFileBoard === 'boolean' ? raw.showFileBoard : DEFAULT_CONFIG_V2_1_2.showFileBoard;
     config.showGeneralBar = typeof raw.showGeneralBar === 'boolean' ? raw.showGeneralBar : DEFAULT_CONFIG_V2_1_2.showGeneralBar;
 
+
     const boardW = Number(raw.fileBoardMaxWidth);
     config.fileBoardMaxWidth = (!isNaN(boardW) && boardW >= 240 && boardW <= 600) ? boardW : DEFAULT_CONFIG_V2_1_2.fileBoardMaxWidth;
 
+
     const fs = Number(raw.buttonFontSize);
     config.buttonFontSize = (!isNaN(fs) && fs >= 12 && fs <= 20) ? fs : DEFAULT_CONFIG_V2_1_2.buttonFontSize;
+
 
     // 按鈕顯隱配置
     if (raw.buttonVisibility && typeof raw.buttonVisibility === 'object') {
@@ -189,7 +218,9 @@
       config.buttonVisibility.extractOnly = typeof raw.buttonVisibility.extractOnly === 'boolean' ? raw.buttonVisibility.extractOnly : DEFAULT_CONFIG_V2_1_2.buttonVisibility.extractOnly;
     }
 
+
     config.codeNamingMode = ['infer_code', 'infer_name', 'custom'].includes(raw.codeNamingMode) ? raw.codeNamingMode : DEFAULT_CONFIG_V2_1_2.codeNamingMode;
+
 
     if (typeof raw.customCodeFileName === 'string' && safeFileRegex.test(raw.customCodeFileName.trim())) {
       config.customCodeFileName = raw.customCodeFileName.trim();
@@ -201,10 +232,13 @@
       config.defaultFileName = raw.defaultFileName.trim();
     }
 
+
     config.autoNewGistOnFinished = typeof raw.autoNewGistOnFinished === 'boolean' ? raw.autoNewGistOnFinished : DEFAULT_CONFIG_V2_1_2.autoNewGistOnFinished;
     config.autoSubmitDualReady = typeof raw.autoSubmitDualReady === 'boolean' ? raw.autoSubmitDualReady : DEFAULT_CONFIG_V2_1_2.autoSubmitDualReady;
 
+
     config.enableMiddleClick = typeof raw.enableMiddleClick === 'boolean' ? raw.enableMiddleClick : DEFAULT_CONFIG_V2_1_2.enableMiddleClick;
+
 
     // 熱鍵允許空字串停用，僅非字串時才回退預設值
     config.smartAssemblyHotkey = typeof raw.smartAssemblyHotkey === 'string'
@@ -217,11 +251,13 @@
       ? raw.generalFollowupHotkey.trim()
       : DEFAULT_CONFIG_V2_1_2.generalFollowupHotkey;
 
+
     config.codeRegex = typeof raw.codeRegex === 'string' && raw.codeRegex.trim() ? raw.codeRegex.trim() : DEFAULT_CONFIG_V2_1_2.codeRegex;
     config.qatpPrimaryToken = typeof raw.qatpPrimaryToken === 'string' && raw.qatpPrimaryToken.trim() ? raw.qatpPrimaryToken.trim() : DEFAULT_CONFIG_V2_1_2.qatpPrimaryToken;
     config.qatpSecondaryPattern = typeof raw.qatpSecondaryPattern === 'string' && raw.qatpSecondaryPattern.trim() ? raw.qatpSecondaryPattern.trim() : DEFAULT_CONFIG_V2_1_2.qatpSecondaryPattern;
     config.qatpRegex = typeof raw.qatpRegex === 'string' && raw.qatpRegex.trim() ? raw.qatpRegex.trim() : DEFAULT_CONFIG_V2_1_2.qatpRegex;
     config.filterRegex = typeof raw.filterRegex === 'string' && raw.filterRegex.trim() ? raw.filterRegex.trim() : DEFAULT_CONFIG_V2_1_2.filterRegex;
+
 
     if (Array.isArray(raw.noteKeywords) && raw.noteKeywords.length > 0) {
       config.noteKeywords = raw.noteKeywords.map((k) => String(k).trim()).filter(Boolean);
@@ -229,6 +265,7 @@
     if (typeof raw.jsonSyncUrl === 'string' && /^https?:\/\//i.test(raw.jsonSyncUrl.trim())) {
       config.jsonSyncUrl = raw.jsonSyncUrl.trim();
     }
+
 
     if (typeof raw.cloudEndpointPrimary === 'string' && /^https?:\/\//i.test(raw.cloudEndpointPrimary.trim())) {
       config.cloudEndpointPrimary = raw.cloudEndpointPrimary.trim();
@@ -247,9 +284,11 @@
       ? raw.cloudGeneralFollowupKeyword.trim()
       : DEFAULT_CONFIG_V2_1_2.cloudGeneralFollowupKeyword;
 
+
     config.generalFollowupCopyPrompt = typeof raw.generalFollowupCopyPrompt === 'boolean'
       ? raw.generalFollowupCopyPrompt
       : DEFAULT_CONFIG_V2_1_2.generalFollowupCopyPrompt;
+
 
     // 中繼倉庫與分支欄位回退防護 (ITEM-BL-03)
     if (typeof raw.relayRepoName === 'string' && safeFileRegex.test(raw.relayRepoName.trim())) {
@@ -268,24 +307,30 @@
       });
     }
 
+
     return config;
   }
+
 
   function saveConfig(newConfig) {
     try {
       if (typeof GM_setValue === 'function') {
         GM_setValue(STORAGE_CONFIG_KEY_V2, newConfig);
+        transientConfigCache = null;
         return true;
       }
+      transientConfigCache = JSON.parse(JSON.stringify(newConfig));
       return false;
     } catch (e) {
       console.error('[QATP] 保存配置失敗', e);
+      transientConfigCache = JSON.parse(JSON.stringify(newConfig));
       return false;
     }
   }
 
+
   // ==========================================
-  // 樣式動態注入模組 (三實體拓撲 / CSS Specificity Guard)
+  // 樣式動態注入模組 (三實體拓撲 / CSS Specificity Guard / HF-03 窄視窗折行)
   // ==========================================
   function injectStyles() {
     let styleEl = document.getElementById('gist-qatp-injected-style');
@@ -295,10 +340,12 @@
       document.head.appendChild(styleEl);
     }
 
+
     const config = loadConfig();
     const fs = config.buttonFontSize || 15;
     const lh = fs + 6;
     const maxBW = config.fileBoardMaxWidth || 380;
+
 
     styleEl.textContent = `
       /* 實體 A：操作工具列 */
@@ -472,6 +519,8 @@
       .gist-qatp-layout-horizontal {
         flex-direction: row;
         align-items: center;
+        flex-wrap: wrap;
+        max-width: calc(100vw - 16px);
       }
 
       .gist-qatp-btn {
@@ -917,6 +966,7 @@
     `;
   }
 
+
   // ==========================================
   // Toast 反饋模組
   // ==========================================
@@ -929,11 +979,14 @@
       document.body.appendChild(toast);
     }
 
+
     toast.className = `gist-qatp-toast ${type}`;
     toast.textContent = message;
 
+
     void toast.offsetWidth;
     toast.classList.add('show');
+
 
     if (toast._timer) clearTimeout(toast._timer);
     toast._timer = setTimeout(() => {
@@ -941,21 +994,33 @@
     }, duration);
   }
 
+
   // ==========================================
-  // 網址正規化與帳號動態解析演算法 (加固編輯環境探針)
+  // 網址正規化與帳號動態解析演算法 (HF-03 尾斜線容錯)
   // ==========================================
   function getCanonicalGistUrl() {
     const rawHref = window.location.href;
     const cleanUrl = rawHref.split('#')[0].split('?')[0];
-    const targetGistUrl = cleanUrl.replace(/\/edit\/?$/, '');
+    const targetGistUrl = cleanUrl.replace(/\/edit\/?$/, '').replace(/\/+$/, '');
+
 
     const gistRegex = /^https:\/\/gist\.github\.com\/[^\/\s]+\/[a-f0-9]+$/;
     if (!gistRegex.test(targetGistUrl)) {
       throw new Error('當前非有效 Gist 永久檢視頁面，無法提取網址');
     }
 
+
     return targetGistUrl;
   }
+
+
+  function encodeBranchPath(branch) {
+    return String(branch || 'main')
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+  }
+
 
   function extractGistOwner() {
     const path = window.location.pathname;
@@ -967,19 +1032,23 @@
     return '';
   }
 
+
   function isEditPage() {
     const cleanUrl = window.location.href.split('#')[0].split('?')[0];
     return /\/edit\/?$/.test(cleanUrl);
   }
+
 
   function isNewPage() {
     const path = window.location.pathname;
     return path === '/' || path === '' || path === '/forked';
   }
 
+
   function isEditorEnvironment() {
     return isEditPage() || isNewPage() || !!document.querySelector('input.js-gist-filename, textarea.file-editor-textarea');
   }
+
 
   // ==========================================
   // 動態檔案枚舉模組
@@ -987,6 +1056,7 @@
   function inspectGistFiles() {
     const isEdit = isEditorEnvironment();
     const filenames = [];
+
 
     if (isEdit) {
       const inputs = document.querySelectorAll('input.js-gist-filename, input.form-control.js-gist-filename');
@@ -1006,8 +1076,10 @@
       });
     }
 
+
     return filenames;
   }
+
 
   // ==========================================
   // 看板平滑導航與聚光燈定位 (ITEM-01)
@@ -1016,6 +1088,7 @@
     if (!targetName) return;
     const cleanTarget = targetName.trim();
     let targetEl = null;
+
 
     if (isEditorEnvironment()) {
       const fileContainers = document.querySelectorAll('.js-gist-file');
@@ -1043,6 +1116,7 @@
       }
     }
 
+
     if (targetEl) {
       targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
       targetEl.classList.add('gist-qatp-spotlight');
@@ -1054,13 +1128,15 @@
     }
   }
 
+
   // ==========================================
-  // 結案偵測演算法 (M04)
+  // 結案偵測演算法 (M04 / HF-04 排除代碼槽與 QATP 槽並複用統一分類門禁)
   // ==========================================
   function isGistArchived() {
     const files = inspectGistFiles();
     const config = loadConfig();
     const defaultName = (config.defaultFileName || 'note').toLowerCase();
+
 
     for (const name of files) {
       const lower = name.toLowerCase();
@@ -1069,22 +1145,31 @@
       }
     }
 
+
     if (isEditorEnvironment()) {
-      const handoffRegex = parseRegexPattern(config.filterRegex) || /(?:#[^\S\r\n]*舊版內容對照清單|技術交接|反向驗證清單|歷史技術債客觀勘誤表|Bottom-Up Settlement|技術交接與維護規格書)/i;
+      const qatpName = (config.qatpFileName || 'QATP.md').trim().toLowerCase();
+      const codeExtRegex = /\.(?:user\.js|js|ts|py|ahk|sh|bash|css|html|json|spec)$/i;
       const fileContainers = document.querySelectorAll('.js-gist-file');
       for (const slot of fileContainers) {
+        const nameInput = slot.querySelector('input.js-gist-filename, input.form-control.js-gist-filename');
+        const slotName = nameInput ? nameInput.value.trim().toLowerCase() : '';
+
+
+        if (slotName === qatpName) continue;
+        if (slotName && codeExtRegex.test(slotName)) continue;
+
+
         const content = getSlotContent(slot);
-        if (content) {
-          const topLines = content.split(/\r?\n/).slice(0, 15).join('\n');
-          if (handoffRegex.test(topLines)) {
-            return true;
-          }
+        if (content && classifyClipboardText(content).type === 'TYPE_HANDOFF') {
+          return true;
         }
       }
     }
 
+
     return false;
   }
+
 
   // ==========================================
   // 檔案狀態看板渲染與更新 (實體 B)
@@ -1093,23 +1178,29 @@
     const config = loadConfig();
     let board = document.getElementById('gist-qatp-file-board');
 
+
     if (!config.showFileBoard) {
       if (board) board.remove();
       return;
     }
 
+
     const files = inspectGistFiles();
+
 
     if (!board) {
       board = document.createElement('div');
       board.id = 'gist-qatp-file-board';
 
+
       const header = document.createElement('div');
       header.className = 'gist-qatp-board-header';
+
 
       const title = document.createElement('span');
       title.id = 'gist-qatp-board-title';
       title.textContent = `📁 ${files.length} 個檔案`;
+
 
       const copyBtn = document.createElement('button');
       copyBtn.id = 'gist-qatp-board-copy-btn';
@@ -1120,11 +1211,13 @@
         e.preventDefault();
         e.stopPropagation();
 
+
         const currentFiles = inspectGistFiles();
         if (currentFiles.length === 0) {
           showToast('⚠️ 看板尚無可複製的檔案', 'warning');
           return;
         }
+
 
         try {
           const textToCopy = currentFiles.join('\n');
@@ -1140,6 +1233,7 @@
         }
       });
 
+
       const closeBtn = document.createElement('button');
       closeBtn.className = 'gist-qatp-board-close';
       closeBtn.textContent = '✕';
@@ -1148,17 +1242,21 @@
         board.remove();
       });
 
+
       header.appendChild(title);
       header.appendChild(copyBtn);
       header.appendChild(closeBtn);
       board.appendChild(header);
+
 
       const list = document.createElement('ul');
       list.id = 'gist-qatp-board-list';
       list.className = 'gist-qatp-board-list';
       board.appendChild(list);
 
+
       document.body.appendChild(board);
+
 
       let savedPos = null;
       try {
@@ -1167,14 +1265,17 @@
         }
       } catch (e) {}
 
+
       applyBoardPosition(board, savedPos);
       bindBoardDrag(board);
     }
+
 
     const titleEl = document.getElementById('gist-qatp-board-title');
     if (titleEl) {
       titleEl.textContent = `📁 ${files.length} 個檔案`;
     }
+
 
     const listEl = document.getElementById('gist-qatp-board-list');
     if (listEl) {
@@ -1190,9 +1291,11 @@
           const li = document.createElement('li');
           li.className = 'gist-qatp-board-item';
 
+
           const bullet = document.createElement('span');
           bullet.className = 'gist-qatp-board-bullet';
           bullet.textContent = '•';
+
 
           const link = document.createElement('a');
           link.className = 'gist-qatp-board-link';
@@ -1205,6 +1308,7 @@
             navigateToFileCard(name);
           });
 
+
           li.appendChild(bullet);
           li.appendChild(link);
           listEl.appendChild(li);
@@ -1212,6 +1316,7 @@
       }
     }
   }
+
 
   // ==========================================
   // RFC 4180 CSV 狀態機解析規格 (防迴歸 INV-01)
@@ -1222,9 +1327,11 @@
     let rowBuffer = [];
     const grid = [];
 
+
     const len = csvText.length;
     for (let i = 0; i < len; i++) {
       const char = csvText[i];
+
 
       if (char === '"') {
         if (inQuotes && csvText[i + 1] === '"') {
@@ -1249,16 +1356,19 @@
       }
     }
 
+
     if (fieldBuffer.length > 0 || rowBuffer.length > 0) {
       rowBuffer.push(fieldBuffer);
       grid.push(rowBuffer);
     }
 
+
     return grid;
   }
 
+
   // ==========================================
-  // 雲端特權拉取模組 (防迴歸 INV-01 / REQ-FIX-03 Raw 原文抓取)
+  // 雲端特權拉取模組 (防迴歸 INV-01 / HF-03 HTML 回應過濾)
   // ==========================================
   function requestSingleUrl(url) {
     return new Promise((resolve, reject) => {
@@ -1293,17 +1403,20 @@
     });
   }
 
+
   async function fetchCloudCSV() {
     const config = loadConfig();
     const endpoints = [config.cloudEndpointPrimary, config.cloudEndpointSecondary].filter(Boolean);
+
 
     let lastErr = null;
     for (const url of endpoints) {
       try {
         const text = await requestSingleUrl(url);
-        if (text && text.trim().length > 0) {
+        if (text && text.trim().length > 0 && !isHtmlResponse(text)) {
           return text;
         }
+        lastErr = new Error(isHtmlResponse(text) ? '端點回傳 HTML 頁面而非 CSV 資料' : '端點回傳內容為空');
       } catch (err) {
         console.warn(`[QATP] 端點連線失敗: ${url}`, err);
         lastErr = err;
@@ -1312,8 +1425,9 @@
     throw new Error(`無法拉取雲端試算表模板 (${lastErr ? lastErr.message : '所有通道皆失敗'})`);
   }
 
+
   // ==========================================
-  // Google Docs 特徵 JSON 雲端同步演算法 (Safe DOM 防偽)
+  // Google Docs 特徵 JSON 雲端同步演算法 (Safe DOM 防偽 / HF-05-A 僅限檔頭檢測)
   // ==========================================
   function getGoogleDocRawUrl(url) {
     if (!url || typeof url !== 'string') return '';
@@ -1324,6 +1438,7 @@
     return '';
   }
 
+
   function getGoogleDocEditUrl(url) {
     if (!url || typeof url !== 'string') return '';
     const match = url.match(/https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/i);
@@ -1332,6 +1447,7 @@
     }
     return '';
   }
+
 
   function getGoogleSheetEditUrl(url) {
     if (!url || typeof url !== 'string') return '';
@@ -1344,24 +1460,29 @@
     return '';
   }
 
+
   function isHtmlResponse(text) {
     if (!text || typeof text !== 'string') return false;
-    const lower = text.trim().toLowerCase();
-    return lower.startsWith('<!doctype html') || lower.startsWith('<html') || lower.includes('<head>') || lower.includes('accounts.google.com');
+    const head = text.replace(/^\uFEFF/, '').trim().slice(0, 600).toLowerCase();
+    return /^(?:<!doctype\s+html\b|<html\b|<head\b)/i.test(head) || (head.startsWith('<') && head.includes('accounts.google.com'));
   }
+
 
   async function fetchCloudFeatureJSON(docUrl) {
     const rawUrl = getGoogleDocRawUrl(docUrl);
     if (!rawUrl) throw new Error('雲端 Docs 網址格式無效');
+
 
     const rawText = await requestSingleUrl(rawUrl);
     if (isHtmlResponse(rawText)) {
       throw new Error('Google Docs 回傳了 HTML 頁面，請確認文件公開共享權限已設為「知道連結的人皆可查看」');
     }
 
+
     let cleaned = rawText.replace(/^\uFEFF/, '').trim();
     cleaned = cleaned.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
     cleaned = cleaned.replace(/[\u2013\u2014]/g, '-');
+
 
     const startIdx = cleaned.indexOf('{');
     const endIdx = cleaned.lastIndexOf('}');
@@ -1370,6 +1491,7 @@
     }
     const targetJsonStr = cleaned.slice(startIdx, endIdx + 1);
 
+
     try {
       return JSON.parse(targetJsonStr);
     } catch (err) {
@@ -1377,11 +1499,14 @@
     }
   }
 
+
   async function syncFromDocJson(docUrl) {
     showToast('⏳ 正在從 Google Docs 同步特徵庫...', 'warning', 2000);
     const featureData = await fetchCloudFeatureJSON(docUrl);
 
+
     const config = loadConfig();
+
 
     if (typeof featureData.qatpPrimaryToken === 'string' && featureData.qatpPrimaryToken.trim()) {
       config.qatpPrimaryToken = featureData.qatpPrimaryToken.trim();
@@ -1399,12 +1524,15 @@
       config.noteKeywords = featureData.noteKeywords.map((k) => String(k).trim()).filter(Boolean);
     }
 
+
     config.jsonSyncUrl = docUrl.trim();
+
 
     saveConfig(config);
     showToast('🎉 特徵庫已成功從雲端同步並持久化保存！', 'success', 3000);
     return config;
   }
+
 
   // ==========================================
   // 安全變數替換與共用離線保底提示詞函式 (REQ-FIX-01 / REQ-FIX-02)
@@ -1422,6 +1550,7 @@
       .replace(/\{file_list\}/g, () => safeVal(ctx.fileListText));
   }
 
+
   function buildOfflineFallbackPrompt(mode, ctx = {}) {
     const config = loadConfig();
     const targetGistUrl = ctx.targetGistUrl || '';
@@ -1434,6 +1563,7 @@
       const m = targetRepoUrl.match(/\/([^\/]+?)(?:\.git)?$/);
       if (m && m[1]) repoName = m[1];
     }
+
 
     if (mode === 'general_init') {
       return `請依據以下中繼倉庫最新提交執行通用文件／協議首輪協作審查任務：
@@ -1451,6 +1581,7 @@ ${fileListText || '- `(請見倉庫目錄)`'}
 3. 交付格式採雙軌自適應：支援產出檔案時請使用 \`<deliver-assets>\` 封裝；純文字環境請直接以結構化 Markdown 報告交付審查結論。`;
     }
 
+
     if (mode === 'general_followup') {
       return `請依據以下中繼倉庫最新提交執行通用文件／協議續審覆核任務：
 
@@ -1466,6 +1597,7 @@ ${fileListText || '- `(請見倉庫目錄)`'}
 3. 交付格式採雙軌自適應：支援產出檔案時請使用 \`<deliver-assets>\` 封裝；純文字環境請直接以結構化 Markdown 交付差異覆核結論。`;
     }
 
+
     if (mode === 'qatp_gist') {
       return `請依據以下 Gist 來源執行 QATP 白箱測試與獨立覆核驗收任務（vNext-2 通用雙軌離線規約）：
 
@@ -1479,6 +1611,7 @@ ${targetGistUrl}
 1. 支援資源交付：使用 <deliver-assets> 區塊封裝報告與附屬資產。
 2. 純文字交付：直接以 Markdown 報告交付驗證矩陣、實機待驗項與核對清單。`;
     }
+
 
     // 預設 'qatp_repo' (vNext-2 / 通用雙軌 QATP 倉庫驗收規約)
     return `請依據以下倉庫代碼執行 QATP 白箱測試與獨立覆核驗收任務（vNext-2 通用雙軌規約）：
@@ -1495,15 +1628,17 @@ ${targetGistUrl}
 2. 純文字交付：直接以 Markdown 報告交付驗證矩陣、實機待驗項與核對清單。`;
   }
 
+
   // ==========================================
-  // 實時查詢中繼倉最新 HEAD SHA (僅 GET，嚴禁 POST/PATCH)
+  // 實時查詢中繼倉最新 HEAD SHA (僅 GET，嚴禁 POST/PATCH；HF-03 分支逐段編碼)
   // ==========================================
   async function fetchLatestRelayHeadSha(owner, repo, branch, token) {
+    const encodedBranch = encodeBranchPath(branch);
     let commitSha = '';
     try {
       const refData = await githubApiRequest(
         'GET',
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${branch}`,
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${encodedBranch}`,
         token
       );
       commitSha = refData && refData.object ? refData.object.sha : '';
@@ -1511,7 +1646,7 @@ ${targetGistUrl}
       if (err && err.status === 404) {
         const refDataFallback = await githubApiRequest(
           'GET',
-          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/refs/heads/${branch}`,
+          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/refs/heads/${encodedBranch}`,
           token
         );
         commitSha = refDataFallback && refDataFallback.object ? refDataFallback.object.sha : '';
@@ -1524,6 +1659,7 @@ ${targetGistUrl}
     }
     return commitSha.slice(0, 7);
   }
+
 
   // ==========================================
   // 提示詞組裝模組 (REQ-FIX-01 & REQ-FIX-02)
@@ -1538,23 +1674,28 @@ ${targetGistUrl}
     return null;
   }
 
+
   async function assemblePrompt(grid, targetGistUrl) {
     const config = loadConfig();
     const targetKw = (config.cloudKeyword || 'repo & grep').trim().toLowerCase();
     const branch = (config.relayRepoBranch || 'main').trim();
     const repo = (config.relayRepoName || 'qatp-relay').trim();
 
+
     let templateText = findTemplateInGrid(grid, targetKw);
     if (templateText === null) {
       templateText = findTemplateInGrid(grid, 'gist & grep');
     }
 
+
     if (templateText === null) {
       return buildOfflineFallbackPrompt('qatp_gist', { targetGistUrl, branch, repoName: repo });
     }
 
+
     let result = '';
     const needsRepoHead = /\{target_repo_url\}|\{commit_sha\}/.test(templateText);
+
 
     if (needsRepoHead) {
       const currentOwner = extractGistOwner();
@@ -1562,6 +1703,7 @@ ${targetGistUrl}
       const matchedSlot = currentOwner
         ? slots.find((s) => s && typeof s.account === 'string' && s.account.trim().toLowerCase() === currentOwner.toLowerCase())
         : null;
+
 
       let resolvedRepoContext = null;
       if (matchedSlot && matchedSlot.token && matchedSlot.token.trim()) {
@@ -1578,6 +1720,7 @@ ${targetGistUrl}
         }
       }
 
+
       if (resolvedRepoContext) {
         result = applyTemplateVariables(templateText, resolvedRepoContext);
       } else {
@@ -1592,19 +1735,23 @@ ${targetGistUrl}
       result = applyTemplateVariables(templateText, { targetGistUrl, branch });
     }
 
+
     // 若仍異常殘留 repo 占位符，強制降級至純 Gist 離線保底
     if (/\{target_repo_url\}|\{commit_sha\}/.test(result)) {
       return buildOfflineFallbackPrompt('qatp_gist', { targetGistUrl, branch, repoName: repo });
     }
 
+
     const targetPattern = /目標\s*Gist\s*網址\s*[:：]/i;
     const match = result.match(targetPattern);
+
 
     if (match) {
       const matchIndex = match.index;
       const matchLength = match[0].length;
       const beforeMatch = result.slice(0, matchIndex + matchLength);
       const afterMatch = result.slice(matchIndex + matchLength);
+
 
       if (!afterMatch.includes(targetGistUrl)) {
         result = `${beforeMatch}\n${targetGistUrl}\n${afterMatch.trimStart()}`;
@@ -1613,8 +1760,10 @@ ${targetGistUrl}
       result = `${result.trimEnd()}\n\n目標 Gist 網址：\n${targetGistUrl}`;
     }
 
+
     return result;
   }
+
 
   // ==========================================
   // 特權剪貼簿模組 (讀與寫)
@@ -1629,6 +1778,7 @@ ${targetGistUrl}
       console.warn('[QATP] GM_setClipboard 失敗，嘗試降級: ', e);
     }
 
+
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
@@ -1637,6 +1787,7 @@ ${targetGistUrl}
     } catch (e) {
       console.warn('[QATP] navigator.clipboard 失敗，嘗試 textarea 降級: ', e);
     }
+
 
     try {
       const textarea = document.createElement('textarea');
@@ -1654,8 +1805,10 @@ ${targetGistUrl}
       console.error('[QATP] 剪貼簿寫入受阻: ', e);
     }
 
+
     throw new Error('剪貼簿存取受阻，請手動複製');
   }
+
 
   async function readClipboardText() {
     if (!navigator.clipboard || !navigator.clipboard.readText) {
@@ -1669,6 +1822,7 @@ ${targetGistUrl}
     }
   }
 
+
   // ==========================================
   // Code 首尾雙向錨定探針 (Head-Tail Invariants)
   // ==========================================
@@ -1677,9 +1831,11 @@ ${targetGistUrl}
       return { isStrongCode: false, ext: '.txt', description: '' };
     }
 
+
     const lines = unwrappedText.split(/\r?\n/);
     const topTenLines = lines.slice(0, 10).join('\n');
     const tailTenLines = lines.slice(-10).join('\n');
+
 
     // 1. Userscript / JS 首尾雙向錨定
     const jsHeaderRegex = /^\/\/\s*==UserScript==/m;
@@ -1691,6 +1847,7 @@ ${targetGistUrl}
       return { isStrongCode: true, ext: '.user.js', description: desc };
     }
 
+
     // 2. Python 首尾雙向錨定
     const pyHeaderRegex = /(?:^#\s*-\*-\s*coding:|^#!\/usr\/bin\/env\s+python|^import\s+[a-zA-Z0-9_]+|^from\s+[a-zA-Z0-9_]+\s+import)/m;
     const pyTailRegex = /(?:if\s+__name__\s*==\s*['"]__main__['"]|root\..*?\(\)|sys\.exit\(|def\s+[a-zA-Z0-9_]+\()/m;
@@ -1700,6 +1857,7 @@ ${targetGistUrl}
       if (descMatch) desc = (descMatch[1] || descMatch[2] || '').trim();
       return { isStrongCode: true, ext: '.py', description: desc };
     }
+
 
     // 3. AutoHotkey v2 首尾雙向錨定
     const ahkHeaderRegex = /(?:^#Requires\s+AutoHotkey|^;[^\r\n]*AHK\s*v2)/im;
@@ -1711,6 +1869,7 @@ ${targetGistUrl}
       return { isStrongCode: true, ext: '.ahk', description: desc };
     }
 
+
     // 4. Shell / Bash 首尾雙向錨定
     const shHeaderRegex = /^#!\/bin\/(?:bash|sh)/m;
     if (shHeaderRegex.test(topTenLines)) {
@@ -1720,14 +1879,17 @@ ${targetGistUrl}
       return { isStrongCode: true, ext: '.sh', description: desc };
     }
 
+
     return { isStrongCode: false, ext: '.txt', description: '' };
   }
+
 
   // ==========================================
   // 多語言特徵探針與副檔名推斷 (弱特徵兜底)
   // ==========================================
   function probeLanguageAndMeta(unwrappedText) {
     const topTenLines = unwrappedText.split(/\r?\n/).slice(0, 10).join('\n');
+
 
     // 1. AutoHotkey v2 探針
     const ahkRegex = /(?:^#Requires\s+AutoHotkey\s+v2|;[^\r\n]*AHK\s*v2|SetTitleMatchMode\(?\s*2\s*\)?|#SingleInstance\s+force)/im;
@@ -1737,6 +1899,7 @@ ${targetGistUrl}
       if (descMatch && descMatch[1]) desc = descMatch[1].trim();
       return { ext: '.ahk', description: desc, isCode: true };
     }
+
 
     // 2. Userscript / JavaScript 探針
     const jsHeaderRegex = /(?:^\/\/\s*==UserScript==|^\/\*![\s\S]*?\*\/|^\s*\(function\s*\()/m;
@@ -1748,6 +1911,7 @@ ${targetGistUrl}
       return { ext: isUserscript ? '.user.js' : '.js', description: desc, isCode: true };
     }
 
+
     // 3. Python 探針
     const pyRegex = /(?:^#\s*-\*-\s*coding:|^#!\/usr\/bin\/env\s+python|^import\s+[a-zA-Z0-9_]+|^from\s+[a-zA-Z0-9_]+\s+import|^\s*def\s+[a-zA-Z0-9_]+\s*\(|^\s*class\s+[a-zA-Z0-9_]+)/m;
     if (pyRegex.test(topTenLines) || pyRegex.test(unwrappedText)) {
@@ -1756,6 +1920,7 @@ ${targetGistUrl}
       if (descMatch) desc = (descMatch[1] || descMatch[2] || '').trim();
       return { ext: '.py', description: desc, isCode: true };
     }
+
 
     // 4. Shell / Bash 探針
     const shRegex = /(?:^#!\/bin\/(?:bash|sh)|^\s*(?:set\s+-[eou]|export\s+[A-Z_]+=))/m;
@@ -1766,8 +1931,10 @@ ${targetGistUrl}
       return { ext: '.sh', description: desc, isCode: true };
     }
 
+
     return { ext: '.txt', description: '', isCode: false };
   }
+
 
   // ==========================================
   // 三階剪貼簿多態智能辨識引擎 (INV-03 時序與門禁)
@@ -1777,8 +1944,10 @@ ${targetGistUrl}
       return { type: 'TYPE_UNKNOWN', content: '', meta: {} };
     }
 
+
     const text = rawText.trim();
     const config = loadConfig();
+
 
     // 0. Markdown 代碼區塊去殼
     const mdCodeBlockMatch = text.match(/^```(?:javascript|js|typescript|ts|python|py|json|html|css|ahk|autohotkey|sh|bash)?\r?\n([\s\S]+?)\r?\n```$/);
@@ -1787,13 +1956,16 @@ ${targetGistUrl}
       unwrappedText = mdCodeBlockMatch[1].trim();
     }
 
+
     const lines = unwrappedText.split(/\r?\n/);
     const topThreeLines = lines.slice(0, 3).join('\n');
     const topFifteenLines = lines.slice(0, 15).join('\n');
     const topTwentyLines = lines.slice(0, 20).join('\n');
     const head500Chars = unwrappedText.slice(0, 500);
 
+
     const isStandaloneCodeHeader = /^(?:\/\/\s*==UserScript==|#Requires\s+AutoHotkey|coding:\s*utf-8|#!\/bin\/)/m.test(topThreeLines);
+
 
     // ========================================================
     // 【第 1 階：QATP 任務書精確門禁】(優先判定，防截胡)
@@ -1802,8 +1974,10 @@ ${targetGistUrl}
       const primaryToken = (config.qatpPrimaryToken || 'QATP').trim();
       const secondaryRegex = parseRegexPattern(config.qatpSecondaryPattern) || /(?:QA\s*獨立覆核任務|QA\s*測試驗證任務書|QATP\s*驗收任務書|四大維度測試案例清單|人類實機操作核對專區)/i;
 
+
       const hasPrimary = topTwentyLines.includes(primaryToken);
       const hasSecondary = secondaryRegex.test(topTwentyLines);
+
 
       if (hasPrimary && hasSecondary) {
         return {
@@ -1814,13 +1988,16 @@ ${targetGistUrl}
       }
     }
 
+
     // ========================================================
     // 【第 2 階：交接檔 (Handoff / note) 精確語意門禁】
     // ========================================================
     const noteKeywords = Array.isArray(config.noteKeywords) ? config.noteKeywords : DEFAULT_CONFIG_V2_1_2.noteKeywords;
     const filterRegex = parseRegexPattern(config.filterRegex) || /(?:#[^\S\r\n]*舊版內容對照清單|技術交接|反向驗證清單|歷史技術債客觀勘誤表|Bottom-Up Settlement|技術交接與維護規格書)/i;
 
+
     const hitHandoffKeyword = noteKeywords.some((kw) => topFifteenLines.includes(kw) || head500Chars.includes(kw)) || filterRegex.test(topFifteenLines) || filterRegex.test(head500Chars);
+
 
     if (!isStandaloneCodeHeader && hitHandoffKeyword) {
       return {
@@ -1830,12 +2007,14 @@ ${targetGistUrl}
       };
     }
 
+
     // ========================================================
     // 【第 3 階：生產代碼 (Code) 首尾雙向錨定與 Markdown 表格排他門禁】
     // ========================================================
     const hasMdTable = /\|[ \t]*:?[-]+:?[ \t]*\|/.test(unwrappedText);
     const mdHeaderMatches = (topTwentyLines.match(/^#{1,3}[ \t]+[^\r\n]+/gm) || []).length;
     const isMarkdownDocument = hasMdTable && mdHeaderMatches >= 2;
+
 
     if (!isMarkdownDocument) {
       const strongCode = probeStrongCodeFeatures(unwrappedText);
@@ -1852,6 +2031,7 @@ ${targetGistUrl}
           }
         }
 
+
         return {
           type: 'TYPE_CODE',
           content: unwrappedText,
@@ -1862,12 +2042,14 @@ ${targetGistUrl}
         };
       }
 
+
       // ========================================================
       // 【第 4 階：弱代碼特徵探針兜底】
       // ========================================================
       const probe = probeLanguageAndMeta(unwrappedText);
       const configCodeRegex = parseRegexPattern(config.codeRegex);
       const isCode = probe.isCode || !!mdCodeBlockMatch || (configCodeRegex && configCodeRegex.test(unwrappedText));
+
 
       if (isCode) {
         let finalFileName = 'code' + probe.ext;
@@ -1882,6 +2064,7 @@ ${targetGistUrl}
           }
         }
 
+
         return {
           type: 'TYPE_CODE',
           content: unwrappedText,
@@ -1893,11 +2076,13 @@ ${targetGistUrl}
       }
     }
 
+
     // ========================================================
     // 【第 5 階：未知內容】
     // ========================================================
     return { type: 'TYPE_UNKNOWN', content: rawText, meta: {} };
   }
+
 
   // ==========================================
   // 空槽位自動垃圾桶清理協議 (ITEM-03 / purgeEmptySlots)
@@ -1906,9 +2091,11 @@ ${targetGistUrl}
     const slots = document.querySelectorAll('.js-gist-file');
     if (slots.length <= 1) return;
 
+
     for (let i = slots.length - 1; i >= 0; i--) {
       const remainingSlots = document.querySelectorAll('.js-gist-file');
       if (remainingSlots.length <= 1) break;
+
 
       const slot = slots[i];
       const content = getSlotContent(slot);
@@ -1920,6 +2107,7 @@ ${targetGistUrl}
       }
     }
   }
+
 
   // ==========================================
   // 表單保存觸發器強健定位邏輯 (INV-02 / 剪貼簿防污染協議 / 清理防禦)
@@ -1939,7 +2127,9 @@ ${targetGistUrl}
       }
     }
 
+
     purgeEmptySlots();
+
 
     const selectors = [
       'button.hx_create-pr-button.btn-primary',
@@ -1948,6 +2138,7 @@ ${targetGistUrl}
       'form.js-blob-form button[type="submit"]',
       'form[action^="/gists"] button[type="submit"]'
     ];
+
 
     setTimeout(() => {
       let retryCount = 0;
@@ -1964,6 +2155,7 @@ ${targetGistUrl}
           if (submitBtn) break;
         }
 
+
         if (submitBtn) {
           submitBtn.click();
         } else if (retryCount < 3) {
@@ -1974,15 +2166,18 @@ ${targetGistUrl}
         }
       };
 
+
       findAndSubmit();
     }, 100);
   }
+
 
   // ==========================================
   // 核心水合函式：注入內容至單一檔案槽 (INV-02 / 超時 5000ms / 等冪檢查)
   // ==========================================
   async function hydrateSlot(slotContainer, fileName, content) {
     if (!slotContainer) throw new Error('槽位容器無效');
+
 
     // 1. 設定檔名
     if (fileName) {
@@ -1994,11 +2189,13 @@ ${targetGistUrl}
       }
     }
 
+
     // 2. 等冪檢查：若內容已完全相同則直接跳過寫入
     const currentContent = getSlotContent(slotContainer);
     if (currentContent === content.trim()) {
       return { modified: false };
     }
+
 
     // 3. 注入內容 (CodeMirror / Textarea 雙軌階梯輪詢，加固至 5000ms)
     let injected = false;
@@ -2007,12 +2204,14 @@ ${targetGistUrl}
       const cmEl = slotContainer.querySelector('.CodeMirror');
       const cmInstance = cmEl ? (cmEl.CodeMirror || (typeof unsafeWindow !== 'undefined' && unsafeWindow.CodeMirror)) : null;
 
+
       if (cmInstance && typeof cmInstance.setValue === 'function') {
         cmInstance.setValue(content);
         if (typeof cmInstance.refresh === 'function') cmInstance.refresh();
         injected = true;
         break;
       }
+
 
       const ta = slotContainer.querySelector('textarea.file-editor-textarea, textarea');
       if (ta) {
@@ -2024,15 +2223,19 @@ ${targetGistUrl}
         break;
       }
 
+
       await new Promise((r) => setTimeout(r, 100));
     }
+
 
     if (!injected) {
       throw new Error('❌ 未能探測到可用的 CodeMirror 或 Textarea 編輯實例');
     }
 
+
     return { modified: true };
   }
+
 
   function getSlotContent(slotContainer) {
     if (!slotContainer) return '';
@@ -2048,11 +2251,14 @@ ${targetGistUrl}
     return '';
   }
 
+
   async function addNewFileSlot(expectedCount) {
     const addBtn = document.querySelector('button.js-add-gist-file, .js-add-gist-file');
     if (!addBtn) throw new Error('❌ 水合逾時：無法定位加檔按鈕');
 
+
     addBtn.click();
+
 
     return new Promise((resolve, reject) => {
       const startTime = Date.now();
@@ -2068,6 +2274,7 @@ ${targetGistUrl}
       }, 100);
     });
   }
+
 
   // ==========================================
   // 空槽位智慧認領核心 (ITEM-03 / claimOrCreateSlot)
@@ -2087,6 +2294,7 @@ ${targetGistUrl}
     return await addNewFileSlot(containers.length + 1);
   }
 
+
   // ==========================================
   // 語意槽位動態解析器 (OBS-04 對稱支援 note.*)
   // ==========================================
@@ -2094,7 +2302,9 @@ ${targetGistUrl}
     const qatpName = (config.qatpFileName || 'QATP.md').trim().toLowerCase();
     const handoffName = (config.defaultFileName || 'note').trim().toLowerCase();
 
+
     const containers = Array.from(document.querySelectorAll('.js-gist-file'));
+
 
     // 1. 注入代碼槽 (TYPE_CODE)
     if (targetType === 'TYPE_CODE') {
@@ -2116,6 +2326,7 @@ ${targetGistUrl}
       return await addNewFileSlot(containers.length + 1);
     }
 
+
     // 2. 注入 QATP 任務書槽 (TYPE_QATP)
     if (targetType === 'TYPE_QATP') {
       for (const slot of containers) {
@@ -2135,6 +2346,7 @@ ${targetGistUrl}
       }
       return await addNewFileSlot(containers.length + 1);
     }
+
 
     // 3. 注入交接檔槽 (TYPE_HANDOFF / OBS-04 對稱支援 note.*)
     if (targetType === 'TYPE_HANDOFF') {
@@ -2156,8 +2368,10 @@ ${targetGistUrl}
       return await addNewFileSlot(Math.max(containers.length + 1, 3));
     }
 
+
     return containers[0] || (await addNewFileSlot(1));
   }
+
 
   // ==========================================
   // 三合一智能裝配決策狀態機 (演進版 INV-04 等冪熱更新 / 交接檔哨兵連動)
@@ -2178,6 +2392,7 @@ ${targetGistUrl}
         return;
       }
 
+
       // 1. 頁面態偵測：檢視態跳轉編輯態端點精準校正
       if (!isEditorEnvironment()) {
         try {
@@ -2185,6 +2400,7 @@ ${targetGistUrl}
         } catch (e) {
           console.warn('[QATP] 無法寫入 sessionStorage', e);
         }
+
 
         if (isNewPage()) {
           showToast('🧭 正在跳轉至 Gist 新增頁面...', 'warning', 1500);
@@ -2202,7 +2418,9 @@ ${targetGistUrl}
         return;
       }
 
+
       const config = loadConfig();
+
 
       // 2. 結案開新判斷
       if (isGistArchived() && config.autoNewGistOnFinished) {
@@ -2220,20 +2438,23 @@ ${targetGistUrl}
         }
       }
 
-      // 3. 預建雙槽解耦與實體等待防線
-      let files = document.querySelectorAll('.js-gist-file');
+
+      // 3. 預建雙槽解耦與實體等待防線 (HF-03 移除冗餘重賦)
+      const files = document.querySelectorAll('.js-gist-file');
       if (files.length === 0) {
         throw new Error('找不到可編輯的 Gist 檔案卡片容器');
       }
 
+
       if (files.length < 2) {
         await addNewFileSlot(2);
-        files = document.querySelectorAll('.js-gist-file');
       }
+
 
       // 4. 讀取剪貼簿並進行多態辨識
       const rawText = await readClipboardText();
       const classified = classifyClipboardText(rawText);
+
 
       if (classified.type === 'TYPE_UNKNOWN') {
         showToast('⚠️ 剪貼簿未辨識出有效代碼、QATP 或交接檔特徵', 'warning', 3500);
@@ -2241,14 +2462,17 @@ ${targetGistUrl}
         return;
       }
 
+
       const getCardName = (slot) => {
         const input = slot.querySelector('input.js-gist-filename, input.form-control.js-gist-filename');
         return input ? input.value.trim().toLowerCase() : '';
       };
 
+
       // 分支 A: 生產代碼 (演進版 INV-04：支援內容相異熱更新，內容相同等冪避讓)
       if (classified.type === 'TYPE_CODE') {
         showToast('⏳ 正在裝配生產代碼至代碼槽...', 'warning', 1500);
+
 
         if (classified.meta.description) {
           const descInput = document.querySelector('input[name="gist[description]"], input.js-quick-title');
@@ -2259,13 +2483,16 @@ ${targetGistUrl}
           }
         }
 
+
         const targetCodeSlot = await resolveSemanticSlot('TYPE_CODE', config);
         const hydrateRes = await hydrateSlot(targetCodeSlot, classified.meta.fileName, classified.content);
+
 
         // 檢查是否存在 QATP 槽且具備內容
         const latestFiles = document.querySelectorAll('.js-gist-file');
         const qatpName = (config.qatpFileName || 'QATP.md').toLowerCase();
         let qatpHasContent = false;
+
 
         for (const slot of latestFiles) {
           if (getCardName(slot) === qatpName && getSlotContent(slot).length > 0) {
@@ -2273,6 +2500,7 @@ ${targetGistUrl}
             break;
           }
         }
+
 
         if (qatpHasContent) {
           if (hydrateRes.modified) {
@@ -2294,14 +2522,17 @@ ${targetGistUrl}
       else if (classified.type === 'TYPE_QATP') {
         showToast('⏳ 正在裝配任務書至 QATP 槽...', 'warning', 1500);
 
+
         const targetQatpSlot = await resolveSemanticSlot('TYPE_QATP', config);
         const targetFileName = config.qatpFileName || 'QATP.md';
         await hydrateSlot(targetQatpSlot, targetFileName, classified.content);
+
 
         const latestFiles = document.querySelectorAll('.js-gist-file');
         const qatpName = (config.qatpFileName || 'QATP.md').toLowerCase();
         const handoffName = (config.defaultFileName || 'note').toLowerCase();
         let codeHasContent = false;
+
 
         for (const slot of latestFiles) {
           const name = getCardName(slot);
@@ -2312,6 +2543,7 @@ ${targetGistUrl}
             }
           }
         }
+
 
         if (codeHasContent) {
           if (config.autoSubmitDualReady) {
@@ -2333,18 +2565,23 @@ ${targetGistUrl}
       else if (classified.type === 'TYPE_HANDOFF') {
         showToast('⏳ 正在裝配交接檔...', 'warning', 1500);
 
+
         const targetHandoffSlot = await resolveSemanticSlot('TYPE_HANDOFF', config);
         const targetFileName = config.defaultFileName || 'note';
 
+
         await hydrateSlot(targetHandoffSlot, targetFileName, classified.content);
         updateFileBoard();
+
 
         const allSlots = document.querySelectorAll('.js-gist-file');
         const qatpName = (config.qatpFileName || 'QATP.md').toLowerCase();
         const handoffName = (config.defaultFileName || 'note').toLowerCase();
 
+
         let hasCode = false;
         let hasQatp = false;
+
 
         for (const slot of allSlots) {
           const name = getCardName(slot);
@@ -2352,6 +2589,7 @@ ${targetGistUrl}
           if (name === qatpName && hasContent) hasQatp = true;
           if (name && name !== qatpName && name !== handoffName && !name.startsWith(handoffName + '.') && hasContent) hasCode = true;
         }
+
 
         if (hasCode && hasQatp) {
           showToast('🎉 三槽內容全數齊全！正在提交儲存並連動投送交接檔...', 'success', 2000);
@@ -2366,13 +2604,16 @@ ${targetGistUrl}
         }
       }
 
+
       updateFileBoard();
+
 
     } catch (err) {
       console.error('[Smart Assembly Error]', err);
       showToast(err.message || '智能裝配流水線異常', 'danger');
     }
   }
+
 
   // ==========================================
   // 核心流水線：提取與寫入 QATP 指令 (Btn 5 / REQ-FIX-01 & REQ-FIX-02 離線保底)
@@ -2381,8 +2622,10 @@ ${targetGistUrl}
     try {
       const canonicalUrl = getCanonicalGistUrl();
 
+
       let finalText = '';
       let usedOfflineFallback = false;
+
 
       try {
         const csvData = await fetchCloudCSV();
@@ -2391,6 +2634,7 @@ ${targetGistUrl}
       } catch (cloudErr) {
         console.warn('[QATP] 雲端模板拉取失敗，進入離線保底分支:', cloudErr);
         usedOfflineFallback = true;
+
 
         const config = loadConfig();
         const currentOwner = extractGistOwner();
@@ -2401,6 +2645,7 @@ ${targetGistUrl}
           ? slots.find((s) => s && typeof s.account === 'string' && s.account.trim().toLowerCase() === currentOwner.toLowerCase())
           : null;
 
+
         let shortSha = '';
         if (matchedSlot && matchedSlot.token && matchedSlot.token.trim()) {
           try {
@@ -2409,6 +2654,7 @@ ${targetGistUrl}
             console.warn('[QATP] 離線分支查詢 HEAD SHA 失敗，改用純 Gist 保底:', shaErr);
           }
         }
+
 
         if (shortSha) {
           finalText = buildOfflineFallbackPrompt('qatp_repo', {
@@ -2427,6 +2673,7 @@ ${targetGistUrl}
         }
       }
 
+
       await writeToClipboard(finalText);
       if (usedOfflineFallback) {
         showToast('⚠️ 雲端模板連線失敗，已改用離線保底 QATP 指令並複製！', 'warning', 4000);
@@ -2438,6 +2685,7 @@ ${targetGistUrl}
       showToast(`❌ ${err.message || '執行失敗'}`, 'danger');
     }
   }
+
 
   // ==========================================
   // 一鍵加交接檔流水線 (Btn 2 / ITEM-03 智慧認領優先 / 連動 handoff 哨兵)
@@ -2454,13 +2702,17 @@ ${targetGistUrl}
         }
       }
 
+
       showToast('⏳ 正在執行自動加檔與注入...', 'warning', 2000);
+
 
       const config = loadConfig();
       const targetFileName = config.defaultFileName || 'note';
       const targetSlot = await claimOrCreateSlot(targetFileName);
 
+
       await hydrateSlot(targetSlot, targetFileName, content);
+
 
       updateFileBoard();
       showToast('💾 交接檔內容已注入，正在儲存並連動投送交接檔...', 'success', 2000);
@@ -2471,11 +2723,13 @@ ${targetGistUrl}
         triggerSaveAction(false);
       }, 500);
 
+
     } catch (err) {
       console.error('[Handoff Pipeline Error]', err);
       showToast(err.message || '加檔流水線異常', 'danger');
     }
   }
+
 
   async function startHandoffProcess() {
     try {
@@ -2485,6 +2739,7 @@ ${targetGistUrl}
         showToast('⚠️ 剪貼簿內容未符合交接檔或任務書特徵', 'warning');
         return;
       }
+
 
       if (isEditorEnvironment()) {
         await executeHandoffPipeline(text);
@@ -2502,6 +2757,7 @@ ${targetGistUrl}
     }
   }
 
+
   // ==========================================
   // GitHub REST API 跨網域請求包裝器 (附帶退避重試矩陣)
   // ==========================================
@@ -2515,8 +2771,10 @@ ${targetGistUrl}
         headers['Content-Type'] = 'application/json';
       }
 
+
       if (typeof GM_xmlhttpRequest === 'function') {
         headers['User-Agent'] = 'Gist-QATP-Tool';
+
 
         const reqDetails = {
           method: method,
@@ -2563,20 +2821,24 @@ ${targetGistUrl}
           }
         };
 
+
         if (body) {
           reqDetails.data = JSON.stringify(body);
         }
+
 
         GM_xmlhttpRequest(reqDetails);
       } else {
         const fetchHeaders = Object.assign({}, headers);
         delete fetchHeaders['User-Agent'];
 
+
         const fetchOptions = {
           method: method,
           headers: fetchHeaders,
           body: body ? JSON.stringify(body) : undefined
         };
+
 
         fetch(url, fetchOptions)
           .then(async (res) => {
@@ -2602,6 +2864,7 @@ ${targetGistUrl}
     });
   }
 
+
   // ==========================================
   // 實體 C：開倉確認演算法 (REQ-GEN-02)
   // ==========================================
@@ -2613,37 +2876,58 @@ ${targetGistUrl}
       ? slots.find((s) => s && typeof s.account === 'string' && s.account.trim().toLowerCase() === currentOwner.toLowerCase())
       : null;
 
+
     if (!currentOwner || !matchedSlot) {
       showToast(`⚠️ 未找到帳號 [${currentOwner || '未知'}] 的中繼插槽設定，請先至設定面板配置`, 'warning', 4000);
       return;
     }
 
+
     const repo = (config.relayRepoName || 'qatp-relay').trim();
     const branch = (config.relayRepoBranch || 'main').trim();
-    const encodedBranch = branch.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+    const encodedBranch = encodeBranchPath(branch);
     const targetUrl = `https://github.com/${encodeURIComponent(currentOwner)}/${encodeURIComponent(repo)}/tree/${encodedBranch}`;
+
 
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }
 
+
   // ==========================================
-  // 檢視態大檔截斷/摺疊偵測輔助 (REQ-FIX-03)
+  // 檢視態大檔截斷/摺疊偵測輔助 (REQ-FIX-03 / HF-05-B 排除隱性內容容器與精確橫幅判定)
   // ==========================================
-  function isViewCardTruncated(container, lineNodes, lineContent) {
-    if (!lineNodes || lineNodes.length === 0 || !lineContent) return true;
+  function isViewCardTruncated(container, lineNodes) {
     const clone = container.cloneNode(true);
-    clone.querySelectorAll('.js-file-line-container, table.highlight, .blob-code-inner, .blob-num').forEach((el) => el.remove());
+    clone
+      .querySelectorAll(
+        '.js-file-line-container, table.highlight, .blob-code-inner, .blob-num, article.markdown-body, .markdown-body, textarea, script, style, template, [hidden], .d-none, .sr-only, .gist-blob-name, strong.gist-blob-name, .file-header .Link--primary'
+      )
+      .forEach((el) => el.remove());
     const nonCodeText = (clone.textContent || '').trim();
-    return /(?:Sorry about that, but we can't show files that are this big|View full|Diff suppressed|truncated|Load diff)/i.test(nonCodeText);
+
+
+    const hasExplicitBanner = /(?:Sorry about that, but we can't show files that are this big|This file has been truncated|Diff suppressed|Load diff)/i.test(nonCodeText);
+    const isMarkdownCard = !!container.querySelector('article.markdown-body, .markdown-body');
+    const isEmptyFile = !hasExplicitBanner && !isMarkdownCard && (!lineNodes || lineNodes.length === 0) && /\bempty\s+file\b/i.test(nonCodeText);
+    const needRawFallback = hasExplicitBanner || (!isEmptyFile && (!lineNodes || lineNodes.length === 0));
+
+
+    return {
+      hasExplicitBanner,
+      isMarkdownCard,
+      needRawFallback
+    };
   }
+
 
   // ==========================================
   // 全量乾淨鏡像樹清場與四態雙軌投送 (Git Trees Commit Pipeline)
-  // 妥協案 13, 14, 15, 16, 18 / REQ-GEN-03, REQ-GEN-04, REQ-FIX-03
+  // 妥協案 13, 14, 15, 16, 18 / HF-01 + HF-05-A/B
   // ==========================================
   async function mirrorToGitHubRelay(relayMode = '1') {
     const validModes = ['1', 'handoff', 'general_init', 'general_followup'];
     const mode = validModes.includes(relayMode) ? relayMode : '1';
+
 
     try {
       // 步驟 1：編輯態防自殺攔截 (妥協案 15 / P2-02)
@@ -2658,6 +2942,7 @@ ${targetGistUrl}
         return;
       }
 
+
       // 步驟 2：動態路由與 Fail-Fast 阻斷 (妥協案 14)
       const currentOwner = extractGistOwner();
       if (!currentOwner) {
@@ -2665,31 +2950,38 @@ ${targetGistUrl}
         return;
       }
 
+
       const config = loadConfig();
       const slots = Array.isArray(config.relaySlots) ? config.relaySlots : [];
       const matchedSlot = slots.find(
         (s) => s && typeof s.account === 'string' && s.account.trim().toLowerCase() === currentOwner.toLowerCase()
       );
 
+
       if (!matchedSlot || !matchedSlot.token || !matchedSlot.token.trim()) {
         showToast(`⚠️ 未找到帳號 [${currentOwner}] 的對應 Token！已阻斷投送以防誤染倉庫`, 'warning', 4500);
         return;
       }
 
+
       const activeToken = matchedSlot.token.trim();
       const repo = (config.relayRepoName || 'qatp-relay').trim();
       const branch = (config.relayRepoBranch || 'main').trim();
+      const encodedBranch = encodeBranchPath(branch);
 
-      // 步驟 3：檢視態檔案提取、大檔 Raw 備援與路徑穿越防禦 (REQ-FIX-03)
+
+      // 步驟 3：檢視態檔案提取、大檔 Raw 備援與 HF-05-A/B 雙態處置流程
       const treeItems = [];
       const fileContainers = document.querySelectorAll('.file.js-gist-file, div[id^="file-"]');
       for (const container of fileContainers) {
         const nameEl = container.querySelector('.gist-blob-name, strong.gist-blob-name, .file-header .Link--primary');
         const fileName = nameEl ? nameEl.textContent.trim() : '';
 
+
         if (!fileName || fileName.includes('..') || fileName.startsWith('/')) {
           continue;
         }
+
 
         const lineNodes = container.querySelectorAll('.blob-code-inner');
         let content = '';
@@ -2697,8 +2989,9 @@ ${targetGistUrl}
           content = Array.from(lineNodes).map((l) => l.innerText).join('\n').replace(/\r\n/g, '\n').trim();
         }
 
-        const needRawFallback = isViewCardTruncated(container, lineNodes, content);
-        if (needRawFallback) {
+
+        const viewState = isViewCardTruncated(container, lineNodes);
+        if (viewState.needRawFallback) {
           let rawFetched = false;
           const rawLink = container.querySelector('a[href*="/raw/"]');
           if (rawLink) {
@@ -2707,28 +3000,56 @@ ${targetGistUrl}
               try {
                 const rawUrl = new URL(rawAttr, window.location.origin).href;
                 const rawText = await requestSingleUrl(rawUrl);
-                if (typeof rawText === 'string' && rawText.trim().length > 0) {
+                const isMarkupFile = /\.(?:html?|xhtml|svg|xml)$/i.test(fileName);
+                if (typeof rawText === 'string' && (isMarkupFile || !isHtmlResponse(rawText))) {
                   content = rawText.replace(/\r\n/g, '\n').trim();
                   rawFetched = true;
                 }
               } catch (rawErr) {
-                console.warn(`[QATP] 檔案 ${fileName} Raw 備援抓取失敗，嘗試降級 DOM 讀取:`, rawErr);
+                console.warn(`[QATP] 檔案 ${fileName} Raw 備援抓取失敗:`, rawErr);
               }
             }
           }
 
-          if (!rawFetched && content.length === 0) {
-            const ta = container.querySelector('textarea');
-            if (ta && ta.value) {
-              content = ta.value.replace(/\r\n/g, '\n').trim();
-            } else {
-              const fallbackBox = container.querySelector('.blob-wrapper, .js-file-line-container, table');
-              if (fallbackBox) {
-                content = (fallbackBox.innerText || '').replace(/\r\n/g, '\n').trim();
+
+          if (!rawFetched) {
+            // 情況 2：僅屬 Markdown 卡片且無明確截斷橫幅時，允許降級讀取頁面渲染文字
+            if (viewState.isMarkdownCard && !viewState.hasExplicitBanner) {
+              const mdEl = container.querySelector('article.markdown-body, .markdown-body') || container.querySelector('.blob-wrapper');
+              const mdText = mdEl ? (mdEl.innerText || '').replace(/\r\n/g, '\n').trim() : '';
+              if (mdText.length > 0) {
+                content = mdText;
+                showToast(`⚠️ [${fileName}] Raw 讀取失敗，已降級使用頁面渲染文字推倉`, 'warning', 4000);
+              } else {
+                showToast(
+                  `❌ 檔案 [${fileName}] 為大檔或檢視內容不完整，且 Raw 原文抓取失敗，已中止推倉以防中繼倉檔案遺失或殘缺！`,
+                  'danger',
+                  4500
+                );
+                return;
               }
+            } else {
+              // 情況 1：明確截斷橫幅或非 Markdown 卡片且 DOM 為空，維持嚴格 Fail-Fast 中止
+              showToast(
+                `❌ 檔案 [${fileName}] 為大檔或檢視內容不完整，且 Raw 原文抓取失敗，已中止推倉以防中繼倉檔案遺失或殘缺！`,
+                'danger',
+                4500
+              );
+              return;
+            }
+          }
+        } else if (content.length === 0) {
+          const ta = container.querySelector('textarea');
+          if (ta && ta.value) {
+            content = ta.value.replace(/\r\n/g, '\n').trim();
+          } else {
+            const fallbackBox = container.querySelector('.blob-wrapper, .js-file-line-container, table');
+            if (fallbackBox) {
+              content = (fallbackBox.innerText || '').replace(/\r\n/g, '\n').trim();
             }
           }
         }
+
 
         if (content.length > 0) {
           treeItems.push({
@@ -2740,30 +3061,35 @@ ${targetGistUrl}
         }
       }
 
+
       if (treeItems.length === 0) {
         showToast('⚠️ 看板無有效檔案內容，阻斷投送', 'warning');
         return;
       }
 
+
       showToast(`⏳ 正在鏡像至 ${currentOwner}/${repo} (全量清場)...`, 'info', 3000);
 
-      // 步驟 4：Git Trees 無 base_tree 原子清場推倉 (妥協案 13)
+
+      // 步驟 4：Git Trees 無 base_tree 原子清場推倉 (妥協案 13 / HF-03 分支編碼)
       let parentCommitSha = '';
       try {
-        const refData = await githubApiRequest('GET', `https://api.github.com/repos/${encodeURIComponent(currentOwner)}/${encodeURIComponent(repo)}/git/ref/heads/${branch}`, activeToken);
+        const refData = await githubApiRequest('GET', `https://api.github.com/repos/${encodeURIComponent(currentOwner)}/${encodeURIComponent(repo)}/git/ref/heads/${encodedBranch}`, activeToken);
         parentCommitSha = refData.object ? refData.object.sha : '';
       } catch (err) {
         if (err.status === 404) {
-          const refDataFallback = await githubApiRequest('GET', `https://api.github.com/repos/${encodeURIComponent(currentOwner)}/${encodeURIComponent(repo)}/git/refs/heads/${branch}`, activeToken);
+          const refDataFallback = await githubApiRequest('GET', `https://api.github.com/repos/${encodeURIComponent(currentOwner)}/${encodeURIComponent(repo)}/git/refs/heads/${encodedBranch}`, activeToken);
           parentCommitSha = refDataFallback.object ? refDataFallback.object.sha : '';
         } else {
           throw err;
         }
       }
 
+
       if (!parentCommitSha) {
         throw new Error(`無法取得分支 ${branch} 的最新 Commit SHA`);
       }
+
 
       const newTreeData = await githubApiRequest(
         'POST',
@@ -2773,6 +3099,7 @@ ${targetGistUrl}
       );
       const newTreeSha = newTreeData.sha;
 
+
       let gistId = '';
       try {
         const canonical = getCanonicalGistUrl();
@@ -2780,6 +3107,7 @@ ${targetGistUrl}
       } catch (e) {
         gistId = window.location.pathname.split('/').filter(Boolean).pop() || 'unknown';
       }
+
 
       const modeTag = (mode === 'general_init' || mode === 'general_followup') ? 'General Relay' : 'QATP Relay';
       const commitMessage = `[${modeTag}] Mirror from Gist: ${gistId} (${treeItems.length} files)`;
@@ -2795,15 +3123,17 @@ ${targetGistUrl}
       );
       const newCommitSha = newCommitData.sha;
 
+
       await githubApiRequest(
         'PATCH',
-        `https://api.github.com/repos/${encodeURIComponent(currentOwner)}/${encodeURIComponent(repo)}/git/refs/heads/${branch}`,
+        `https://api.github.com/repos/${encodeURIComponent(currentOwner)}/${encodeURIComponent(repo)}/git/refs/heads/${encodedBranch}`,
         activeToken,
         {
           sha: newCommitSha,
           force: true
         }
       );
+
 
       // 步驟 5：四態模式分流與剪貼簿防污染協議
       const targetGistUrl = getCanonicalGistUrl();
@@ -2819,11 +3149,13 @@ ${targetGistUrl}
         repoName: repo
       };
 
+
       // 模式 A：handoff（QATP 第 3 動交接檔投送 — 絕對禁止覆寫剪貼簿）
       if (mode === 'handoff') {
         showToast(`🚀 已將交接檔 (note) 鏡像至 ${currentOwner}/${repo} (${shortSha})！3 檔就緒`, 'success', 4500);
         return;
       }
+
 
       // 模式 B：general_init（通用首輪投送）
       if (mode === 'general_init') {
@@ -2840,20 +3172,24 @@ ${targetGistUrl}
           console.warn('[QATP] 無法取得通用首輪雲端模板，啟用保底指令:', templateErr);
         }
 
+
         if (!finalPromptText) {
           finalPromptText = buildOfflineFallbackPrompt('general_init', templateCtx);
         }
+
 
         await writeToClipboard(finalPromptText);
         showToast(`🚀 通用首輪已鏡像至 ${currentOwner}/${repo} (${shortSha})！審查指令已複製`, 'success', 4500);
         return;
       }
 
+
       // 模式 C：general_followup（通用續審投送 — 雙模式開關）
       if (mode === 'general_followup') {
         const followupKw = typeof config.cloudGeneralFollowupKeyword === 'string'
           ? config.cloudGeneralFollowupKeyword.trim()
           : '';
+
 
         if (config.generalFollowupCopyPrompt === true && followupKw.length > 0) {
           let finalPromptText = '';
@@ -2868,9 +3204,11 @@ ${targetGistUrl}
             console.warn('[QATP] 無法取得通用續審雲端模板，啟用保底指令:', templateErr);
           }
 
+
           if (!finalPromptText) {
             finalPromptText = buildOfflineFallbackPrompt('general_followup', templateCtx);
           }
+
 
           await writeToClipboard(finalPromptText);
           showToast(`🚀 通用續審已鏡像至 ${currentOwner}/${repo} (${shortSha})！續審指令已複製`, 'success', 4500);
@@ -2880,6 +3218,7 @@ ${targetGistUrl}
         }
         return;
       }
+
 
       // 模式 D：'1'（預設 QATP 常規投送）
       let finalPromptText = '';
@@ -2898,18 +3237,22 @@ ${targetGistUrl}
         console.warn('[QATP] 無法取得雲端大一統模板，啟用保底防爆規約:', templateErr);
       }
 
+
       if (!finalPromptText) {
         finalPromptText = buildOfflineFallbackPrompt('qatp_repo', templateCtx);
       }
 
+
       await writeToClipboard(finalPromptText);
       showToast(`🚀 已鏡像至 ${currentOwner}/${repo} (${shortSha})！大一統 QATP 指令已就緒`, 'success', 4500);
+
 
     } catch (err) {
       console.error('[Mirror Relay Error]', err);
       showToast(err.message || '跨倉鏡像投送失敗', 'danger', 5000);
     }
   }
+
 
   // ==========================================
   // 插槽 Ping 測試演算法
@@ -2932,6 +3275,7 @@ ${targetGistUrl}
       showToast(`❌ 插槽連線失敗: ${err.message}`, 'danger', 4000);
     }
   }
+
 
   // ==========================================
   // AHK 風格鍵盤熱鍵解析器、撞鍵檢測與調度器 (REQ-GEN-05)
@@ -2967,12 +3311,14 @@ ${targetGistUrl}
     });
   }
 
+
   function findHotkeyConflicts(hotkeyMap) {
     const entries = [
       { id: 'smart', label: '智能裝配', val: hotkeyMap && hotkeyMap.smart },
       { id: 'generalInit', label: '通用首輪投送', val: hotkeyMap && hotkeyMap.generalInit },
       { id: 'generalFollowup', label: '通用續審投送', val: hotkeyMap && hotkeyMap.generalFollowup }
     ];
+
 
     const seen = new Map();
     for (const entry of entries) {
@@ -2995,6 +3341,7 @@ ${targetGistUrl}
     return '';
   }
 
+
   function matchHotkeyEvent(hotkeyStr, e) {
     const parsedList = parseAhkHotkey(hotkeyStr);
     if (!parsedList || parsedList.length === 0) return false;
@@ -3007,14 +3354,17 @@ ${targetGistUrl}
     ));
   }
 
+
   function setupKeyboardDispatcher() {
     if (window._qatpKeyboardAttached) return;
     window._qatpKeyboardAttached = true;
+
 
     window.addEventListener(
       'keydown',
       (e) => {
         const config = loadConfig();
+
 
         let matchedAction = null;
         if (matchHotkeyEvent(config.smartAssemblyHotkey, e)) {
@@ -3025,7 +3375,9 @@ ${targetGistUrl}
           matchedAction = () => mirrorToGitHubRelay('general_followup');
         }
 
+
         if (!matchedAction) return;
+
 
         const target = e.target;
         const isEditable =
@@ -3034,12 +3386,15 @@ ${targetGistUrl}
             target.isContentEditable ||
             !!target.closest('.CodeMirror'));
 
+
         const isFunctionKey = /^f[1-9][0-2]?$/i.test(e.key);
         const hasModifier = e.ctrlKey || e.altKey;
+
 
         if (isEditable && !isFunctionKey && !hasModifier) {
           return;
         }
+
 
         e.preventDefault();
         e.stopPropagation();
@@ -3049,6 +3404,7 @@ ${targetGistUrl}
     );
   }
 
+
   // ==========================================
   // 滑鼠中鍵上下文感知熱鍵引擎 (INV-06 嚴格型別守衛)
   // ==========================================
@@ -3056,15 +3412,20 @@ ${targetGistUrl}
     if (window._qatpMiddleClickAttached) return;
     window._qatpMiddleClickAttached = true;
 
+
     const handleMiddleEvent = (e) => {
       if (e.button !== 1) return;
 
+
       if (!e.target || !(e.target instanceof Element)) return;
+
 
       const config = loadConfig();
       if (!config.enableMiddleClick) return;
 
+
       if (e.target.closest('a[href]')) return;
+
 
       if (
         e.target.closest(
@@ -3074,8 +3435,10 @@ ${targetGistUrl}
         return;
       }
 
+
       e.preventDefault();
       e.stopImmediatePropagation();
+
 
       if (e.type === 'auxclick') {
         const cardContainer = e.target.closest('.js-gist-file, .file.js-gist-file, div[id^="file-"]');
@@ -3089,31 +3452,39 @@ ${targetGistUrl}
       }
     };
 
+
     window.addEventListener('mousedown', handleMiddleEvent, { capture: true });
     window.addEventListener('auxclick', handleMiddleEvent, { capture: true });
   }
 
+
   // ==========================================
-  // Safe DOM 設定面板 (M04 / v1.2.0 通用協作與熱鍵衝突防呆)
+  // Safe DOM 設定面板 (M04 / v1.2.0 / HF-03 夾取與寫入檢核)
   // ==========================================
   function openConfigModal() {
     if (document.getElementById('gist-qatp-config-modal-overlay')) return;
 
+
     const currentConfig = loadConfig();
     const currentGistOwner = extractGistOwner();
+
 
     const overlay = document.createElement('div');
     overlay.id = 'gist-qatp-config-modal-overlay';
 
+
     const modal = document.createElement('div');
     modal.id = 'gist-qatp-config-modal';
+
 
     // 1. Header
     const header = document.createElement('div');
     header.className = 'gist-qatp-modal-header';
 
+
     const title = document.createElement('span');
     title.textContent = '⚙️ GitHub Gist 一鍵 QATP 工具設定 (v1.2.0)';
+
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'gist-qatp-btn gist-qatp-btn-secondary';
@@ -3121,18 +3492,23 @@ ${targetGistUrl}
     closeBtn.textContent = '✕';
     closeBtn.addEventListener('click', () => document.body.removeChild(overlay));
 
+
     header.appendChild(title);
     header.appendChild(closeBtn);
+
 
     // 2. Main (Sidebar + Content)
     const main = document.createElement('div');
     main.className = 'gist-qatp-modal-main';
 
+
     const sidebar = document.createElement('div');
     sidebar.className = 'gist-qatp-modal-sidebar';
 
+
     const content = document.createElement('div');
     content.className = 'gist-qatp-modal-content';
+
 
     const tabDefinitions = [
       { id: 'pane-appearance', label: '📑 排版外觀' },
@@ -3141,16 +3517,20 @@ ${targetGistUrl}
       { id: 'pane-cloud', label: '🌐 雲端中繼' }
     ];
 
+
     const tabButtons = [];
     const tabPanes = [];
+
 
     // --- Tab 1: 排版外觀 ---
     const paneAppearance = document.createElement('div');
     paneAppearance.id = 'pane-appearance';
     paneAppearance.className = 'gist-qatp-tab-pane';
 
+
     const rowGrid1 = document.createElement('div');
     rowGrid1.className = 'gist-qatp-field-grid';
+
 
     const colLayout = document.createElement('div');
     colLayout.className = 'gist-qatp-field-row';
@@ -3173,6 +3553,7 @@ ${targetGistUrl}
     colLayout.appendChild(lblLayout);
     colLayout.appendChild(selectLayout);
 
+
     const colSide = document.createElement('div');
     colSide.className = 'gist-qatp-field-row';
     const lblSide = document.createElement('span');
@@ -3193,17 +3574,21 @@ ${targetGistUrl}
     colSide.appendChild(lblSide);
     colSide.appendChild(selectSide);
 
+
     rowGrid1.appendChild(colLayout);
     rowGrid1.appendChild(colSide);
     paneAppearance.appendChild(rowGrid1);
 
+
     const rowGrid2 = document.createElement('div');
     rowGrid2.className = 'gist-qatp-field-grid';
+
 
     const colBoardEnable = document.createElement('div');
     colBoardEnable.className = 'gist-qatp-field-row';
     colBoardEnable.style.justifyContent = 'center';
     colBoardEnable.style.gap = '8px';
+
 
     const cbBoardLabel = document.createElement('label');
     cbBoardLabel.className = 'gist-qatp-field-checkbox';
@@ -3215,6 +3600,7 @@ ${targetGistUrl}
     cbBoardLabel.appendChild(cbBoard);
     cbBoardLabel.appendChild(txtBoard);
 
+
     const cbGeneralBarLabel = document.createElement('label');
     cbGeneralBarLabel.className = 'gist-qatp-field-checkbox';
     const cbGeneralBar = document.createElement('input');
@@ -3225,8 +3611,10 @@ ${targetGistUrl}
     cbGeneralBarLabel.appendChild(cbGeneralBar);
     cbGeneralBarLabel.appendChild(txtGeneralBar);
 
+
     colBoardEnable.appendChild(cbBoardLabel);
     colBoardEnable.appendChild(cbGeneralBarLabel);
+
 
     const colBoardWidth = document.createElement('div');
     colBoardWidth.className = 'gist-qatp-field-row';
@@ -3242,9 +3630,11 @@ ${targetGistUrl}
     colBoardWidth.appendChild(lblBoardWidth);
     colBoardWidth.appendChild(inputBoardWidth);
 
+
     rowGrid2.appendChild(colBoardEnable);
     rowGrid2.appendChild(colBoardWidth);
     paneAppearance.appendChild(rowGrid2);
+
 
     const rowFs = document.createElement('div');
     rowFs.className = 'gist-qatp-field-row';
@@ -3261,6 +3651,7 @@ ${targetGistUrl}
     rowFs.appendChild(inputFs);
     paneAppearance.appendChild(rowFs);
 
+
     const rowBtnVis = document.createElement('div');
     rowBtnVis.className = 'gist-qatp-field-row';
     const lblBtnVis = document.createElement('span');
@@ -3268,8 +3659,10 @@ ${targetGistUrl}
     lblBtnVis.textContent = '快捷按鈕顯隱設定：';
     rowBtnVis.appendChild(lblBtnVis);
 
+
     const gridVis = document.createElement('div');
     gridVis.className = 'gist-qatp-field-grid';
+
 
     const makeVisCb = (labelText, checked) => {
       const lbl = document.createElement('label');
@@ -3284,11 +3677,13 @@ ${targetGistUrl}
       return { container: lbl, checkbox: cb };
     };
 
+
     const visSmart = makeVisCb('顯示 ⚡ 智能裝配', currentConfig.buttonVisibility.smart);
     const visHandoff = makeVisCb('顯示 📝 一鍵加交接檔', currentConfig.buttonVisibility.handoff);
     const visSaveCopy = makeVisCb('顯示 🚀 儲存並複製 QATP', currentConfig.buttonVisibility.saveCopy);
     const visRelayClaude = makeVisCb('顯示 🌐 手動投送 (Repo)', currentConfig.buttonVisibility.relayClaude);
     const visExtract = makeVisCb('顯示 📋 僅提取 QATP', currentConfig.buttonVisibility.extractOnly);
+
 
     gridVis.appendChild(visSmart.container);
     gridVis.appendChild(visHandoff.container);
@@ -3298,13 +3693,16 @@ ${targetGistUrl}
     rowBtnVis.appendChild(gridVis);
     paneAppearance.appendChild(rowBtnVis);
 
+
     // --- Tab 2: 裝配策略 ---
     const paneStrategy = document.createElement('div');
     paneStrategy.id = 'pane-strategy';
     paneStrategy.className = 'gist-qatp-tab-pane';
 
+
     const rowGridStrat1 = document.createElement('div');
     rowGridStrat1.className = 'gist-qatp-field-grid';
+
 
     const colNamingMode = document.createElement('div');
     colNamingMode.className = 'gist-qatp-field-row';
@@ -3327,6 +3725,7 @@ ${targetGistUrl}
     colNamingMode.appendChild(lblNamingMode);
     colNamingMode.appendChild(selectNamingMode);
 
+
     const colCustomName = document.createElement('div');
     colCustomName.className = 'gist-qatp-field-row';
     const lblCustomName = document.createElement('span');
@@ -3339,12 +3738,15 @@ ${targetGistUrl}
     colCustomName.appendChild(lblCustomName);
     colCustomName.appendChild(inputCustomName);
 
+
     rowGridStrat1.appendChild(colNamingMode);
     rowGridStrat1.appendChild(colCustomName);
     paneStrategy.appendChild(rowGridStrat1);
 
+
     const rowGridStrat2 = document.createElement('div');
     rowGridStrat2.className = 'gist-qatp-field-grid';
+
 
     const colQatpFile = document.createElement('div');
     colQatpFile.className = 'gist-qatp-field-row';
@@ -3358,6 +3760,7 @@ ${targetGistUrl}
     colQatpFile.appendChild(lblQatpFile);
     colQatpFile.appendChild(inputQatpFile);
 
+
     const colHandoffFile = document.createElement('div');
     colHandoffFile.className = 'gist-qatp-field-row';
     const lblHandoffFile = document.createElement('span');
@@ -3370,12 +3773,15 @@ ${targetGistUrl}
     colHandoffFile.appendChild(lblHandoffFile);
     colHandoffFile.appendChild(inputHandoffFile);
 
+
     rowGridStrat2.appendChild(colQatpFile);
     rowGridStrat2.appendChild(colHandoffFile);
     paneStrategy.appendChild(rowGridStrat2);
 
+
     const rowGridStrat3 = document.createElement('div');
     rowGridStrat3.className = 'gist-qatp-field-grid';
+
 
     const colAutoSubmit = document.createElement('div');
     colAutoSubmit.className = 'gist-qatp-field-row';
@@ -3391,6 +3797,7 @@ ${targetGistUrl}
     cbAutoSubmitLabel.appendChild(txtAutoSubmit);
     colAutoSubmit.appendChild(cbAutoSubmitLabel);
 
+
     const colArchivedNew = document.createElement('div');
     colArchivedNew.className = 'gist-qatp-field-row';
     const cbArchivedNewLabel = document.createElement('label');
@@ -3405,12 +3812,15 @@ ${targetGistUrl}
     cbArchivedNewLabel.appendChild(txtArchivedNew);
     colArchivedNew.appendChild(cbArchivedNewLabel);
 
+
     rowGridStrat3.appendChild(colAutoSubmit);
     rowGridStrat3.appendChild(colArchivedNew);
     paneStrategy.appendChild(rowGridStrat3);
 
+
     const rowGridStrat4 = document.createElement('div');
     rowGridStrat4.className = 'gist-qatp-field-grid';
+
 
     const colMiddleClick = document.createElement('div');
     colMiddleClick.className = 'gist-qatp-field-row';
@@ -3426,6 +3836,7 @@ ${targetGistUrl}
     cbMiddleClickLabel.appendChild(txtMiddleClick);
     colMiddleClick.appendChild(cbMiddleClickLabel);
 
+
     const colHotkey = document.createElement('div');
     colHotkey.className = 'gist-qatp-field-row';
     const lblHotkey = document.createElement('span');
@@ -3439,13 +3850,16 @@ ${targetGistUrl}
     colHotkey.appendChild(lblHotkey);
     colHotkey.appendChild(inputHotkey);
 
+
     rowGridStrat4.appendChild(colMiddleClick);
     rowGridStrat4.appendChild(colHotkey);
     paneStrategy.appendChild(rowGridStrat4);
 
+
     // 通用雙軌熱鍵欄位 (REQ-GEN-05)
     const rowGridStrat5 = document.createElement('div');
     rowGridStrat5.className = 'gist-qatp-field-grid';
+
 
     const colGeneralInitHotkey = document.createElement('div');
     colGeneralInitHotkey.className = 'gist-qatp-field-row';
@@ -3460,6 +3874,7 @@ ${targetGistUrl}
     colGeneralInitHotkey.appendChild(lblGeneralInitHotkey);
     colGeneralInitHotkey.appendChild(inputGeneralInitHotkey);
 
+
     const colGeneralFollowupHotkey = document.createElement('div');
     colGeneralFollowupHotkey.className = 'gist-qatp-field-row';
     const lblGeneralFollowupHotkey = document.createElement('span');
@@ -3473,19 +3888,23 @@ ${targetGistUrl}
     colGeneralFollowupHotkey.appendChild(lblGeneralFollowupHotkey);
     colGeneralFollowupHotkey.appendChild(inputGeneralFollowupHotkey);
 
+
     rowGridStrat5.appendChild(colGeneralInitHotkey);
     rowGridStrat5.appendChild(colGeneralFollowupHotkey);
     paneStrategy.appendChild(rowGridStrat5);
+
 
     const hintHotkey = document.createElement('span');
     hintHotkey.className = 'gist-qatp-field-hint';
     hintHotkey.textContent = '熱鍵支援多組逗號分隔 (例: F8, ^F8, +F4, !F4)，可留空停用；修飾前綴：^ 代表 Ctrl，+ 代表 Shift，! 代表 Alt；# (Win 鍵) 豁免不支援。三組熱鍵不可重複，輸入框打字自動放行。';
     paneStrategy.appendChild(hintHotkey);
 
+
     // --- Tab 3: 🎯 語意特徵 ---
     const paneRegex = document.createElement('div');
     paneRegex.id = 'pane-regex';
     paneRegex.className = 'gist-qatp-tab-pane';
+
 
     const rowCodeRegex = document.createElement('div');
     rowCodeRegex.className = 'gist-qatp-field-row';
@@ -3500,6 +3919,7 @@ ${targetGistUrl}
     rowCodeRegex.appendChild(inputCodeRegex);
     paneRegex.appendChild(rowCodeRegex);
 
+
     const rowQatpPrimary = document.createElement('div');
     rowQatpPrimary.className = 'gist-qatp-field-row';
     const lblQatpPrimary = document.createElement('span');
@@ -3513,6 +3933,7 @@ ${targetGistUrl}
     rowQatpPrimary.appendChild(inputQatpPrimary);
     paneRegex.appendChild(rowQatpPrimary);
 
+
     const rowQatpSecondary = document.createElement('div');
     rowQatpSecondary.className = 'gist-qatp-field-row';
     const lblQatpSecondary = document.createElement('span');
@@ -3525,11 +3946,13 @@ ${targetGistUrl}
     rowQatpSecondary.appendChild(lblQatpSecondary);
     rowQatpSecondary.appendChild(inputQatpSecondary);
 
+
     const hintQatp = document.createElement('span');
     hintQatp.className = 'gist-qatp-field-hint';
     hintQatp.textContent = 'QATP 判定採雙特徵交集門禁：前 20 行內必須同時包含特徵一與符合特徵二，且排除代碼宣告。';
     rowQatpSecondary.appendChild(hintQatp);
     paneRegex.appendChild(rowQatpSecondary);
+
 
     const rowFilterRegex = document.createElement('div');
     rowFilterRegex.className = 'gist-qatp-field-row';
@@ -3544,6 +3967,7 @@ ${targetGistUrl}
     rowFilterRegex.appendChild(inputFilterRegex);
     paneRegex.appendChild(rowFilterRegex);
 
+
     const rowKeywords = document.createElement('div');
     rowKeywords.className = 'gist-qatp-field-row';
     const lblKeywords = document.createElement('span');
@@ -3557,14 +3981,17 @@ ${targetGistUrl}
     rowKeywords.appendChild(inputKeywords);
     paneRegex.appendChild(rowKeywords);
 
+
     // --- Tab 4: 🌐 雲端中繼 ---
     const paneCloud = document.createElement('div');
     paneCloud.id = 'pane-cloud';
     paneCloud.className = 'gist-qatp-tab-pane';
 
+
     // 區塊 A：中繼倉與多帳號插槽設定
     const secRelay = document.createElement('div');
     secRelay.className = 'gist-qatp-field-row';
+
 
     const lblRelayTitle = document.createElement('span');
     lblRelayTitle.className = 'gist-qatp-field-label';
@@ -3572,8 +3999,10 @@ ${targetGistUrl}
     lblRelayTitle.textContent = '【跨倉中繼倉與多帳號插槽】';
     secRelay.appendChild(lblRelayTitle);
 
+
     const rowRelayRepoGrid = document.createElement('div');
     rowRelayRepoGrid.className = 'gist-qatp-field-grid';
+
 
     const colRelayRepo = document.createElement('div');
     colRelayRepo.className = 'gist-qatp-field-row';
@@ -3587,6 +4016,7 @@ ${targetGistUrl}
     colRelayRepo.appendChild(lblRelayRepo);
     colRelayRepo.appendChild(inputRelayRepo);
 
+
     const colRelayBranch = document.createElement('div');
     colRelayBranch.className = 'gist-qatp-field-row';
     const lblRelayBranch = document.createElement('span');
@@ -3599,9 +4029,11 @@ ${targetGistUrl}
     colRelayBranch.appendChild(lblRelayBranch);
     colRelayBranch.appendChild(inputRelayBranch);
 
+
     rowRelayRepoGrid.appendChild(colRelayRepo);
     rowRelayRepoGrid.appendChild(colRelayBranch);
     secRelay.appendChild(rowRelayRepoGrid);
+
 
     const ownerHint = document.createElement('div');
     ownerHint.style.fontSize = '12px';
@@ -3610,30 +4042,38 @@ ${targetGistUrl}
     ownerHint.textContent = `目前 Gist 帳號：${currentGistOwner || '(未進入 Gist 專案頁面)'}`;
     secRelay.appendChild(ownerHint);
 
+
     const slotInputs = [];
     const savedSlots = Array.isArray(currentConfig.relaySlots) ? currentConfig.relaySlots : [];
+
 
     for (let i = 0; i < 3; i++) {
       const slotVal = savedSlots[i] || { account: '', token: '' };
 
+
       const slotCard = document.createElement('div');
       slotCard.className = 'gist-qatp-slot-card';
+
 
       const slotHeader = document.createElement('div');
       slotHeader.className = 'gist-qatp-slot-header';
       slotHeader.textContent = `插槽 ${i + 1}`;
 
+
       const slotInputsContainer = document.createElement('div');
       slotInputsContainer.className = 'gist-qatp-slot-inputs';
 
+
       const grpAccount = document.createElement('div');
       grpAccount.className = 'gist-qatp-input-group';
+
 
       const inputAcc = document.createElement('input');
       inputAcc.className = 'gist-qatp-input';
       inputAcc.type = 'text';
       inputAcc.placeholder = 'GitHub 帳號，例如 wei9133';
       inputAcc.value = slotVal.account || '';
+
 
       const btnFillCurrent = document.createElement('button');
       btnFillCurrent.className = 'gist-qatp-icon-btn';
@@ -3648,18 +4088,22 @@ ${targetGistUrl}
         }
       });
 
+
       grpAccount.appendChild(inputAcc);
       grpAccount.appendChild(btnFillCurrent);
       slotInputsContainer.appendChild(grpAccount);
 
+
       const grpToken = document.createElement('div');
       grpToken.className = 'gist-qatp-input-group';
+
 
       const inputTok = document.createElement('input');
       inputTok.className = 'gist-qatp-input';
       inputTok.type = 'password';
       inputTok.placeholder = 'GitHub Token (ghp_... 或 github_pat_...)';
       inputTok.value = slotVal.token || '';
+
 
       const btnEye = document.createElement('button');
       btnEye.className = 'gist-qatp-icon-btn';
@@ -3668,6 +4112,7 @@ ${targetGistUrl}
       btnEye.addEventListener('click', () => {
         inputTok.type = inputTok.type === 'password' ? 'text' : 'password';
       });
+
 
       const btnPing = document.createElement('button');
       btnPing.className = 'gist-qatp-btn gist-qatp-btn-primary';
@@ -3679,32 +4124,40 @@ ${targetGistUrl}
         pingGitHubSlot(inputAcc.value.trim(), inputTok.value.trim(), repoName);
       });
 
+
       grpToken.appendChild(inputTok);
       grpToken.appendChild(btnEye);
       grpToken.appendChild(btnPing);
       slotInputsContainer.appendChild(grpToken);
 
+
       slotCard.appendChild(slotHeader);
       slotCard.appendChild(slotInputsContainer);
       secRelay.appendChild(slotCard);
 
+
       slotInputs.push({ accountEl: inputAcc, tokenEl: inputTok });
     }
 
+
     paneCloud.appendChild(secRelay);
+
 
     // Google Docs 特徵 JSON 同步區
     const rowSyncSection = document.createElement('div');
     rowSyncSection.className = 'gist-qatp-field-row';
     rowSyncSection.style.marginTop = '12px';
 
+
     const headerDocsSection = document.createElement('div');
     headerDocsSection.className = 'gist-qatp-field-header-row';
+
 
     const lblSyncSection = document.createElement('span');
     lblSyncSection.className = 'gist-qatp-field-label';
     lblSyncSection.style.color = '#58a6ff';
     lblSyncSection.textContent = '【Google Docs 特徵庫雲端動態同步】';
+
 
     const linkDocsEdit = document.createElement('a');
     linkDocsEdit.className = 'gist-qatp-link-btn';
@@ -3713,9 +4166,11 @@ ${targetGistUrl}
     linkDocsEdit.rel = 'noopener noreferrer';
     linkDocsEdit.textContent = '🔗 文件編輯 ↗';
 
+
     headerDocsSection.appendChild(lblSyncSection);
     headerDocsSection.appendChild(linkDocsEdit);
     rowSyncSection.appendChild(headerDocsSection);
+
 
     const lblSyncUrl = document.createElement('span');
     lblSyncUrl.className = 'gist-qatp-field-label';
@@ -3730,8 +4185,10 @@ ${targetGistUrl}
     rowSyncSection.appendChild(lblSyncUrl);
     rowSyncSection.appendChild(inputSyncUrl);
 
+
     const actionRow = document.createElement('div');
     actionRow.className = 'gist-qatp-action-row';
+
 
     const btnCloudSync = document.createElement('button');
     btnCloudSync.className = 'gist-qatp-btn gist-qatp-btn-smart';
@@ -3755,6 +4212,7 @@ ${targetGistUrl}
       }
     });
 
+
     const btnExportJson = document.createElement('button');
     btnExportJson.className = 'gist-qatp-btn gist-qatp-btn-secondary';
     btnExportJson.textContent = '📋 複製特徵 JSON 範本';
@@ -3772,33 +4230,41 @@ ${targetGistUrl}
       showToast('🎉 標準特徵 JSON 已複製至剪貼簿！', 'success');
     });
 
+
     actionRow.appendChild(btnCloudSync);
     actionRow.appendChild(btnExportJson);
     rowSyncSection.appendChild(actionRow);
     paneCloud.appendChild(rowSyncSection);
+
 
     // QATP 提示詞試算表端點
     const rowCsvSection = document.createElement('div');
     rowCsvSection.className = 'gist-qatp-field-row';
     rowCsvSection.style.marginTop = '12px';
 
+
     const headerCsvSection = document.createElement('div');
     headerCsvSection.className = 'gist-qatp-field-header-row';
+
 
     const lblCsvSection = document.createElement('span');
     lblCsvSection.className = 'gist-qatp-field-label';
     lblCsvSection.style.color = '#58a6ff';
     lblCsvSection.textContent = '【QATP 提示詞試算表端點 (INV-01)】';
 
+
     headerCsvSection.appendChild(lblCsvSection);
     rowCsvSection.appendChild(headerCsvSection);
+
 
     const headerPrimary = document.createElement('div');
     headerPrimary.className = 'gist-qatp-field-header-row';
 
+
     const lblCloudPrimary = document.createElement('span');
     lblCloudPrimary.className = 'gist-qatp-field-label';
     lblCloudPrimary.textContent = '主雲端試算表 CSV 下載端點：';
+
 
     const linkPrimaryEdit = document.createElement('a');
     linkPrimaryEdit.className = 'gist-qatp-link-btn';
@@ -3807,9 +4273,11 @@ ${targetGistUrl}
     linkPrimaryEdit.rel = 'noopener noreferrer';
     linkPrimaryEdit.textContent = '🔗 開啟主表 ↗';
 
+
     headerPrimary.appendChild(lblCloudPrimary);
     headerPrimary.appendChild(linkPrimaryEdit);
     rowCsvSection.appendChild(headerPrimary);
+
 
     const inputCloudPrimary = document.createElement('input');
     inputCloudPrimary.className = 'gist-qatp-input';
@@ -3820,12 +4288,15 @@ ${targetGistUrl}
     });
     rowCsvSection.appendChild(inputCloudPrimary);
 
+
     const headerSecondary = document.createElement('div');
     headerSecondary.className = 'gist-qatp-field-header-row';
+
 
     const lblCloudSecondary = document.createElement('span');
     lblCloudSecondary.className = 'gist-qatp-field-label';
     lblCloudSecondary.textContent = '備援雲端試算表 CSV 下載端點：';
+
 
     const linkSecondaryEdit = document.createElement('a');
     linkSecondaryEdit.className = 'gist-qatp-link-btn';
@@ -3834,9 +4305,11 @@ ${targetGistUrl}
     linkSecondaryEdit.rel = 'noopener noreferrer';
     linkSecondaryEdit.textContent = '🔗 開啟備援表 ↗';
 
+
     headerSecondary.appendChild(lblCloudSecondary);
     headerSecondary.appendChild(linkSecondaryEdit);
     rowCsvSection.appendChild(headerSecondary);
+
 
     const inputCloudSecondary = document.createElement('input');
     inputCloudSecondary.className = 'gist-qatp-input';
@@ -3846,6 +4319,7 @@ ${targetGistUrl}
       linkSecondaryEdit.href = getGoogleSheetEditUrl(inputCloudSecondary.value.trim());
     });
     rowCsvSection.appendChild(inputCloudSecondary);
+
 
     const lblCloudKw = document.createElement('span');
     lblCloudKw.className = 'gist-qatp-field-label';
@@ -3857,10 +4331,12 @@ ${targetGistUrl}
     rowCsvSection.appendChild(lblCloudKw);
     rowCsvSection.appendChild(inputCloudKw);
 
+
     // 通用首輪／續審關鍵字與雙模式開關 (REQ-GEN-06)
     const rowGeneralKwGrid = document.createElement('div');
     rowGeneralKwGrid.className = 'gist-qatp-field-grid';
     rowGeneralKwGrid.style.marginTop = '4px';
+
 
     const colGeneralInitKw = document.createElement('div');
     colGeneralInitKw.className = 'gist-qatp-field-row';
@@ -3873,6 +4349,7 @@ ${targetGistUrl}
     inputGeneralInitKw.value = currentConfig.cloudGeneralInitKeyword || DEFAULT_CONFIG_V2_1_2.cloudGeneralInitKeyword;
     colGeneralInitKw.appendChild(lblGeneralInitKw);
     colGeneralInitKw.appendChild(inputGeneralInitKw);
+
 
     const colGeneralFollowupKw = document.createElement('div');
     colGeneralFollowupKw.className = 'gist-qatp-field-row';
@@ -3887,9 +4364,11 @@ ${targetGistUrl}
     colGeneralFollowupKw.appendChild(lblGeneralFollowupKw);
     colGeneralFollowupKw.appendChild(inputGeneralFollowupKw);
 
+
     rowGeneralKwGrid.appendChild(colGeneralInitKw);
     rowGeneralKwGrid.appendChild(colGeneralFollowupKw);
     rowCsvSection.appendChild(rowGeneralKwGrid);
+
 
     const cbFollowupCopyLabel = document.createElement('label');
     cbFollowupCopyLabel.className = 'gist-qatp-field-checkbox';
@@ -3903,17 +4382,21 @@ ${targetGistUrl}
     cbFollowupCopyLabel.appendChild(txtFollowupCopy);
     rowCsvSection.appendChild(cbFollowupCopyLabel);
 
+
     const hintFollowupCopy = document.createElement('span');
     hintFollowupCopy.className = 'gist-qatp-field-hint';
     hintFollowupCopy.textContent = '取消勾選或關鍵字留空時，續審僅覆蓋推倉並 Toast 回報新 SHA，不觸碰剪貼簿。';
     rowCsvSection.appendChild(hintFollowupCopy);
 
+
     paneCloud.appendChild(rowCsvSection);
+
 
     // 區塊 B：設定檔備份與跨瀏覽器遷移 (JSON 匯出 / 匯入)
     const secBackup = document.createElement('div');
     secBackup.className = 'gist-qatp-field-row';
     secBackup.style.marginTop = '12px';
+
 
     const lblBackupTitle = document.createElement('span');
     lblBackupTitle.className = 'gist-qatp-field-label';
@@ -3921,8 +4404,10 @@ ${targetGistUrl}
     lblBackupTitle.textContent = '【設定檔備份與跨瀏覽器遷移】';
     secBackup.appendChild(lblBackupTitle);
 
+
     const rowBackupBtns = document.createElement('div');
     rowBackupBtns.className = 'gist-qatp-action-row';
+
 
     const btnExportConfig = document.createElement('button');
     btnExportConfig.className = 'gist-qatp-btn gist-qatp-btn-secondary';
@@ -3949,6 +4434,7 @@ ${targetGistUrl}
       showToast('✅ 設定已複製！(⚠️ 內含 Token，僅供個人瀏覽器遷移，請勿外流)', 'warning', 4500);
     });
 
+
     const btnImportConfig = document.createElement('button');
     btnImportConfig.className = 'gist-qatp-btn gist-qatp-btn-warm';
     btnImportConfig.textContent = '📥 匯入設定 (貼上 JSON)';
@@ -3963,6 +4449,7 @@ ${targetGistUrl}
       importOverlay.style.alignItems = 'center';
       importOverlay.style.justifyContent = 'center';
 
+
       const importBox = document.createElement('div');
       importBox.style.background = '#161b22';
       importBox.style.border = '1px solid #30363d';
@@ -3973,19 +4460,23 @@ ${targetGistUrl}
       importBox.style.flexDirection = 'column';
       importBox.style.gap = '10px';
 
+
       const importTitle = document.createElement('span');
       importTitle.style.fontWeight = '600';
       importTitle.style.color = '#f0f6fc';
       importTitle.textContent = '📥 貼上設定檔 JSON';
+
 
       const importTa = document.createElement('textarea');
       importTa.className = 'gist-qatp-textarea';
       importTa.rows = 8;
       importTa.placeholder = '在此處貼上導出的完整設定 JSON...';
 
+
       const importActions = document.createElement('div');
       importActions.className = 'gist-qatp-action-row';
       importActions.style.justifyContent = 'flex-end';
+
 
       const btnCancel = document.createElement('button');
       btnCancel.className = 'gist-qatp-btn gist-qatp-btn-secondary';
@@ -3993,6 +4484,7 @@ ${targetGistUrl}
       btnCancel.addEventListener('click', () => {
         document.body.removeChild(importOverlay);
       });
+
 
       const btnConfirmImport = document.createElement('button');
       btnConfirmImport.className = 'gist-qatp-btn gist-qatp-btn-smart';
@@ -4008,6 +4500,7 @@ ${targetGistUrl}
             throw new Error('缺少必要 relaySlots 欄位');
           }
 
+
           const boundedSlots = parsed.relaySlots.slice(0, 3).map((s) => ({
             account: (s && typeof s.account === 'string') ? s.account.trim() : '',
             token: (s && typeof s.token === 'string') ? s.token.trim() : ''
@@ -4016,6 +4509,7 @@ ${targetGistUrl}
             boundedSlots.push({ account: '', token: '' });
           }
           parsed.relaySlots = boundedSlots;
+
 
           const baseClone = JSON.parse(JSON.stringify(DEFAULT_CONFIG_V2_1_2));
           const merged = Object.assign(baseClone, parsed);
@@ -4030,31 +4524,39 @@ ${targetGistUrl}
             merged.relayRepoBranch = merged.relayRepoBranch.trim();
           }
 
-          saveConfig(merged);
+
+          const importedSavedOk = saveConfig(merged);
           injectStyles();
+
 
           const existingToolbar = document.getElementById('gist-qatp-toolbar');
           if (existingToolbar) existingToolbar.remove();
           mountToolbar();
 
+
           const existingGeneralBar = document.getElementById('gist-qatp-general-bar');
           if (existingGeneralBar) existingGeneralBar.remove();
           mountGeneralBar();
+
 
           const existingBoard = document.getElementById('gist-qatp-file-board');
           if (existingBoard) existingBoard.remove();
           updateFileBoard();
 
+
           document.body.removeChild(importOverlay);
           document.body.removeChild(overlay);
           openConfigModal();
+
 
           const conflictDesc = findHotkeyConflicts({
             smart: merged.smartAssemblyHotkey,
             generalInit: merged.generalInitHotkey,
             generalFollowup: merged.generalFollowupHotkey
           });
-          if (conflictDesc) {
+          if (!importedSavedOk) {
+            showToast('⚠️ 無法寫入 GM 持久化儲存，本次設定僅於當前頁面階段暫態套用', 'warning', 4500);
+          } else if (conflictDesc) {
             showToast(`⚠️ 偵測到匯入設定的熱鍵衝突（${conflictDesc}），請至設定面板「⚡ 裝配策略」調整熱鍵！`, 'warning', 6000);
           } else {
             showToast('🎉 匯入成功！3 組帳號與完整設定已就緒！', 'success', 3500);
@@ -4065,6 +4567,7 @@ ${targetGistUrl}
         }
       });
 
+
       importActions.appendChild(btnCancel);
       importActions.appendChild(btnConfirmImport);
       importBox.appendChild(importTitle);
@@ -4074,13 +4577,16 @@ ${targetGistUrl}
       document.body.appendChild(importOverlay);
     });
 
+
     rowBackupBtns.appendChild(btnExportConfig);
     rowBackupBtns.appendChild(btnImportConfig);
     secBackup.appendChild(rowBackupBtns);
     paneCloud.appendChild(secBackup);
 
+
     tabPanes.push(paneAppearance, paneStrategy, paneRegex, paneCloud);
     tabPanes.forEach((p) => content.appendChild(p));
+
 
     tabDefinitions.forEach((def, index) => {
       const tabBtn = document.createElement('button');
@@ -4096,14 +4602,18 @@ ${targetGistUrl}
       sidebar.appendChild(tabBtn);
     });
 
+
     paneAppearance.classList.add('active');
+
 
     main.appendChild(sidebar);
     main.appendChild(content);
 
+
     // 3. Footer
     const footer = document.createElement('div');
     footer.className = 'gist-qatp-modal-footer';
+
 
     const btnResetPos = document.createElement('button');
     btnResetPos.className = 'gist-qatp-btn gist-qatp-btn-secondary';
@@ -4116,6 +4626,7 @@ ${targetGistUrl}
       showToast('工具列、看板、通用協作條與手柄位置已全數歸位', 'success');
     });
 
+
     const btnSave = document.createElement('button');
     btnSave.className = 'gist-qatp-btn gist-qatp-btn-primary';
     btnSave.textContent = '💾 儲存設定';
@@ -4123,6 +4634,7 @@ ${targetGistUrl}
       const nextSmartHotkey = inputHotkey.value.trim();
       const nextGeneralInitHotkey = inputGeneralInitHotkey.value.trim();
       const nextGeneralFollowupHotkey = inputGeneralFollowupHotkey.value.trim();
+
 
       const conflictDesc = findHotkeyConflicts({
         smart: nextSmartHotkey,
@@ -4134,23 +4646,33 @@ ${targetGistUrl}
         return;
       }
 
+
       const parsedKeywords = inputKeywords.value
         .split(/[\r\n,]+/)
         .map((k) => k.trim())
         .filter(Boolean);
+
 
       const nextSlots = slotInputs.map((s) => ({
         account: s.accountEl.value.trim(),
         token: s.tokenEl.value.trim()
       }));
 
+
+      // HF-03 寫入前強制夾取 fileBoardMaxWidth [240, 600] 與 buttonFontSize [12, 20]
+      const rawBoardWidth = parseInt(inputBoardWidth.value, 10);
+      const clampedBoardWidth = Math.max(240, Math.min(600, Number.isNaN(rawBoardWidth) ? 380 : rawBoardWidth));
+      const rawFontSize = parseInt(inputFs.value, 10);
+      const clampedFontSize = Math.max(12, Math.min(20, Number.isNaN(rawFontSize) ? 15 : rawFontSize));
+
+
       const nextConfig = {
         layoutMode: selectLayout.value,
         orbSide: selectSide.value,
         showFileBoard: cbBoard.checked,
         showGeneralBar: cbGeneralBar.checked,
-        fileBoardMaxWidth: parseInt(inputBoardWidth.value, 10) || 380,
-        buttonFontSize: parseInt(inputFs.value, 10) || 15,
+        fileBoardMaxWidth: clampedBoardWidth,
+        buttonFontSize: clampedFontSize,
         buttonVisibility: {
           smart: visSmart.checkbox.checked,
           handoff: visHandoff.checkbox.checked,
@@ -4186,30 +4708,37 @@ ${targetGistUrl}
         relaySlots: nextSlots
       };
 
+
       if (!safeFileRegex.test(nextConfig.defaultFileName) || !safeFileRegex.test(nextConfig.customCodeFileName) || !safeFileRegex.test(nextConfig.qatpFileName) || !safeFileRegex.test(nextConfig.relayRepoName)) {
         showToast('檔名或倉庫名格式不正確，僅支援英數、底線、破折號與點 (嚴禁全點號)', 'danger');
         return;
       }
+
 
       if (!BRANCH_NAME_REGEX.test(nextConfig.relayRepoBranch)) {
         showToast('分支名稱格式不正確，僅支援英數、底線、破折號、點與斜線，且不可含連續雙點 .. 或以 .lock 結尾', 'danger', 4000);
         return;
       }
 
-      saveConfig(nextConfig);
+
+      const savedOk = saveConfig(nextConfig);
       injectStyles();
+
 
       const existingToolbar = document.getElementById('gist-qatp-toolbar');
       if (existingToolbar) existingToolbar.remove();
       mountToolbar();
 
+
       const existingGeneralBar = document.getElementById('gist-qatp-general-bar');
       if (existingGeneralBar) existingGeneralBar.remove();
       mountGeneralBar();
 
+
       const existingBoard = document.getElementById('gist-qatp-file-board');
       if (existingBoard) existingBoard.remove();
       updateFileBoard();
+
 
       // 換邊記憶百分比，樣式防殘影
       const orb = document.getElementById('gist-qatp-dock-orb');
@@ -4230,24 +4759,34 @@ ${targetGistUrl}
         applyOrbPosition(orb, updatedOrbPos);
       }
 
+
       document.body.removeChild(overlay);
-      showToast('⚙️ 設定已成功儲存並生效！', 'success');
+      if (savedOk) {
+        showToast('⚙️ 設定已成功儲存並生效！', 'success');
+      } else {
+        showToast('⚠️ 無法寫入 GM 持久化儲存，本次設定僅於當前頁面階段暫態套用', 'warning', 4500);
+      }
     });
+
 
     footer.appendChild(btnResetPos);
     footer.appendChild(btnSave);
+
 
     modal.appendChild(header);
     modal.appendChild(main);
     modal.appendChild(footer);
     overlay.appendChild(modal);
 
+
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) document.body.removeChild(overlay);
     });
 
+
     document.body.appendChild(overlay);
   }
+
 
   // ==========================================
   // 位置管理與動態視窗出界防呆 (VIEWPORT_MARGIN = 8)
@@ -4260,7 +4799,9 @@ ${targetGistUrl}
     const elWidth = elem.offsetWidth || 220;
     const elHeight = elem.offsetHeight || 100;
 
+
     let targetLeft, targetTop;
+
 
     if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
       targetLeft = Math.max(margin, Math.min(pos.left, winWidth - elWidth - margin));
@@ -4272,19 +4813,23 @@ ${targetGistUrl}
       targetTop = Math.max(margin, Math.min(fbTop, winHeight - elHeight - margin));
     }
 
+
     elem.style.left = `${targetLeft}px`;
     elem.style.top = `${targetTop}px`;
     elem.style.right = 'auto';
     elem.style.bottom = 'auto';
   }
 
+
   function applyBoardPosition(board, pos) {
     applyPosition(board, pos, DEFAULT_BOARD_POSITION);
   }
 
+
   function applyGeneralBarPosition(bar, pos) {
     applyPosition(bar, pos, DEFAULT_GENERAL_BAR_POSITION);
   }
+
 
   function resetToolbarPosition() {
     try {
@@ -4293,11 +4838,13 @@ ${targetGistUrl}
       }
     } catch (e) {}
 
+
     const toolbar = document.getElementById('gist-qatp-toolbar');
     if (toolbar) {
       applyPosition(toolbar, null, DEFAULT_POSITION);
     }
   }
+
 
   function resetBoardPosition() {
     try {
@@ -4306,11 +4853,13 @@ ${targetGistUrl}
       }
     } catch (e) {}
 
+
     const board = document.getElementById('gist-qatp-file-board');
     if (board) {
       applyBoardPosition(board, null);
     }
   }
+
 
   function resetGeneralBarPosition() {
     try {
@@ -4319,22 +4868,26 @@ ${targetGistUrl}
       }
     } catch (e) {}
 
+
     const bar = document.getElementById('gist-qatp-general-bar');
     if (bar) {
       applyGeneralBarPosition(bar, null);
     }
   }
 
+
   function applyOrbPosition(orb, pos) {
     const config = loadConfig();
     const side = (pos && (pos.side === 'left' || pos.side === 'right')) ? pos.side : config.orbSide;
     const topPercent = (pos && typeof pos.topPercent === 'number') ? Math.max(5, Math.min(95, pos.topPercent)) : DEFAULT_ORB_POSITION.topPercent;
+
 
     orb.className = side === 'left' ? 'gist-qatp-dock-left' : 'gist-qatp-dock-right';
     orb.style.left = '';
     orb.style.right = '';
     orb.style.top = `${topPercent}%`;
   }
+
 
   function resetOrbPosition() {
     try {
@@ -4343,11 +4896,13 @@ ${targetGistUrl}
       }
     } catch (e) {}
 
+
     const orb = document.getElementById('gist-qatp-dock-orb');
     if (orb) {
       applyOrbPosition(orb, null);
     }
   }
+
 
   // ==========================================
   // 框體拖曳邏輯通用綁定 (ITEM-BL-02 清理 blur/mouseleave 監聽)
@@ -4359,19 +4914,24 @@ ${targetGistUrl}
     let initialLeft = 0;
     let initialTop = 0;
 
+
     const onMouseMove = (e) => {
       if (!isDragging) return;
       e.preventDefault();
 
+
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
+
 
       const elWidth = elem.offsetWidth;
       const elHeight = elem.offsetHeight;
       const margin = VIEWPORT_MARGIN;
 
+
       const newLeft = Math.max(margin, Math.min(initialLeft + dx, window.innerWidth - elWidth - margin));
       const newTop = Math.max(margin, Math.min(initialTop + dy, window.innerHeight - elHeight - margin));
+
 
       elem.style.left = `${newLeft}px`;
       elem.style.top = `${newTop}px`;
@@ -4379,19 +4939,23 @@ ${targetGistUrl}
       elem.style.bottom = 'auto';
     };
 
+
     const onMouseUp = () => {
       if (!isDragging) return;
       isDragging = false;
+
 
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('blur', onMouseUp);
       document.removeEventListener('mouseleave', onMouseUp);
 
+
       const currentPos = {
         left: parseInt(elem.style.left, 10),
         top: parseInt(elem.style.top, 10)
       };
+
 
       try {
         if (typeof GM_setValue === 'function') {
@@ -4402,25 +4966,30 @@ ${targetGistUrl}
       }
     };
 
+
     elem.addEventListener('mousedown', (e) => {
       if (e.target.closest('button, input, select, textarea, a, label')) {
         return;
       }
+
 
       if (e.button !== 0) return;
       isDragging = true;
       startX = e.clientX;
       startY = e.clientY;
 
+
       const rect = elem.getBoundingClientRect();
       initialLeft = rect.left;
       initialTop = rect.top;
+
 
       document.addEventListener('mousemove', onMouseMove);
       document.addEventListener('mouseup', onMouseUp);
       window.addEventListener('blur', onMouseUp);
       document.addEventListener('mouseleave', onMouseUp);
     });
+
 
     if (!window._qatpResizeAttached) {
       window._qatpResizeAttached = true;
@@ -4444,32 +5013,39 @@ ${targetGistUrl}
     }
   }
 
+
   function bindToolbarDrag(toolbar) {
     bindElementDrag(toolbar, STORAGE_POS_KEY);
   }
+
 
   function bindBoardDrag(board) {
     bindElementDrag(board, STORAGE_BOARD_POS_KEY);
   }
 
+
   function bindGeneralBarDrag(bar) {
     bindElementDrag(bar, STORAGE_GENERAL_BAR_POS_KEY);
   }
 
+
   // ==========================================
-  // 側邊吸附手柄與手勢引擎
+  // 側邊吸附手柄與手勢引擎 (HF-02 失焦保護與精確百分比換算)
   // ==========================================
   function mountDockOrb() {
     if (document.getElementById('gist-qatp-dock-orb')) return;
+
 
     const orb = document.createElement('div');
     orb.id = 'gist-qatp-dock-orb';
     orb.title = '點擊：開啟設定 ｜ 垂直拖動：滑動 ｜ 向內滑：一鍵智能裝配';
 
+
     const icon = document.createElement('span');
     icon.className = 'gist-qatp-dock-icon';
     icon.textContent = '📑';
     orb.appendChild(icon);
+
 
     let savedPos = null;
     try {
@@ -4478,23 +5054,29 @@ ${targetGistUrl}
       }
     } catch (e) {}
 
+
     applyOrbPosition(orb, savedPos);
     document.body.appendChild(orb);
+
 
     let isInteracting = false;
     let startX = 0;
     let startY = 0;
     let startTime = 0;
 
+
     const onMouseMove = (e) => {
       if (!isInteracting) return;
       const dx = e.clientX - startX;
 
+
       const newTopPx = Math.max(20, Math.min(window.innerHeight - 50, e.clientY - 19));
       orb.style.top = `${newTopPx}px`;
 
+
       const isLeft = orb.classList.contains('gist-qatp-dock-left');
       const isInward = isLeft ? dx > 50 : dx < -50;
+
 
       if (Math.abs(dx) > 50 && isInward) {
         isInteracting = false;
@@ -4507,28 +5089,49 @@ ${targetGistUrl}
       }
     };
 
+
     const onMouseUp = (e) => {
       if (!isInteracting) return;
       isInteracting = false;
+
 
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('blur', onMouseUp);
       document.removeEventListener('mouseleave', onMouseUp);
 
+
+      // HF-02: 視窗失焦或缺乏有效指標座標時還原視覺位置，不寫入儲存
+      if (!e || e.type === 'blur' || typeof e.clientX !== 'number') {
+        let persistedPos = null;
+        try {
+          if (typeof GM_getValue === 'function') {
+            persistedPos = GM_getValue(STORAGE_ORB_KEY, null);
+          }
+        } catch (err) {}
+        applyOrbPosition(orb, persistedPos);
+        return;
+      }
+
+
       const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
       const elapsed = Date.now() - startTime;
+
 
       if (dist < 5 && elapsed < 250) {
         openConfigModal();
         return;
       }
 
+
       const finalSide = e.clientX < window.innerWidth / 2 ? 'left' : 'right';
-      const topPercent = Math.round((parseInt(orb.style.top, 10) / window.innerHeight) * 100);
+      const winH = window.innerHeight || 1;
+      const topPercent = Math.round((orb.getBoundingClientRect().top / winH) * 100);
+
 
       const newPos = { side: finalSide, topPercent };
       applyOrbPosition(orb, newPos);
+
 
       try {
         if (typeof GM_setValue === 'function') {
@@ -4539,12 +5142,14 @@ ${targetGistUrl}
       }
     };
 
+
     orb.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       isInteracting = true;
       startX = e.clientX;
       startY = e.clientY;
       startTime = Date.now();
+
 
       document.addEventListener('mousemove', onMouseMove);
       document.addEventListener('mouseup', onMouseUp);
@@ -4553,27 +5158,34 @@ ${targetGistUrl}
     });
   }
 
+
   // ==========================================
   // 工具列渲染與掛載 (實體 A)
   // ==========================================
   function mountToolbar() {
     let toolbar = document.getElementById('gist-qatp-toolbar');
 
+
     if (!toolbar) {
       const config = loadConfig();
+
 
       toolbar = document.createElement('div');
       toolbar.id = 'gist-qatp-toolbar';
 
+
       const topBar = document.createElement('div');
       topBar.className = 'gist-qatp-topbar';
+
 
       const topbarRow1 = document.createElement('div');
       topbarRow1.className = 'gist-qatp-topbar-row1';
 
+
       const brandTitle = document.createElement('span');
       brandTitle.className = 'gist-qatp-title-brand';
       brandTitle.textContent = '⚡ Gist QATP';
+
 
       const btnGear = document.createElement('button');
       btnGear.className = 'gist-qatp-btn-gear';
@@ -4585,32 +5197,40 @@ ${targetGistUrl}
         openConfigModal();
       });
 
+
       topbarRow1.appendChild(brandTitle);
       topbarRow1.appendChild(btnGear);
       topBar.appendChild(topbarRow1);
 
+
       const topbarRow2 = document.createElement('div');
       topbarRow2.className = 'gist-qatp-topbar-row2';
+
 
       const pillForceNew = document.createElement('label');
       pillForceNew.className = 'gist-qatp-pill-label';
       pillForceNew.title = '強制換新 Gist (勾選後點擊裝配將直接另開全新 Gist，生效一次後自動取消)';
+
 
       const cbForceNew = document.createElement('input');
       cbForceNew.type = 'checkbox';
       cbForceNew.id = 'gist-qatp-force-new-cb';
       cbForceNew.className = 'gist-qatp-pill-cb cb-green';
 
+
       const txtForceNew = document.createElement('span');
       txtForceNew.className = 'gist-qatp-pill-text';
       txtForceNew.textContent = '開新Gist';
 
+
       pillForceNew.appendChild(cbForceNew);
       pillForceNew.appendChild(txtForceNew);
+
 
       const pillMiddleClick = document.createElement('label');
       pillMiddleClick.className = 'gist-qatp-pill-label';
       pillMiddleClick.title = '滑鼠中鍵智能裝配 (點擊空白處或檔案卡片直接裝配)';
+
 
       const cbMiddleClick = document.createElement('input');
       cbMiddleClick.type = 'checkbox';
@@ -4624,21 +5244,27 @@ ${targetGistUrl}
         showToast(latestConfig.enableMiddleClick ? '🖱️ 已啟用滑鼠中鍵智能裝配' : '🖱️ 已停用滑鼠中鍵智能裝配', 'info', 1500);
       });
 
+
       const txtMiddleClick = document.createElement('span');
       txtMiddleClick.className = 'gist-qatp-pill-text';
       txtMiddleClick.textContent = '接管中鍵';
 
+
       pillMiddleClick.appendChild(cbMiddleClick);
       pillMiddleClick.appendChild(txtMiddleClick);
+
 
       topbarRow2.appendChild(pillForceNew);
       topbarRow2.appendChild(pillMiddleClick);
       topBar.appendChild(topbarRow2);
 
+
       toolbar.appendChild(topBar);
+
 
       const btnContainer = document.createElement('div');
       btnContainer.className = `gist-qatp-button-container gist-qatp-layout-${config.layoutMode}`;
+
 
       // 按鈕 1: ⚡ 智能裝配
       const btnSmart = document.createElement('button');
@@ -4653,6 +5279,7 @@ ${targetGistUrl}
         runSmartAssemblyPipeline();
       });
 
+
       // 按鈕 2: 📝 一鍵加交接檔
       const btnHandoff = document.createElement('button');
       btnHandoff.className = 'gist-qatp-btn gist-qatp-btn-warm';
@@ -4665,6 +5292,7 @@ ${targetGistUrl}
         e.preventDefault();
         startHandoffProcess();
       });
+
 
       // 按鈕 3: 🚀 儲存並複製 QATP
       const btnSave = document.createElement('button');
@@ -4679,6 +5307,7 @@ ${targetGistUrl}
         triggerSaveAction(true);
       });
 
+
       // 按鈕 4: 🌐 手動投送 (Repo)
       const btnRelay = document.createElement('button');
       btnRelay.className = 'gist-qatp-btn gist-qatp-btn-emerald';
@@ -4691,6 +5320,7 @@ ${targetGistUrl}
         e.preventDefault();
         mirrorToGitHubRelay('1');
       });
+
 
       // 按鈕 5: 📋 僅提取 QATP
       const btnExtract = document.createElement('button');
@@ -4705,6 +5335,7 @@ ${targetGistUrl}
         runExtractAndCopyPipeline();
       });
 
+
       btnContainer.appendChild(btnSmart);
       btnContainer.appendChild(btnHandoff);
       btnContainer.appendChild(btnSave);
@@ -4712,7 +5343,9 @@ ${targetGistUrl}
       btnContainer.appendChild(btnExtract);
       toolbar.appendChild(btnContainer);
 
+
       document.body.appendChild(toolbar);
+
 
       let savedPos = null;
       try {
@@ -4721,12 +5354,15 @@ ${targetGistUrl}
         }
       } catch (e) {}
 
+
       applyPosition(toolbar, savedPos, DEFAULT_POSITION);
       bindToolbarDrag(toolbar);
     }
 
+
     updateFileBoard();
   }
+
 
   // ==========================================
   // 實體 C：通用協作中繼條渲染與掛載 (REQ-GEN-01 ~ REQ-GEN-04)
@@ -4735,27 +5371,34 @@ ${targetGistUrl}
     const config = loadConfig();
     let bar = document.getElementById('gist-qatp-general-bar');
 
+
     if (!config.showGeneralBar) {
       if (bar) bar.remove();
       return;
     }
 
+
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'gist-qatp-general-bar';
 
+
       const header = document.createElement('div');
       header.className = 'gist-qatp-general-header';
+
 
       const brandTitle = document.createElement('span');
       brandTitle.className = 'gist-qatp-title-brand';
       brandTitle.textContent = '📦 通用協作';
 
+
       header.appendChild(brandTitle);
       bar.appendChild(header);
 
+
       const btnContainer = document.createElement('div');
       btnContainer.className = `gist-qatp-button-container gist-qatp-layout-${config.layoutMode}`;
+
 
       const btnOpenRepo = document.createElement('button');
       btnOpenRepo.id = 'gist-qatp-btn-open-repo';
@@ -4767,6 +5410,7 @@ ${targetGistUrl}
         openRelayRepoBranch();
       });
 
+
       const btnGeneralInit = document.createElement('button');
       btnGeneralInit.id = 'gist-qatp-btn-general-init';
       btnGeneralInit.className = 'gist-qatp-btn gist-qatp-btn-primary';
@@ -4776,6 +5420,7 @@ ${targetGistUrl}
         e.preventDefault();
         mirrorToGitHubRelay('general_init');
       });
+
 
       const btnGeneralFollowup = document.createElement('button');
       btnGeneralFollowup.id = 'gist-qatp-btn-general-followup';
@@ -4787,12 +5432,15 @@ ${targetGistUrl}
         mirrorToGitHubRelay('general_followup');
       });
 
+
       btnContainer.appendChild(btnOpenRepo);
       btnContainer.appendChild(btnGeneralInit);
       btnContainer.appendChild(btnGeneralFollowup);
       bar.appendChild(btnContainer);
 
+
       document.body.appendChild(bar);
+
 
       let savedPos = null;
       try {
@@ -4801,10 +5449,12 @@ ${targetGistUrl}
         }
       } catch (e) {}
 
+
       applyGeneralBarPosition(bar, savedPos);
       bindGeneralBarDrag(bar);
     }
   }
+
 
   // ==========================================
   // 跨頁換頁哨兵監聽器 (支援 4 態中繼模式轉發)
@@ -4816,6 +5466,7 @@ ${targetGistUrl}
       pendingRelay = sessionStorage.getItem(SESSION_KEY_RELAY);
     } catch (e) {}
 
+
     if (pendingRelay && !isEditPage() && !isNewPage()) {
       const currentHref = window.location.href.split('#')[0].split('?')[0];
       const gistRegex = /^https:\/\/gist\.github\.com\/[^\/\s]+\/[a-f0-9]+$/;
@@ -4824,6 +5475,7 @@ ${targetGistUrl}
           sessionStorage.removeItem(SESSION_KEY_RELAY);
         } catch (e) {}
 
+
         setTimeout(() => {
           mirrorToGitHubRelay(pendingRelay);
         }, 300);
@@ -4831,11 +5483,13 @@ ${targetGistUrl}
       }
     }
 
+
     // 哨兵 1: 跨頁智能裝配流程 (非編輯態 ➔ 編輯/新建態)
     let pendingSmart = null;
     try {
       pendingSmart = sessionStorage.getItem(SESSION_KEY_SMART);
     } catch (e) {}
+
 
     if (pendingSmart === '1' && isEditorEnvironment()) {
       try {
@@ -4847,16 +5501,19 @@ ${targetGistUrl}
       return;
     }
 
+
     // 哨兵 2: 跨頁加檔流水線 (檢視態 ➔ 編輯態)
     let pendingHandoff = null;
     try {
       pendingHandoff = sessionStorage.getItem(SESSION_KEY_HANDOFF);
     } catch (e) {}
 
+
     if (pendingHandoff === '1' && isEditPage()) {
       try {
         sessionStorage.removeItem(SESSION_KEY_HANDOFF);
       } catch (e) {}
+
 
       setTimeout(() => {
         const startTime = Date.now();
@@ -4874,11 +5531,13 @@ ${targetGistUrl}
       return;
     }
 
+
     // 哨兵 3: 既有 QATP 複製哨兵 (編輯態 ➔ 檢視態)
     let pendingQatp = null;
     try {
       pendingQatp = sessionStorage.getItem(SESSION_KEY_QATP);
     } catch (e) {}
+
 
     if (pendingQatp === '1' && !isEditPage() && !isNewPage()) {
       const currentHref = window.location.href.split('#')[0].split('?')[0];
@@ -4888,6 +5547,7 @@ ${targetGistUrl}
           sessionStorage.removeItem(SESSION_KEY_QATP);
         } catch (e) {}
 
+
         setTimeout(() => {
           runExtractAndCopyPipeline();
         }, 300);
@@ -4895,12 +5555,14 @@ ${targetGistUrl}
     }
   }
 
+
   // ==========================================
   // 啟動期熱鍵衝突單次檢核
   // ==========================================
   function warnHotkeyConflictOnBoot() {
     if (window._qatpHotkeyConflictWarned) return;
     window._qatpHotkeyConflictWarned = true;
+
 
     const config = loadConfig();
     const conflictDesc = findHotkeyConflicts({
@@ -4912,6 +5574,7 @@ ${targetGistUrl}
       showToast(`⚠️ 偵測到設定的熱鍵衝突（${conflictDesc}），請至設定面板「⚡ 裝配策略」調整熱鍵！`, 'warning', 6000);
     }
   }
+
 
   // ==========================================
   // 油猴選單註冊
@@ -4935,6 +5598,7 @@ ${targetGistUrl}
     });
   }
 
+
   // ==========================================
   // 初始化與 Turbo / PJAX 掛載 (P3-11: 子模組隔離執行)
   // ==========================================
@@ -4945,6 +5609,7 @@ ${targetGistUrl}
       console.error(`[QATP Init Error] ${moduleName} 載入失敗:`, err);
     }
   }
+
 
   function init() {
     safeExec(injectStyles, 'injectStyles');
@@ -4957,11 +5622,13 @@ ${targetGistUrl}
     safeExec(warnHotkeyConflictOnBoot, 'warnHotkeyConflictOnBoot');
   }
 
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {
     init();
   }
+
 
   document.addEventListener('turbo:load', init);
   document.addEventListener('pjax:end', init);
