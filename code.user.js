@@ -803,24 +803,32 @@ function initMainApp() {
         }
 
 
-        let kType = CONFIG.kline_type || "week";
+        // HF-394-03: 白名單對稱兜底驗證 kType 與 kSort
+        const VALID_KTYPES = ['day', 'week', 'month'];
+        const VALID_KSORTS = ['asc', 'desc'];
+        const fallbackKType = VALID_KTYPES.includes(CONFIG.kline_type) ? CONFIG.kline_type : "week";
+
+
+        let rawKType = fallbackKType;
         if (taskSnapshot && taskSnapshot.kline_cfg) {
-            kType = isMarket
-                ? (taskSnapshot.kline_cfg.market_type || kType)
-                : (taskSnapshot.kline_cfg.stock_type || kType);
+            rawKType = isMarket
+                ? taskSnapshot.kline_cfg.market_type
+                : taskSnapshot.kline_cfg.stock_type;
         } else {
             const kTypeEl = isMarket ? document.getElementById('cfg-prof-market-ktype') : document.getElementById('cfg-prof-stock-ktype');
-            if (kTypeEl) kType = kTypeEl.value;
+            if (kTypeEl) rawKType = kTypeEl.value;
         }
+        const kType = VALID_KTYPES.includes(rawKType) ? rawKType : fallbackKType;
 
 
-        let kSort = CONFIG.kline_sort || "desc";
+        let rawKSort = CONFIG.kline_sort;
         if (taskSnapshot && typeof taskSnapshot.kline_sort === 'string') {
-            kSort = taskSnapshot.kline_sort;
+            rawKSort = taskSnapshot.kline_sort;
         } else {
             const kSortEl = document.getElementById('cfg-kline-sort');
-            if (kSortEl) kSort = kSortEl.value;
+            if (kSortEl) rawKSort = kSortEl.value;
         }
+        const kSort = VALID_KSORTS.includes(rawKSort) ? rawKSort : "desc";
 
 
         const title = cache.Title;
@@ -1168,17 +1176,31 @@ function initMainApp() {
     }
 
 
+    // HF-394-01: 修復西元 "YYYY年" 誤判為 "1935"
     function normalizeDividendYear(rawStr) {
         if (!rawStr) return null;
         const s = String(rawStr).trim();
         if (!s || s === '-') return null;
-        const rocMatch = s.match(/(\d{2,3})年/);
+
+
+        // 第一順位：4 碼西元年份優先匹配
+        const westernYearMatch = s.match(/(\d{4})年/);
+        if (westernYearMatch) return westernYearMatch[1];
+
+
+        const fourDigit = s.match(/^(\d{4})(?:[\/\-]?Q[1-4])?/i);
+        if (fourDigit) return fourDigit[1];
+
+
+        // 第二順位：帶左邊界之民國年匹配
+        const rocMatch = s.match(/(?:^|[^\d\r\n])(\d{2,3})年/);
         if (rocMatch) {
             const y = parseInt(rocMatch[1], 10);
             return y < 1911 ? String(y + 1911) : String(y);
         }
-        const fourDigit = s.match(/^(\d{4})(?:[\/\-]?Q[1-4])?/i);
-        if (fourDigit) return fourDigit[1];
+
+
+        // 第三順位：純 2～3 碼民國數字與其餘 4 碼年份兜底
         const rocPlain = s.match(/^(\d{2,3})(?:[\/\-]?Q[1-4])?$/i);
         if (rocPlain) {
             const y = parseInt(rocPlain[1], 10);
@@ -1432,7 +1454,8 @@ function initMainApp() {
         };
         const ltmOcf = sumField('ocf');
         const ltmCapex = sumField('capex');
-        const ltmFcf = (ltmOcf !== null && ltmCapex !== null) ? (ltmOcf - ltmCapex) : sumField('fcf');
+        // HF-394-04: 統一由近 4 季單季真實 FCF 欄位加總，避免跨不同季數相減
+        const ltmFcf = sumField('fcf');
         const ltmDivPaid = sumField('divPaid');
 
 
@@ -2564,8 +2587,9 @@ function initMainApp() {
                 });
 
 
+                // HF-394-05: 負債與股東權益日期欄比對補齊 || t.includes("年度")
                 const dHeaders = debtData.headers;
-                const dDateIdx = dHeaders.findIndex(t => t.includes("日期") || t.includes("季度"));
+                const dDateIdx = dHeaders.findIndex(t => t.includes("日期") || t.includes("季度") || t.includes("年度"));
                 const dShortIdx = dHeaders.findIndex(t => t.includes("短期借款"));
                 const dNotesIdx = dHeaders.findIndex(t => t.includes("短期票券") || t.includes("商業本票"));
                 const dOneYearIdx = dHeaders.findIndex(t => t.includes("一年內到期"));
@@ -2586,7 +2610,7 @@ function initMainApp() {
 
 
                 const eHeaders = equityData.headers;
-                const eDateIdx = eHeaders.findIndex(t => t.includes("日期") || t.includes("季度"));
+                const eDateIdx = eHeaders.findIndex(t => t.includes("日期") || t.includes("季度") || t.includes("年度"));
                 const eTotalIdx = eHeaders.findIndex(t => t.includes("股東權益") || t.includes("權益總計"));
                 equityData.rows.forEach(r => {
                     const date = r[eDateIdx !== -1 ? eDateIdx : 0];
@@ -2891,8 +2915,14 @@ function initMainApp() {
 
 
                 if (fmRes && fmRes.ok) {
-                    const fmLines = formatFinMindSection(stockId, fmRes, [skipLine]);
-                    bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fmLines.join('\n')}`;
+                    try {
+                        const fmLines = formatFinMindSection(stockId, fmRes, [skipLine]);
+                        bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fmLines.join('\n')}`;
+                    } catch (err) {
+                        console.warn("CM Scraper FinMind standalone format error:", err);
+                        bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n(FinMind 資料格式化異常，本次略過雙源校驗，不影響 CMoney 主體數據)`;
+                        toastMsg = "⚠️ FinMind 格式化異常，已輸出降級提示";
+                    }
                 } else {
                     const errText = fmRes?.errorMsg || "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
                     bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n${errText}`;
@@ -3059,13 +3089,20 @@ function initMainApp() {
                 }
 
 
+                // HF-394-02: FinMind 組裝與校驗例外隔離，不阻斷 CMoney 主體輸出與任務清理
                 let hasValidationAnomaly = false;
                 if (fmState.enabled) {
                     if (fmState.data && fmState.data.ok) {
-                        const validation = runDualSourceValidation(task.results, fmState.data);
-                        hasValidationAnomaly = validation.hasAnomalies;
-                        const fmLines = formatFinMindSection(task.stockId, fmState.data, validation.lines);
-                        finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n` + fmLines.join('\n'));
+                        try {
+                            const validation = runDualSourceValidation(task.results, fmState.data);
+                            hasValidationAnomaly = validation.hasAnomalies;
+                            const fmLines = formatFinMindSection(task.stockId, fmState.data, validation.lines);
+                            finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n` + fmLines.join('\n'));
+                        } catch (err) {
+                            console.warn("CM Scraper FinMind format/validation error:", err);
+                            hasValidationAnomaly = false;
+                            finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n(FinMind 資料格式化異常，本次略過雙源校驗，不影響 CMoney 主體數據)`);
+                        }
                     } else {
                         const errText = fmState.errorMsg || "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
                         finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n` + errText);
@@ -3852,8 +3889,17 @@ function initMainApp() {
                     const p = cat.profiles.find(x => x.id === profId);
                     if (p) {
                         const allModuleCbs = Array.from(document.querySelectorAll('.cm-module-cb'));
+                        // HF-394-05: 依情境遮罩規則判斷隱藏狀態，與 details 折疊狀態解耦
+                        const isContextHidden = (cb) => {
+                            if (catId === 2) {
+                                return Boolean(cb.closest('#acc-finance') || cb.closest('.cm-stock-only-cb'));
+                            }
+                            return Boolean(cb.closest('#acc-etf'));
+                        };
+
+
                         const visibleChecked = allModuleCbs
-                            .filter(cb => cb.offsetParent !== null && cb.checked && MODULE_KEY_REGEX.test(cb.value))
+                            .filter(cb => !isContextHidden(cb) && cb.checked && MODULE_KEY_REGEX.test(cb.value))
                             .map(cb => cb.value);
 
 
@@ -3861,7 +3907,7 @@ function initMainApp() {
                         const hiddenExisting = (p.modules || []).filter(modKey => {
                             if (typeof modKey !== 'string' || !MODULE_KEY_REGEX.test(modKey)) return false;
                             const cb = allModuleCbs.find(el => el.value === modKey);
-                            return cb && cb.offsetParent === null;
+                            return cb && isContextHidden(cb);
                         });
 
 
@@ -4307,41 +4353,52 @@ function initMainApp() {
         applyAutoRoute();
 
 
+        // HF-394-05: DOM 寫入去重，僅於實質變更時賦值，消除 MutationObserver 自觸發迴圈
         if (singleWrapper && singleBtn) {
             if (modKey) {
-                singleWrapper.style.display = 'flex';
-                singleBtn.innerText = `🎯 抓取單頁：${MODULE_REGISTRY[modKey].label}`;
+                if (singleWrapper.style.display !== 'flex') singleWrapper.style.display = 'flex';
+                const targetBtnText = `🎯 抓取單頁：${MODULE_REGISTRY[modKey].label}`;
+                if (singleBtn.innerText !== targetBtnText) singleBtn.innerText = targetBtnText;
 
 
-                if (info && MODULE_REGISTRY[modKey].requiresExpand) {
-                    const overrideInput = document.getElementById('cm-override-limit');
-                    if (overrideInput && overrideInput.value && parseInt(overrideInput.value, 10) > 0) {
-                        info.innerText = `(自訂覆蓋) 單頁將展開抓取：${getAutoLimit(modKey)} 筆`;
-                        info.style.color = '#fcc111';
-                    } else {
-                        info.innerText = `單頁預計展開抓取：${getAutoLimit(modKey)} 筆`;
-                        info.style.color = '#00ff00';
+                if (info) {
+                    let targetInfoText = "";
+                    let targetInfoColor = "";
+                    if (MODULE_REGISTRY[modKey].requiresExpand) {
+                        const overrideInput = document.getElementById('cm-override-limit');
+                        if (overrideInput && overrideInput.value && parseInt(overrideInput.value, 10) > 0) {
+                            targetInfoText = `(自訂覆蓋) 單頁將展開抓取：${getAutoLimit(modKey)} 筆`;
+                            targetInfoColor = 'rgb(252, 193, 17)';
+                        } else {
+                            targetInfoText = `單頁預計展開抓取：${getAutoLimit(modKey)} 筆`;
+                            targetInfoColor = 'rgb(0, 255, 0)';
+                        }
                     }
-                } else if (info) {
-                    info.innerText = "";
+                    if (info.innerText !== targetInfoText) info.innerText = targetInfoText;
+                    if (targetInfoColor && info.style.color !== targetInfoColor) info.style.color = targetInfoColor;
                 }
             } else {
-                singleWrapper.style.display = 'none';
-                if (info) info.innerText = "";
+                if (singleWrapper.style.display !== 'none') singleWrapper.style.display = 'none';
+                if (info && info.innerText !== "") info.innerText = "";
             }
         }
 
 
         if (batchBtn && !GM_getValue("cm_batch_task")?.active && !isStandaloneFinMindRunning) {
-            batchBtn.disabled = (!location.pathname.includes('/stock/'));
+            const shouldDisable = !location.pathname.includes('/stock/');
+            if (batchBtn.disabled !== shouldDisable) batchBtn.disabled = shouldDisable;
         }
 
 
         if (isExpanded && window.location.href.includes('/stock/') && modKey !== "realtime" && modKey !== null) {
-            document.body.classList.add('cm-liberator-active');
+            if (!document.body.classList.contains('cm-liberator-active')) {
+                document.body.classList.add('cm-liberator-active');
+            }
             document.querySelectorAll('thead').forEach(h => { if (h.style.transform !== 'none') { h.style.transform = 'none'; h.style.top = '0'; } });
         } else {
-            document.body.classList.remove('cm-liberator-active');
+            if (document.body.classList.contains('cm-liberator-active')) {
+                document.body.classList.remove('cm-liberator-active');
+            }
         }
     }
 
