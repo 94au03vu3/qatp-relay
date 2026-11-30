@@ -97,7 +97,7 @@ window.__cm_kline_data_cache = null;
                         const res = JSON.parse(text);
                         processInterceptedData(res);
                     } catch(e) {}
-                });
+                }).catch(() => {});
             }
             return response;
         };
@@ -381,6 +381,7 @@ function initMainApp() {
     let activeBatchRunId = "";
     let activeStandaloneFmRunId = "";
     let isStandaloneFinMindRunning = false;
+    let isFinMindSingleBtnRunning = false;
 
 
     GM_registerMenuCommand("🔄 重置面板位置 (尋回 UI)", function() {
@@ -870,8 +871,9 @@ function initMainApp() {
 
         let fullDataChronological = [...data];
         if (fullDataChronological.length > 1) {
-            let firstDate = fullDataChronological[0][idxDate] || "";
-            let lastDate = fullDataChronological[fullDataChronological.length - 1][idxDate] || "";
+            // HF-395-03: 強制轉字串防禦數字型別日期
+            let firstDate = String(fullDataChronological[0][idxDate] ?? "");
+            let lastDate = String(fullDataChronological[fullDataChronological.length - 1][idxDate] ?? "");
             if (firstDate && lastDate) {
                 let d1 = parseInt(firstDate.replace(/[\/\-]/g, ''), 10);
                 let d2 = parseInt(lastDate.replace(/[\/\-]/g, ''), 10);
@@ -912,7 +914,8 @@ function initMainApp() {
 
             for (let i = 0; i < fullDataChronological.length; i++) {
                 const row = fullDataChronological[i];
-                let rawDateStr = row[idxDate] || "";
+                // HF-395-03: 強制轉字串防禦數字型別日期
+                let rawDateStr = String(row[idxDate] ?? "");
 
 
                 let y, m, d;
@@ -2316,8 +2319,9 @@ function initMainApp() {
                 }
 
 
-                let consensusMain = "看多";
-                const cMainMatch = bodyText.match(/(?:法人共識|整體共識)[：:\s]*(看多|中立|看空)/i);
+                // HF-395-01: 消除預設 "看多" 誤判，未命中維持 "-"
+                let consensusMain = "-";
+                const cMainMatch = bodyText.match(/(?:法人共識|整體共識)[^\S\r\n]*[：:]?[^\S\r\n]*(看多|偏多|多頭|中立|中性|看空|偏空|空頭)/i);
                 if (cMainMatch) {
                     consensusMain = cMainMatch[1];
                 }
@@ -2328,7 +2332,11 @@ function initMainApp() {
                 if (cRatioMatch) {
                     consensusRatio = cRatioMatch[0].replace(/[\s\t\u00A0]+/g, ' ').trim();
                 }
-                const consensusStr = consensusRatio ? `${consensusMain} (${consensusRatio})` : consensusMain;
+                const consensusStr = (consensusMain !== "-" && consensusRatio !== "")
+                    ? `${consensusMain} (${consensusRatio})`
+                    : (consensusMain !== "-"
+                        ? consensusMain
+                        : (consensusRatio !== "" ? consensusRatio : "-"));
 
 
                 let maxTarget = "-";
@@ -2356,6 +2364,12 @@ function initMainApp() {
                     if (minMatch) {
                         minTarget = minMatch[2] ? `${minMatch[1]} (${minMatch[2].replace(/[()]/g, '')})` : minMatch[1];
                     }
+                }
+
+
+                // HF-395-02: 有表無效空骨架守衛 (targetTable 存在但所有數值與摘要皆空時回傳抓取失敗)
+                if (targetTable && maxTarget === "-" && midTarget === "-" && minTarget === "-" && summaryContent === "" && brokers === "-" && returnPotential === "-" && epsEstimate === "-") {
+                    return [...EMPTY_DATA_FAIL];
                 }
 
 
@@ -3927,11 +3941,11 @@ function initMainApp() {
         });
 
 
-        // BN-UI-04: #cm-btn-finmind-single 獨立單抓按鈕 (絕不改動勾選框、絕不寫入 cm_batch_task、絕不開 Worker)
+        // BN-UI-04 & HF-395-04: #cm-btn-finmind-single 獨立單抓按鈕 (獨立使用 isFinMindSingleBtnRunning，與批次狀態 100% 解耦)
         const fmSingleBtn = document.getElementById('cm-btn-finmind-single');
         if (fmSingleBtn) {
             fmSingleBtn.onclick = () => {
-                if (isStandaloneFinMindRunning) return;
+                if (isFinMindSingleBtnRunning) return;
                 const match = location.pathname.match(/\/stock\/([A-Za-z0-9]+)(?:[\/\?#]|$)/);
                 if (!match) {
                     showToast("⚠️ FinMind 獨立補件僅支援個股頁面", "error");
@@ -3946,7 +3960,7 @@ function initMainApp() {
 
                 const fmRunId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
                 activeStandaloneFmRunId = fmRunId;
-                isStandaloneFinMindRunning = true;
+                isFinMindSingleBtnRunning = true;
 
 
                 fmSingleBtn.disabled = true;
@@ -3957,7 +3971,7 @@ function initMainApp() {
 
                 fetchAllFinMindData(stockId).then((fmRes) => {
                     if (activeStandaloneFmRunId !== fmRunId) return;
-                    isStandaloneFinMindRunning = false;
+                    isFinMindSingleBtnRunning = false;
                     fmSingleBtn.disabled = false;
                     fmSingleBtn.innerText = "⚡單抓";
 
@@ -3989,7 +4003,7 @@ function initMainApp() {
                     if (sb) sb.innerText = (fmRes && fmRes.ok) ? "✅ FinMind 獨立補件已複製" : "⚠️ FinMind 降級完成";
                 }).catch(() => {
                     if (activeStandaloneFmRunId !== fmRunId) return;
-                    isStandaloneFinMindRunning = false;
+                    isFinMindSingleBtnRunning = false;
                     fmSingleBtn.disabled = false;
                     fmSingleBtn.innerText = "⚡單抓";
 
@@ -4710,7 +4724,8 @@ function initMainApp() {
 
 
             const matchHotkey = (hkString, ev) => {
-                if (!hkString) return false;
+                // HF-395-03: 熱鍵型別防禦加固
+                if (typeof hkString !== 'string' || !hkString) return false;
                 const s = hkString.toUpperCase();
                 const requireCtrl = s.includes('^');
                 const requireShift = s.includes('+');
