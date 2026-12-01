@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         股市爆料同學會-輔助工具
 // @namespace    http://tampermonkey.net/
-// @version      3.9.5
-// @description  架構躍進版：智慧零點擊Profile路由、Google試算表雲端同步、雙欄拓寬佈局、失焦複製防禦、批次防踩踏與FinMind雙源財報補件校驗
+// @version      3.9.6
+// @description  架構躍進版：智慧零點擊Profile路由、Google試算表雲端同步、雙欄拓寬佈局、失焦複製防禦、批次防踩踏與FinMind/MOPS雙源財報補件校驗
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/watchlist*
 // @match        *://www.cmoney.tw/forum/stock/*
@@ -23,6 +23,9 @@
 // @connect      googleusercontent.com
 // @connect      google.com
 // @connect      api.finmindtrade.com
+// @connect      mopsov.twse.com.tw
+// @connect      openapi.twse.com.tw
+// @connect      www.tpex.org.tw
 // @run-at       document-start
 // ==/UserScript==
 
@@ -156,10 +159,15 @@ function initMainApp() {
 
     const MODULE_KEY_REGEX = /^[A-Za-z0-9_-]+$/;
     const FM_CACHE_TTL_MS = 30 * 60 * 1000;
+    const FM_CACHE_VERSION = '3.9.6';
     const fmMemoryCache = new Map();
+    const marketMetaCache = new Map();
+    const marketMetaInFlight = new Map();
     const KTYPE_ORDER = ['week', 'month', 'day'];
     const KTYPE_LABELS = { week: '週K', month: '月K', day: '日K' };
     const EMPTY_DATA_FAIL = ["【抓取失敗】", "(頁面未回傳有效數據，可能為維護或網路超時)", ""];
+    const FINANCIAL_INDUSTRY_REGEX = /(?:金融|銀行|保險|金控)/;
+    const MAJOR_ALERT_REGEX = /(?:自結|注意交易|現增|減資|停牌|處分|裁罰|搜索|檢調|停工)/;
 
 
     function safeInt(val, fallback) {
@@ -243,7 +251,7 @@ function initMainApp() {
         : { ...DEFAULT_ACC_STATE };
 
 
-    // 出廠真理源定錨：v3.9.4 / v3.9.5 配置
+    // 出廠真理源定錨：v3.9.4 / v3.9.5 / v3.9.6 配置
     const DEFAULT_CATEGORIES = [
         {
             catId: 0,
@@ -1066,7 +1074,7 @@ function initMainApp() {
     }
 
 
-    // --- FinMind MOPS 官方 API 引擎與雙源交叉校驗 (BN-FM-01 ~ BN-FM-06) ---
+    // --- FinMind / MOPS / TWSE / TPEx 官方 API 引擎與雙源交叉校驗 (BN-FM-01 ~ BN-FM-06, BN-DATA-01 ~ BN-DATA-04) ---
     function getActiveFinMindToken() {
         const el = document.getElementById('cfg-finmind-token');
         const raw = el ? el.value : CONFIG.finmind_token;
@@ -1085,10 +1093,15 @@ function initMainApp() {
     }
 
 
-    function isFinMindMaintenanceWindow() {
+    function getCstNowDate() {
         const now = new Date();
         const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
-        const cstDate = new Date(utcMs + 8 * 3600000);
+        return new Date(utcMs + 8 * 3600000);
+    }
+
+
+    function isFinMindMaintenanceWindow() {
+        const cstDate = getCstNowDate();
         return cstDate.getDay() === 0 && cstDate.getHours() < 7;
     }
 
@@ -1096,14 +1109,14 @@ function initMainApp() {
     function getFinMindCache(stockId, tokenSig) {
         const now = Date.now();
         const memEntry = fmMemoryCache.get(stockId);
-        if (memEntry && memEntry.tokenSig === tokenSig && (now - memEntry.ts) < FM_CACHE_TTL_MS) {
+        if (memEntry && memEntry.cacheVer === FM_CACHE_VERSION && memEntry.tokenSig === tokenSig && (now - memEntry.ts) < FM_CACHE_TTL_MS) {
             return memEntry.datasets;
         }
         try {
             const raw = sessionStorage.getItem(`cm_fm_cache_${stockId}`);
             if (raw) {
                 const parsed = JSON.parse(raw);
-                if (parsed && parsed.tokenSig === tokenSig && (now - parsed.ts) < FM_CACHE_TTL_MS && parsed.datasets) {
+                if (parsed && parsed.cacheVer === FM_CACHE_VERSION && parsed.tokenSig === tokenSig && (now - parsed.ts) < FM_CACHE_TTL_MS && parsed.datasets) {
                     fmMemoryCache.set(stockId, parsed);
                     return parsed.datasets;
                 }
@@ -1114,7 +1127,7 @@ function initMainApp() {
 
 
     function setFinMindCache(stockId, tokenSig, datasets) {
-        const entry = { ts: Date.now(), tokenSig, datasets };
+        const entry = { cacheVer: FM_CACHE_VERSION, ts: Date.now(), tokenSig, datasets };
         fmMemoryCache.set(stockId, entry);
         try {
             sessionStorage.setItem(`cm_fm_cache_${stockId}`, JSON.stringify(entry));
@@ -1162,6 +1175,626 @@ function initMainApp() {
     }
 
 
+    // 記憶體專用全市場 OpenAPI 請求與快取 (嚴禁寫入 sessionStorage，TTL = 30 分鐘)
+    function fetchMarketOpenApi(cacheKey, url, parserFn) {
+        const now = Date.now();
+        const cached = marketMetaCache.get(cacheKey);
+        if (cached && (now - cached.ts) < FM_CACHE_TTL_MS) {
+            return Promise.resolve({ ok: true, data: cached.data });
+        }
+        if (marketMetaInFlight.has(cacheKey)) {
+            return marketMetaInFlight.get(cacheKey);
+        }
+
+
+        const p = new Promise((resolve) => {
+            GM_xmlhttpRequest({
+                method: "GET",
+                url: url,
+                timeout: 10000,
+                onload: function(response) {
+                    if (response.status !== 200) {
+                        resolve({ ok: false, data: null, reason: `HTTP ${response.status}` });
+                        return;
+                    }
+                    try {
+                        const json = JSON.parse(response.responseText || "");
+                        if (!Array.isArray(json)) {
+                            resolve({ ok: false, data: null, reason: "Non-array response" });
+                            return;
+                        }
+                        const parsed = parserFn(json);
+                        marketMetaCache.set(cacheKey, { ts: Date.now(), data: parsed });
+                        resolve({ ok: true, data: parsed });
+                    } catch (e) {
+                        resolve({ ok: false, data: null, reason: "JSON parse error" });
+                    }
+                },
+                ontimeout: function() {
+                    resolve({ ok: false, data: null, reason: "timeout" });
+                },
+                onerror: function() {
+                    resolve({ ok: false, data: null, reason: "network error" });
+                }
+            });
+        }).finally(() => {
+            marketMetaInFlight.delete(cacheKey);
+        });
+
+
+        marketMetaInFlight.set(cacheKey, p);
+        return p;
+    }
+
+
+    function parseOpenApiDateToYmd(rawDate) {
+        if (!rawDate) return "";
+        const s = String(rawDate).replace(/[\u00A0\t]+/g, ' ').replace(/[^\S\r\n]+/g, '').trim();
+        const m8 = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+        if (m8) return `${m8[1]}/${m8[2]}/${m8[3]}`;
+        const mSlash8 = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+        if (mSlash8) return `${mSlash8[1]}/${mSlash8[2].padStart(2, '0')}/${mSlash8[3].padStart(2, '0')}`;
+        const mRoc = s.match(/^(\d{2,3})\/(\d{1,2})\/(\d{1,2})$/);
+        if (mRoc) {
+            const yr = parseInt(mRoc[1], 10) + 1911;
+            return `${yr}/${mRoc[2].padStart(2, '0')}/${mRoc[3].padStart(2, '0')}`;
+        }
+        const mRocPlain = s.match(/^(\d{3})(\d{2})(\d{2})$/);
+        if (mRocPlain) {
+            const yr = parseInt(mRocPlain[1], 10) + 1911;
+            return `${yr}/${mRocPlain[2]}/${mRocPlain[3]}`;
+        }
+        const mRoc6 = s.match(/^(\d{2})(\d{2})(\d{2})$/);
+        if (mRoc6) {
+            const yrNum = parseInt(mRoc6[1], 10);
+            const moNum = parseInt(mRoc6[2], 10);
+            const daNum = parseInt(mRoc6[3], 10);
+            if (yrNum >= 40 && moNum >= 1 && moNum <= 12 && daNum >= 1 && daNum <= 31) {
+                return `${yrNum + 1911}/${mRoc6[2]}/${mRoc6[3]}`;
+            }
+        }
+        return "";
+    }
+
+
+    function computeListingYears(ymdStr) {
+        if (!ymdStr) return null;
+        const m = String(ymdStr).match(/^(\d{4})\/(\d{2})\/(\d{2})$/);
+        if (!m) return null;
+        const ly = parseInt(m[1], 10), lm = parseInt(m[2], 10), ld = parseInt(m[3], 10);
+        const cst = getCstNowDate();
+        let years = cst.getFullYear() - ly;
+        const cm = cst.getMonth() + 1;
+        const cd = cst.getDate();
+        if (cm < lm || (cm === lm && cd < ld)) {
+            years -= 1;
+        }
+        return years >= 0 ? years : 0;
+    }
+
+
+    function parseShareThousands(rawVal) {
+        const n = parseCmNumericCell(rawVal);
+        if (n === null || n < 0) return null;
+        return Math.round(n / 1000);
+    }
+
+
+    function parseTwseCompanyMap(rows) {
+        const map = new Map();
+        rows.forEach(r => {
+            if (!r || typeof r !== 'object') return;
+            const code = String(r['公司代號'] || '').trim().toUpperCase();
+            if (!code) return;
+            const indCode = String(r['產業別'] || '').trim();
+            const companyName = String(r['公司簡稱'] || r['公司名稱'] || '').trim();
+            const listingDate = parseOpenApiDateToYmd(r['上市日期']);
+            const ordinarySharesK = parseShareThousands(r['已發行普通股數或TDR原股發行股數']);
+            const prefRaw = parseShareThousands(r['特別股']);
+            const preferredSharesK = prefRaw !== null ? prefRaw : 0;
+            map.set(code, {
+                market: 'TWSE',
+                code,
+                companyName,
+                industryCode: indCode,
+                listingDate,
+                ordinarySharesK,
+                preferredSharesK,
+                isFinancialIndustry: indCode === '17' || FINANCIAL_INDUSTRY_REGEX.test(indCode) || FINANCIAL_INDUSTRY_REGEX.test(companyName)
+            });
+        });
+        return map;
+    }
+
+
+    function parseTpexCompanyMap(rows) {
+        const map = new Map();
+        rows.forEach(r => {
+            if (!r || typeof r !== 'object') return;
+            const code = String(r['SecuritiesCompanyCode'] || r['公司代號'] || '').trim().toUpperCase();
+            if (!code) return;
+            const indCode = String(r['SecuritiesIndustryCode'] || r['產業別'] || '').trim();
+            const companyName = String(r['CompanyAbbreviation'] || r['公司簡稱'] || r['CompanyName'] || '').trim();
+            const listingDate = parseOpenApiDateToYmd(r['DateOfListing'] || r['上櫃日期'] || r['上市日期']);
+            const ordinarySharesK = parseShareThousands(r['IssueShares'] ?? r['IssuedCommonStockShares'] ?? r['已發行普通股數或TDR原股發行股數']);
+            const prefSource = r['PreferredStock.shares'] ?? (r.PreferredStock && r.PreferredStock.shares) ?? r['SpecialShares'] ?? r['特別股'];
+            const prefRaw = parseShareThousands(prefSource);
+            const preferredSharesK = prefRaw !== null ? prefRaw : 0;
+            map.set(code, {
+                market: 'TPEx',
+                code,
+                companyName,
+                industryCode: indCode,
+                listingDate,
+                ordinarySharesK,
+                preferredSharesK,
+                isFinancialIndustry: indCode === '17' || FINANCIAL_INDUSTRY_REGEX.test(indCode) || FINANCIAL_INDUSTRY_REGEX.test(companyName)
+            });
+        });
+        return map;
+    }
+
+
+    function parseTwsePenaltyList(rows) {
+        const list = [];
+        rows.forEach(r => {
+            if (!r || typeof r !== 'object') return;
+            const code = String(r['股票代號'] || r['公司代號'] || r['證券代號'] || '').trim().toUpperCase();
+            if (!code) return;
+            const date = parseOpenApiDateToYmd(r['發函日期'] || r['處分日期'] || r['發文日期'] || r['日期']) || "-";
+            const reasonRaw = String(r['違規事由'] || r['主旨'] || r['處分事由'] || r['違反法令及事實'] || '').trim();
+            const penaltyRaw = String(r['裁處情形'] || r['處分內容'] || '').trim();
+            const combinedText = (reasonRaw && penaltyRaw && !reasonRaw.includes(penaltyRaw))
+                ? `${reasonRaw}（裁處：${penaltyRaw}）`
+                : (reasonRaw || penaltyRaw);
+            const subject = combinedText.replace(/[\n\r\t\u00A0]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim();
+            if (subject) {
+                list.push({ code, date, time: "", subject: `[證期局裁罰] ${subject}`, source: 'TWSE裁罰' });
+            }
+        });
+        return list;
+    }
+
+
+    function parseTwseNewsList(rows) {
+        const list = [];
+        rows.forEach(r => {
+            if (!r || typeof r !== 'object') return;
+            const code = String(r['公司代號'] || '').trim().toUpperCase();
+            if (!code) return;
+            const date = parseOpenApiDateToYmd(r['發言日期'] || r['出表日期']) || "";
+            const time = String(r['發言時間'] || '').trim();
+            const subject = String(r['主旨'] || '').replace(/[\n\r\t\u00A0]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim();
+            if (date && subject) {
+                list.push({ code, date, time, subject, source: 'TWSE重訊' });
+            }
+        });
+        return list;
+    }
+
+
+    function parseTpexNewsList(rows) {
+        const list = [];
+        rows.forEach(r => {
+            if (!r || typeof r !== 'object') return;
+            const code = String(r['SecuritiesCompanyCode'] || r['公司代號'] || '').trim().toUpperCase();
+            if (!code) return;
+            const date = parseOpenApiDateToYmd(r['Date'] || r['發言日期']) || "";
+            const time = String(r['Time'] || r['發言時間'] || '').trim();
+            const subject = String(r['Subject'] || r['主旨'] || '').replace(/[\n\r\t\u00A0]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim();
+            if (date && subject) {
+                list.push({ code, date, time, subject, source: 'TPEx重訊' });
+            }
+        });
+        return list;
+    }
+
+
+    function getCachedIsFinancialFromMarket(stockId) {
+        const id = String(stockId || "").toUpperCase();
+        if (!id) return false;
+        const twse = marketMetaCache.get('twse');
+        if (twse && twse.data instanceof Map && twse.data.has(id)) {
+            return Boolean(twse.data.get(id).isFinancialIndustry);
+        }
+        const tpex = marketMetaCache.get('tpex');
+        if (tpex && tpex.data instanceof Map && tpex.data.has(id)) {
+            return Boolean(tpex.data.get(id).isFinancialIndustry);
+        }
+        return false;
+    }
+
+
+    async function fetchCompanyMarketMeta(stockId) {
+        const [twseRes, tpexRes] = await Promise.all([
+            fetchMarketOpenApi('twse', 'https://openapi.twse.com.tw/v1/opendata/t187ap03_L', parseTwseCompanyMap),
+            fetchMarketOpenApi('tpex', 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O', parseTpexCompanyMap)
+        ]);
+        const id = String(stockId || "").toUpperCase();
+        if (twseRes.ok && twseRes.data instanceof Map && twseRes.data.has(id)) {
+            return twseRes.data.get(id);
+        }
+        if (tpexRes.ok && tpexRes.data instanceof Map && tpexRes.data.has(id)) {
+            return tpexRes.data.get(id);
+        }
+        return null;
+    }
+
+
+    function postMopsFormHtml(url, paramsObj) {
+        return new Promise((resolve) => {
+            const bodyStr = Object.entries(paramsObj)
+                .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+                .join('&');
+            GM_xmlhttpRequest({
+                method: "POST",
+                url: url,
+                headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+                data: bodyStr,
+                timeout: 10000,
+                onload: function(response) {
+                    if (response.status !== 200 || !response.responseText) {
+                        resolve({ ok: false, html: "", reason: `HTTP ${response.status}` });
+                        return;
+                    }
+                    resolve({ ok: true, html: response.responseText });
+                },
+                ontimeout: function() {
+                    resolve({ ok: false, html: "", reason: "timeout" });
+                },
+                onerror: function() {
+                    resolve({ ok: false, html: "", reason: "network error" });
+                }
+            });
+        });
+    }
+
+
+    function parseMopsNumericCell(rawStr) {
+        if (rawStr === null || rawStr === undefined) return null;
+        const cleaned = String(rawStr).replace(/[\u00A0\s,]+/g, '').trim();
+        if (!cleaned || cleaned === '-' || cleaned === '--') return null;
+        const parenMatch = cleaned.match(/^\(([\d.]+)\)$/);
+        if (parenMatch) {
+            const num = Number(parenMatch[1]);
+            return Number.isFinite(num) ? -num : null;
+        }
+        const num = Number(cleaned);
+        return Number.isFinite(num) ? num : null;
+    }
+
+
+    function resolveMopsCurrentColIdx(table) {
+        if (!table) return 1;
+        let headTrs = Array.from(table.querySelectorAll('thead tr'));
+        if (headTrs.length === 0) {
+            const firstTr = table.querySelector('tr');
+            if (firstTr && firstTr.querySelectorAll('th').length > 1) {
+                headTrs = [firstTr];
+            }
+        }
+        if (headTrs.length === 0) return 1;
+
+
+        const headGrid = [];
+        for (let r = 0; r < headTrs.length; r++) {
+            if (!headGrid[r]) headGrid[r] = [];
+            let c = 0;
+            const cells = headTrs[r].querySelectorAll('th, td');
+            for (let i = 0; i < cells.length; i++) {
+                const cell = cells[i];
+                while (headGrid[r][c] !== undefined) c++;
+                const rs = cell.rowSpan || 1;
+                const cs = cell.colSpan || 1;
+                const txt = (cell.textContent || '').replace(/[\n\r\t\u00A0]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim();
+                for (let dr = 0; dr < rs; dr++) {
+                    if (!headGrid[r + dr]) headGrid[r + dr] = [];
+                    for (let dc = 0; dc < cs; dc++) {
+                        headGrid[r + dr][c + dc] = txt;
+                    }
+                }
+                c += cs;
+            }
+        }
+
+
+        const maxCols = headGrid.reduce((m, row) => Math.max(m, row.length), 0);
+        if (maxCols <= 1) return 1;
+
+
+        const colLabels = [];
+        for (let c = 0; c < maxCols; c++) {
+            const parts = [];
+            for (let r = 0; r < headGrid.length; r++) {
+                const v = headGrid[r][c];
+                if (v && parts[parts.length - 1] !== v) parts.push(v);
+            }
+            colLabels.push(parts.join(' '));
+        }
+
+
+        const amountIdx = colLabels.findIndex((lbl, idx) =>
+            idx >= 1 && lbl.includes('金額') && !lbl.includes('%') && !lbl.includes('比重') && !lbl.includes('佔比')
+        );
+        if (amountIdx !== -1) return amountIdx;
+
+
+        const firstNonPctIdx = colLabels.findIndex((lbl, idx) =>
+            idx >= 1 && lbl && !lbl.includes('%') && !lbl.includes('比重') && !lbl.includes('佔比') && !lbl.includes('代碼') && !lbl.includes('代號') && !lbl.includes('附註')
+        );
+        return firstNonPctIdx !== -1 ? firstNonPctIdx : 1;
+    }
+
+
+    function qKeyToMopsParams(qKey) {
+        const m = String(qKey || "").match(/^(\d{4})\/Q([1-4])$/);
+        if (!m) return null;
+        const rocYear = String(parseInt(m[1], 10) - 1911);
+        const season = `0${m[2]}`;
+        return { yearNum: parseInt(m[1], 10), qNum: parseInt(m[2], 10), rocYear, season };
+    }
+
+
+    function parseMopsCashFlowHtml(html) {
+        try {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const tables = Array.from(doc.querySelectorAll('table'));
+            if (tables.length === 0) return { ok: false, data: null };
+
+
+            const result = {
+                shortInc: null, shortDec: null,
+                longInc: null, longDec: null,
+                bondInc: null, bondDec: null,
+                notesInc: null, notesDec: null,
+                capInc: null, divPaid: null
+            };
+            let matchedCount = 0;
+
+
+            const applySignRule = (name, val) => {
+                if (val === null) return null;
+                if ((name.includes('減少') || name.includes('償還') || name.includes('發放')) && val > 0) {
+                    return -Math.abs(val);
+                }
+                return val;
+            };
+
+
+            tables.forEach(tbl => {
+                const curColIdx = resolveMopsCurrentColIdx(tbl);
+                const trs = Array.from(tbl.querySelectorAll('tr'));
+                trs.forEach(tr => {
+                    const cells = Array.from(tr.querySelectorAll('th, td'));
+                    if (cells.length <= curColIdx) return;
+                    const itemName = (cells[0].textContent || '').replace(/[\u00A0\u3000\t\n\r]+/g, '').replace(/[^\S\r\n]+/g, '').trim();
+                    if (!itemName) return;
+                    const val = parseMopsNumericCell(cells[curColIdx].textContent);
+                    if (val === null) return;
+
+
+                    if (itemName.includes('短期借款增加')) { result.shortInc = (result.shortInc || 0) + val; matchedCount++; }
+                    else if (itemName.includes('短期借款減少')) { result.shortDec = (result.shortDec || 0) + applySignRule(itemName, val); matchedCount++; }
+                    else if (itemName.includes('舉借長期債務') || itemName.includes('舉借長期借款')) { result.longInc = (result.longInc || 0) + val; matchedCount++; }
+                    else if (itemName.includes('償還長期債務') || itemName.includes('償還長期借款')) { result.longDec = (result.longDec || 0) + applySignRule(itemName, val); matchedCount++; }
+                    else if (itemName.includes('發行公司債')) { result.bondInc = (result.bondInc || 0) + val; matchedCount++; }
+                    else if (itemName.includes('償還公司債')) { result.bondDec = (result.bondDec || 0) + applySignRule(itemName, val); matchedCount++; }
+                    else if (itemName.includes('應付短期票券增加')) { result.notesInc = (result.notesInc || 0) + val; matchedCount++; }
+                    else if (itemName.includes('應付短期票券減少')) { result.notesDec = (result.notesDec || 0) + applySignRule(itemName, val); matchedCount++; }
+                    else if (itemName.includes('現金增資') && !itemName.includes('手續費') && !itemName.includes('費用')) { result.capInc = (result.capInc || 0) + val; matchedCount++; }
+                    else if (itemName.includes('發放現金股利')) { result.divPaid = (result.divPaid || 0) + applySignRule(itemName, val); matchedCount++; }
+                });
+            });
+
+
+            if (matchedCount === 0) return { ok: false, data: null };
+            return { ok: true, data: result };
+        } catch (e) {
+            return { ok: false, data: null };
+        }
+    }
+
+
+    function parseMopsLeaseLiabHtml(html) {
+        try {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const tables = Array.from(doc.querySelectorAll('table'));
+            if (tables.length === 0) return { ok: false, leaseLiabTotal: null };
+
+
+            let leaseCur = null;
+            let leaseNonCur = null;
+            let hasAnyLeaseRow = false;
+
+
+            tables.forEach(tbl => {
+                const curColIdx = resolveMopsCurrentColIdx(tbl);
+                const trs = Array.from(tbl.querySelectorAll('tr'));
+                trs.forEach(tr => {
+                    const cells = Array.from(tr.querySelectorAll('th, td'));
+                    if (cells.length <= curColIdx) return;
+                    const itemName = (cells[0].textContent || '').replace(/[\u00A0\u3000\t\n\r]+/g, '').replace(/[^\S\r\n]+/g, '').trim();
+                    if (!itemName.includes('租賃負債')) return;
+                    const val = parseMopsNumericCell(cells[curColIdx].textContent);
+                    if (val === null) return;
+                    if (itemName.includes('非流動')) {
+                        leaseNonCur = (leaseNonCur || 0) + val;
+                        hasAnyLeaseRow = true;
+                    } else if (itemName.includes('流動')) {
+                        leaseCur = (leaseCur || 0) + val;
+                        hasAnyLeaseRow = true;
+                    }
+                });
+            });
+
+
+            if (!hasAnyLeaseRow) return { ok: false, leaseLiabTotal: null };
+            return { ok: true, leaseLiabTotal: (leaseCur || 0) + (leaseNonCur || 0) };
+        } catch (e) {
+            return { ok: false, leaseLiabTotal: null };
+        }
+    }
+
+
+    function parseMopsMajorEventsHtml(html, stockId) {
+        try {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const trs = Array.from(doc.querySelectorAll('table tr'));
+            if (trs.length === 0) return { ok: false, events: [] };
+
+
+            const events = [];
+            trs.forEach(tr => {
+                const cells = Array.from(tr.querySelectorAll('td'));
+                if (cells.length < 3) return;
+                const texts = cells.map(c => (c.textContent || '').replace(/[\n\r\t\u00A0]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim());
+                if (texts.some(t => t.includes('發言日期') || t.includes('公司代號'))) return;
+
+
+                let dateStr = "";
+                let timeStr = "";
+                let subjectStr = "";
+                let rowCode = "";
+
+
+                texts.forEach(t => {
+                    if (!rowCode && /^[0-9A-Z]{4,6}$/i.test(t) && t.toUpperCase() === stockId.toUpperCase()) {
+                        rowCode = t.toUpperCase();
+                    } else if (!dateStr) {
+                        const parsed = parseOpenApiDateToYmd(t);
+                        if (parsed) dateStr = parsed;
+                    }
+                    if (!timeStr && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(t)) {
+                        timeStr = t;
+                    }
+                });
+
+
+                // 主旨為排除代碼、日期、時間與「詳細資料」按鈕文字後最長字串
+                const candidates = texts.filter(t =>
+                    t &&
+                    t !== '詳細資料' &&
+                    t.toUpperCase() !== stockId.toUpperCase() &&
+                    !parseOpenApiDateToYmd(t) &&
+                    !/^\d{1,2}:\d{2}(?::\d{2})?$/.test(t) &&
+                    !/^\d{1,3}$/.test(t)
+                );
+                if (candidates.length > 0) {
+                    subjectStr = candidates.sort((a, b) => b.length - a.length)[0];
+                }
+
+
+                if (dateStr && subjectStr && (!rowCode || rowCode === stockId.toUpperCase())) {
+                    events.push({ date: dateStr, time: timeStr, subject: subjectStr, source: 'MOPS重訊' });
+                }
+            });
+            return { ok: true, events };
+        } catch (e) {
+            return { ok: false, events: [] };
+        }
+    }
+
+
+    async function fetchRecentMajorEvents(stockId) {
+        const cstNow = getCstNowDate();
+        const months = [0, -1, -2].map(offset => {
+            const d = new Date(cstNow.getFullYear(), cstNow.getMonth() + offset, 1);
+            return {
+                rocYear: String(d.getFullYear() - 1911),
+                month: String(d.getMonth() + 1).padStart(2, '0')
+            };
+        });
+
+
+        const cutoffDate = new Date(cstNow.getFullYear(), cstNow.getMonth() - 2, 1);
+        const cutoffYmd = `${cutoffDate.getFullYear()}/${String(cutoffDate.getMonth() + 1).padStart(2, '0')}/01`;
+
+
+        const mopsPromises = months.map(m =>
+            postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t05st01', {
+                encodeURIComponent: '1',
+                step: '1',
+                firstin: '1',
+                off: '1',
+                TYPEK: 'all',
+                queryName: 'co_id',
+                inpuType: 'co_id',
+                isnew: 'false',
+                co_id: stockId,
+                year: m.rocYear,
+                month: m.month
+            })
+        );
+
+
+        const [m0, m1, m2, penRes, twseNewsRes, tpexNewsRes] = await Promise.all([
+            ...mopsPromises,
+            fetchMarketOpenApi('twse_penalty', 'https://openapi.twse.com.tw/v1/opendata/t187ap22_L', parseTwsePenaltyList),
+            fetchMarketOpenApi('twse_news', 'https://openapi.twse.com.tw/v1/opendata/t187ap04_L', parseTwseNewsList),
+            fetchMarketOpenApi('tpex_news', 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O', parseTpexNewsList)
+        ]);
+
+
+        const mopsResList = [m0, m1, m2];
+        const anyMopsOk = mopsResList.some(r => r.ok);
+        const combined = [];
+        const idUpper = String(stockId || "").toUpperCase();
+
+
+        mopsResList.forEach(r => {
+            if (r.ok && r.html) {
+                const parsed = parseMopsMajorEventsHtml(r.html, idUpper);
+                if (parsed.ok) combined.push(...parsed.events);
+            }
+        });
+
+
+        if (twseNewsRes.ok && Array.isArray(twseNewsRes.data)) {
+            twseNewsRes.data.forEach(item => {
+                if (item.code === idUpper && item.date >= cutoffYmd) combined.push(item);
+            });
+        }
+        if (tpexNewsRes.ok && Array.isArray(tpexNewsRes.data)) {
+            tpexNewsRes.data.forEach(item => {
+                if (item.code === idUpper && item.date >= cutoffYmd) combined.push(item);
+            });
+        }
+        if (penRes.ok && Array.isArray(penRes.data)) {
+            penRes.data.forEach(item => {
+                if (item.code === idUpper && (item.date === "-" || item.date >= cutoffYmd)) combined.push(item);
+            });
+        }
+
+
+        const dedupMap = new Map();
+        combined.forEach(ev => {
+            const cleanSubj = String(ev.subject || "").replace(/[\u00A0\t]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim();
+            if (!cleanSubj) return;
+            const key = `${ev.date}|${cleanSubj}`;
+            if (!dedupMap.has(key)) {
+                dedupMap.set(key, {
+                    date: ev.date,
+                    time: ev.time || "",
+                    subject: cleanSubj,
+                    isAlert: MAJOR_ALERT_REGEX.test(cleanSubj),
+                    source: ev.source || ""
+                });
+            }
+        });
+
+
+        const sorted = Array.from(dedupMap.values())
+            .sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')))
+            .slice(0, 15);
+
+
+        return {
+            mopsTimedOutAll: !anyMopsOk && sorted.length === 0,
+            events: sorted
+        };
+    }
+
+
     function dateToQuarterKey(dateStr) {
         if (!dateStr) return null;
         const m = String(dateStr).match(/(\d{4})[\/\-](\d{2})[\/\-]\d{2}/);
@@ -1197,7 +1830,7 @@ function initMainApp() {
     function normalizeDividendYear(rawStr) {
         if (!rawStr) return null;
         const s = String(rawStr).trim();
-        if (!s || s === '-') return null;
+        if (!s || s === '-' || s === '不適用') return null;
 
 
         // 第一順位：4 碼西元年份優先匹配
@@ -1345,7 +1978,7 @@ function initMainApp() {
             });
         });
         list.sort((a, b) => b.sortNum - a.sortNum);
-        return list.slice(0, 8);
+        return list;
     }
 
 
@@ -1384,6 +2017,23 @@ function initMainApp() {
             }
 
 
+            const shortBorrow = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['ShorttermBorrowings', 'ShortTermBorrowings'], exactNames: ['短期借款'], nameIncludes: ['短期借款'] }));
+            const shortNotes = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['ShortTermNotesAndBillsPayable', 'ShorttermNotesAndBillsPayable'], nameIncludes: ['應付短期票券'] }));
+            const oneYearLongDebt = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['LongtermLiabilitiesCurrentPortion', 'LongTermLiabilitiesCurrentPortion'], nameIncludes: ['一年內到期長期負債', '一年或一營業週期內到期長期負債'] }));
+            const longDebt = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['LongtermBorrowings', 'LongTermBorrowings'], exactNames: ['長期借款'], nameIncludes: ['長期借款'], nameExcludes: ['一年內'] }));
+            const bondsPayable = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['BondsPayable'], exactNames: ['應付公司債'], nameIncludes: ['應付公司債'], nameExcludes: ['一年內'] }));
+            const otherReceivable = toThousandVal(pickRowNumericValue(rows, {
+                exactTypes: ['OtherReceivable', 'OtherReceivables', 'OtherCurrentFinancialAssets'],
+                exactNames: ['其他應收款', '其他應收款項', '其他金融資產－流動'],
+                nameIncludes: ['其他應收款'],
+                nameExcludes: ['關係人', '非流動']
+            }));
+
+
+            const debtFields = [shortBorrow, shortNotes, oneYearLongDebt, longDebt, bondsPayable].filter(v => v !== null && Number.isFinite(v));
+            const totalInterestDebt = debtFields.length > 0 ? debtFields.reduce((a, b) => a + b, 0) : null;
+
+
             list.push({
                 date,
                 qKey,
@@ -1396,19 +2046,43 @@ function initMainApp() {
                 contractLiab: toThousandVal(contractLiabRaw),
                 cash: toThousandVal(pickRowNumericValue(rows, { exactTypes: ['CashAndCashEquivalents'], nameIncludes: ['現金及約當現金'] })),
                 amortizedAsset: toThousandVal(amortizedRaw),
+                otherReceivable,
+                shortBorrow,
+                shortNotes,
+                oneYearLongDebt,
+                longDebt,
+                bondsPayable,
+                totalInterestDebt,
+                deltaDebt: null,
                 totalAssets: toThousandVal(pickRowNumericValue(rows, { exactTypes: ['TotalAssets'], exactNames: ['資產總額', '資產總計'] })),
                 totalLiab: toThousandVal(pickRowNumericValue(rows, { exactTypes: ['TotalLiabilities', 'Liabilities'], exactNames: ['負債總額', '負債總計', '負債總'] })),
                 totalEquity: toThousandVal(pickRowNumericValue(rows, { exactTypes: ['Equity'], exactNames: ['權益總額', '權益總計'] }))
             });
         });
         list.sort((a, b) => b.sortNum - a.sortNum);
-        return list.slice(0, 8);
+
+
+        // 計算連續季有息負債淨變動 ΔDebt
+        for (let i = 0; i < list.length - 1; i++) {
+            const cur = list[i];
+            const prev = list[i + 1];
+            const curY = Math.floor(cur.sortNum / 10), curQ = cur.sortNum % 10;
+            const prevY = Math.floor(prev.sortNum / 10), prevQ = prev.sortNum % 10;
+            const isContinuous = (curY === prevY && curQ - prevQ === 1) || (curY - prevY === 1 && curQ === 1 && prevQ === 4);
+            if (isContinuous && cur.totalInterestDebt !== null && prev.totalInterestDebt !== null) {
+                cur.deltaDebt = cur.totalInterestDebt - prev.totalInterestDebt;
+            }
+        }
+
+
+        return list;
     }
 
 
     function normalizeCashFlow(rawRows) {
         const dateMap = groupRowsByDate(rawRows);
         const yearGroups = new Map();
+        const annualCfMap = new Map();
 
 
         const DEBT_EXACT_TYPES = [
@@ -1420,6 +2094,12 @@ function initMainApp() {
             'RedemptionOfBonds',
             'IncreaseInShortTermNotesAndBillsPayable',
             'DecreaseInShortTermNotesAndBillsPayable'
+        ];
+        const DEBT_INCREASE_TYPES = [
+            'ProceedsFromLongTermDebt',
+            'IncreaseInShortTermLoans',
+            'ProceedsFromIssuingBonds',
+            'IncreaseInShortTermNotesAndBillsPayable'
         ];
         const DEBT_NAME_KWS = ['短期借款', '長期借款', '公司債', '短期票券'];
         const DEBT_EXCLUDE_KWS = ['利息', '租賃', '股利', '籌資活動', '營業活動', '投資活動'];
@@ -1440,10 +2120,14 @@ function initMainApp() {
                     || ((orig.includes('舉借') || orig.includes('償還')) && (orig.includes('借款') || orig.includes('債務')));
                 return hasBaseKw && !DEBT_EXCLUDE_KWS.some(k => orig.includes(k));
             });
+            const hasBorrowIncrease = debtRows.some(r => {
+                const orig = String(r.origin_name || "");
+                return DEBT_INCREASE_TYPES.includes(r.type) || orig.includes('增加') || orig.includes('舉借') || orig.includes('發行');
+            });
             const debtNetYtd = debtRows.length > 0 ? debtRows.reduce((s, r) => s + Number(r.value), 0) : null;
 
 
-            yearGroups.get(year).push({
+            const entry = {
                 date,
                 qKey,
                 sortNum: quarterKeyToSortNum(qKey),
@@ -1453,10 +2137,23 @@ function initMainApp() {
                 cffYtd: pickRowNumericValue(rows, { exactTypes: ['CashFlowsProvidedFromFinancingActivities'], nameIncludes: ['籌資活動之淨現金'] }),
                 leasePrincipalYtd: pickRowNumericValue(rows, { exactTypes: ['RentalPrincipalRepayments'], nameIncludes: ['租賃本金償還', '租賃負債本金償還'] }),
                 capIncYtd: pickRowNumericValue(rows, { exactTypes: ['CashCapitalIncrease', 'ProceedsFromIssuingShares'], nameIncludes: ['現金增資'] }),
+                divPaidYtd: pickRowNumericValue(rows, { exactTypes: ['CashDividendsPaid', 'PayCashDividends'], nameIncludes: ['發放現金股利'] }),
                 debtNetYtd,
+                hasBorrowIncrease,
                 cashBegin: toThousandVal(pickRowNumericValue(rows, { exactTypes: ['CashBalancesBeginningOfPeriod'], nameIncludes: ['期初現金及約當現金'] })),
                 cashEnd: toThousandVal(pickRowNumericValue(rows, { exactTypes: ['CashBalancesEndOfPeriod'], nameIncludes: ['期末現金及約當現金'] }))
-            });
+            };
+            yearGroups.get(year).push(entry);
+
+
+            if (qKey.endsWith('/Q4') || date.endsWith('12-31')) {
+                const ocfY = toThousandVal(entry.ocfYtd);
+                const capexY = entry.ppeYtd !== null ? toThousandVal(Math.abs(entry.ppeYtd)) : null;
+                const fcfY = (ocfY !== null && capexY !== null) ? (ocfY - capexY) : null;
+                const cffY = toThousandVal(entry.cffYtd);
+                const divPaidY = entry.divPaidYtd !== null ? toThousandVal(Math.abs(entry.divPaidYtd)) : null;
+                annualCfMap.set(year, { ocf: ocfY, capex: capexY, fcf: fcfY, cff: cffY, divPaidAbs: divPaidY });
+            }
         });
 
 
@@ -1488,6 +2185,7 @@ function initMainApp() {
                 const fcfSingle = (ocfSingle !== null && capexSingle !== null) ? (ocfSingle - capexSingle) : null;
                 const cffSingle = toThousandVal(calcDelta('cffYtd', false));
                 const leaseSingle = toThousandVal(calcDelta('leasePrincipalYtd', true));
+                const divPaidSingle = toThousandVal(calcDelta('divPaidYtd', true));
 
 
                 singleQuarters.push({
@@ -1501,7 +2199,12 @@ function initMainApp() {
                     cff: cffSingle,
                     leasePrincipal: leaseSingle,
                     capInc: toThousandVal(calcDelta('capIncYtd', true)),
+                    capIncEstimated: false,
                     debtNet: toThousandVal(calcDelta('debtNetYtd', true)),
+                    divPaid: divPaidSingle !== null ? (divPaidSingle > 0 ? -divPaidSingle : divPaidSingle) : null,
+                    hasBorrowIncrease: cur.hasBorrowIncrease,
+                    mopsSupplemented: false,
+                    debtNote: "",
                     cashBegin: cur.cashBegin,
                     cashEnd: cur.cashEnd
                 });
@@ -1528,18 +2231,53 @@ function initMainApp() {
 
         return {
             quarters: recent8,
+            allQuarters: singleQuarters,
+            annualCfMap,
             ltmCount: recent4.length,
-            ltm: { ocf: ltmOcf, capex: ltmCapex, fcf: ltmFcf, cff: ltmCff, leasePrincipal: ltmLeasePrincipal }
+            ltm: { ocf: ltmOcf, capex: ltmCapex, fcf: ltmFcf, cff: ltmCff, leasePrincipal: ltmLeasePrincipal },
+            cffCheckWarning: ""
         };
     }
 
 
     function normalizeDividend(rawRows) {
+        const currentYear = getCstNowDate().getFullYear();
         const yearMap = new Map();
         (rawRows || []).forEach(r => {
             if (!r) return;
-            const normYear = normalizeDividendYear(r.year) || normalizeDividendYear(r.date);
+            const ce = Number(r.CashEarningsDistribution);
+            const cs = Number(r.CashStatutorySurplus);
+            const se = Number(r.StockEarningsDistribution);
+            const ss = Number(r.StockStatutorySurplus);
+            const divSum = (Number.isFinite(ce) ? ce : 0)
+                + (Number.isFinite(cs) ? cs : 0)
+                + (Number.isFinite(se) ? se : 0)
+                + (Number.isFinite(ss) ? ss : 0);
+
+
+            const rawYrStr = r.year === null || r.year === undefined ? "" : String(r.year).trim();
+            const isEmptyOrNaYear = (!rawYrStr || rawYrStr === '不適用' || rawYrStr === '-');
+
+
+            // BN-DATA-03: 純現增或無效年度且 0 元配息列直接跳過，嚴禁回退 r.date 冒充股利年度
+            if (isEmptyOrNaYear && divSum === 0) {
+                return;
+            }
+
+
+            const normYear = isEmptyOrNaYear
+                ? normalizeDividendYear(r.date)
+                : (normalizeDividendYear(rawYrStr) || normalizeDividendYear(r.date));
             if (!normYear) return;
+
+
+            const hasExDate = Boolean(r.CashExDividendTradingDate && String(r.CashExDividendTradingDate).trim());
+            const hasPayDate = Boolean(r.CashDividendPaymentDate && String(r.CashDividendPaymentDate).trim());
+            if (parseInt(normYear, 10) > currentYear && divSum === 0 && !hasExDate && !hasPayDate) {
+                return;
+            }
+
+
             if (!yearMap.has(normYear)) {
                 yearMap.set(normYear, {
                     year: normYear,
@@ -1552,18 +2290,14 @@ function initMainApp() {
                 });
             }
             const entry = yearMap.get(normYear);
-            const ce = Number(r.CashEarningsDistribution);
-            const cs = Number(r.CashStatutorySurplus);
-            const se = Number(r.StockEarningsDistribution);
-            const ss = Number(r.StockStatutorySurplus);
             if (Number.isFinite(ce)) entry.cashEarnings += ce;
             if (Number.isFinite(cs)) entry.cashSurplus += cs;
             if (Number.isFinite(se)) entry.stockEarnings += se;
             if (Number.isFinite(ss)) entry.stockSurplus += ss;
-            if (r.CashExDividendTradingDate && String(r.CashExDividendTradingDate).trim()) {
+            if (hasExDate) {
                 entry.exDates.push(String(r.CashExDividendTradingDate).trim());
             }
-            if (r.CashDividendPaymentDate && String(r.CashDividendPaymentDate).trim()) {
+            if (hasPayDate) {
                 entry.payDates.push(String(r.CashDividendPaymentDate).trim());
             }
         });
@@ -1613,6 +2347,104 @@ function initMainApp() {
     }
 
 
+    function buildAnnualSummary(allFinRows, cfAnnualMap, divList, mopsQ4DivMap, ordinarySharesK) {
+        const currentYear = getCstNowDate().getFullYear();
+        const finByYear = new Map();
+        (allFinRows || []).forEach(r => {
+            const yr = String(r.qKey || "").slice(0, 4);
+            if (!yr) return;
+            if (!finByYear.has(yr)) finByYear.set(yr, []);
+            finByYear.get(yr).push(r);
+        });
+
+
+        const divByYear = new Map((divList || []).map(d => [String(d.year), d]));
+        const allYearsSet = new Set([...finByYear.keys(), ...cfAnnualMap.keys()]);
+        const candidateYears = Array.from(allYearsSet)
+            .filter(y => /^\d{4}$/.test(y))
+            .filter(y => {
+                const yNum = parseInt(y, 10);
+                if (yNum < currentYear) return true;
+                const qList = finByYear.get(y) || [];
+                return qList.length === 4;
+            })
+            .sort((a, b) => parseInt(b, 10) - parseInt(a, 10))
+            .slice(0, 5);
+
+
+        return candidateYears.map(yr => {
+            const qList = finByYear.get(yr) || [];
+            const hasFull4Fin = qList.length === 4;
+
+
+            let revenue = null;
+            let isFinancialFormat = false;
+            let netRevenue = null;
+            let opIncome = null;
+            let parentNetIncome = null;
+
+
+            if (hasFull4Fin) {
+                isFinancialFormat = qList.some(q => q.isFinancialFormat);
+                if (isFinancialFormat) {
+                    const netVals = qList.map(q => q.netRevenue).filter(v => v !== null);
+                    if (netVals.length === 4) netRevenue = netVals.reduce((a, b) => a + b, 0);
+                } else {
+                    const revVals = qList.map(q => q.revenue).filter(v => v !== null);
+                    if (revVals.length === 4) revenue = revVals.reduce((a, b) => a + b, 0);
+                }
+                const opVals = qList.map(q => q.opIncome).filter(v => v !== null);
+                if (opVals.length === 4) opIncome = opVals.reduce((a, b) => a + b, 0);
+
+
+                const pNetVals = qList.map(q => q.parentNetIncome).filter(v => v !== null);
+                if (pNetVals.length === 4) {
+                    parentNetIncome = pNetVals.reduce((a, b) => a + b, 0);
+                } else {
+                    const nVals = qList.map(q => q.netIncome).filter(v => v !== null);
+                    if (nVals.length === 4) parentNetIncome = nVals.reduce((a, b) => a + b, 0);
+                }
+            }
+
+
+            const cfY = cfAnnualMap.get(yr) || {};
+            let divCashTotal = null;
+            let divEstimated = false;
+
+
+            if (mopsQ4DivMap && mopsQ4DivMap.has(yr)) {
+                divCashTotal = mopsQ4DivMap.get(yr);
+            } else if (cfY.divPaidAbs !== undefined && cfY.divPaidAbs !== null) {
+                divCashTotal = cfY.divPaidAbs;
+            } else if (divByYear.has(yr)) {
+                const d = divByYear.get(yr);
+                if (d.cashTotal === 0) {
+                    divCashTotal = 0;
+                } else if (ordinarySharesK !== null && ordinarySharesK > 0) {
+                    divCashTotal = Math.round(d.cashTotal * ordinarySharesK);
+                    divEstimated = true;
+                }
+            }
+
+
+            return {
+                year: yr,
+                revenue,
+                isFinancialFormat,
+                netRevenue,
+                opIncome,
+                parentNetIncome,
+                ocf: cfY.ocf ?? null,
+                capex: cfY.capex ?? null,
+                fcf: cfY.fcf ?? null,
+                cff: cfY.cff ?? null,
+                divCashTotal,
+                divEstimated
+            };
+        });
+    }
+
+
     async function fetchAllFinMindData(stockId) {
         const token = getActiveFinMindToken();
         const tokenSig = getTokenSig(token);
@@ -1622,18 +2454,20 @@ function initMainApp() {
         }
 
 
-        const currentYear = new Date().getFullYear();
+        const currentYear = getCstNowDate().getFullYear();
+        const start6Y = `${currentYear - 6}-01-01`;
         const start3Y = `${currentYear - 3}-01-01`;
-        const start4Y = `${currentYear - 4}-01-01`;
         const start5Y = `${currentYear - 5}-01-01`;
 
 
-        const [resFin, resBs, resCf, resDiv, resCap] = await Promise.all([
-            fetchFinMindDataset("TaiwanStockFinancialStatements", stockId, start3Y, token),
+        const [resFin, resBs, resCf, resDiv, resCap, marketMeta, majorEventsRes] = await Promise.all([
+            fetchFinMindDataset("TaiwanStockFinancialStatements", stockId, start6Y, token),
             fetchFinMindDataset("TaiwanStockBalanceSheet", stockId, start3Y, token),
-            fetchFinMindDataset("TaiwanStockCashFlowsStatement", stockId, start4Y, token),
-            fetchFinMindDataset("TaiwanStockDividend", stockId, start5Y, token),
-            fetchFinMindDataset("TaiwanStockCapitalReductionReferencePrice", stockId, start5Y, token)
+            fetchFinMindDataset("TaiwanStockCashFlowsStatement", stockId, start6Y, token),
+            fetchFinMindDataset("TaiwanStockDividend", stockId, start6Y, token),
+            fetchFinMindDataset("TaiwanStockCapitalReductionReferencePrice", stockId, start5Y, token),
+            fetchCompanyMarketMeta(stockId).catch(() => null),
+            fetchRecentMajorEvents(stockId).catch(() => ({ mopsTimedOutAll: true, events: [] }))
         ]);
 
 
@@ -1649,12 +2483,202 @@ function initMainApp() {
         }
 
 
+        const allFinRows = normalizeFinStatements(resFin.data);
+        const allBsRows = normalizeBalanceSheet(resBs.data);
+        const cashFlow = normalizeCashFlow(resCf.data);
+        const dividend = normalizeDividend(resDiv.data);
+        const capReduction = normalizeCapReduction(resCap.data);
+
+
+        const bsMap = new Map(allBsRows.map(b => [b.qKey, b]));
+        const mopsQ4DivMap = new Map();
+
+
+        // BN-DATA-01 & BN-DATA-02: 針對最新 2 季發起最多 2 支 ajax_t164sb05 與 Q_latest 1 支 ajax_t164sb03
+        const q0 = cashFlow.quarters[0] || null;
+        const q1 = cashFlow.quarters[1] || null;
+        const q0Params = q0 ? qKeyToMopsParams(q0.qKey) : null;
+        const q1Params = q1 ? qKeyToMopsParams(q1.qKey) : null;
+        const needQ1MopsCf = Boolean(q0Params && q1Params && q0Params.qNum > 1 && q0Params.yearNum === q1Params.yearNum);
+        const needQ1AsQ4Div = Boolean(!needQ1MopsCf && q1Params && q1Params.qNum === 4);
+
+
+        const mopsTasks = [];
+        mopsTasks.push(q0Params
+            ? postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t164sb05', {
+                encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
+                co_id: stockId, year: q0Params.rocYear, season: q0Params.season
+            })
+            : Promise.resolve({ ok: false, html: "" }));
+
+
+        mopsTasks.push((needQ1MopsCf || needQ1AsQ4Div) && q1Params
+            ? postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t164sb05', {
+                encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
+                co_id: stockId, year: q1Params.rocYear, season: q1Params.season
+            })
+            : Promise.resolve({ ok: false, html: "" }));
+
+
+        mopsTasks.push(q0Params
+            ? postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t164sb03', {
+                encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
+                co_id: stockId, year: q0Params.rocYear, season: q0Params.season
+            })
+            : Promise.resolve({ ok: false, html: "" }));
+
+
+        const [mopsCf0Raw, mopsCf1Raw, mopsBs0Raw] = await Promise.all(mopsTasks);
+        const mopsCf0 = mopsCf0Raw.ok ? parseMopsCashFlowHtml(mopsCf0Raw.html) : { ok: false, data: null };
+        const mopsCf1 = mopsCf1Raw.ok ? parseMopsCashFlowHtml(mopsCf1Raw.html) : { ok: false, data: null };
+        const mopsBs0 = mopsBs0Raw.ok ? parseMopsLeaseLiabHtml(mopsBs0Raw.html) : { ok: false, leaseLiabTotal: null };
+
+
+        if (q0Params && q0Params.qNum === 4 && mopsCf0.ok && mopsCf0.data && mopsCf0.data.divPaid !== null) {
+            mopsQ4DivMap.set(String(q0Params.yearNum), Math.abs(mopsCf0.data.divPaid));
+        }
+        if (q1Params && q1Params.qNum === 4 && mopsCf1.ok && mopsCf1.data && mopsCf1.data.divPaid !== null) {
+            mopsQ4DivMap.set(String(q1Params.yearNum), Math.abs(mopsCf1.data.divPaid));
+        }
+
+
+        // 拆算 Q_latest MOPS 單季現金流補全
+        if (q0 && mopsCf0.ok && mopsCf0.data) {
+            const canSingle = (q0Params.qNum === 1) || (needQ1MopsCf && mopsCf1.ok && mopsCf1.data);
+            if (canSingle) {
+                const d0 = mopsCf0.data;
+                const d1 = (q0Params.qNum === 1) ? {} : mopsCf1.data;
+                const calcMopsSingle = (k) => {
+                    const v0 = d0[k] !== undefined ? d0[k] : null;
+                    if (q0Params.qNum === 1) return v0;
+                    const v1 = (d1 && d1[k] !== undefined) ? d1[k] : null;
+                    if (v0 === null && v1 === null) return null;
+                    return (v0 || 0) - (v1 || 0);
+                };
+
+
+                const debtKeys = ['shortInc', 'shortDec', 'longInc', 'longDec', 'bondInc', 'bondDec', 'notesInc', 'notesDec'];
+                const debtSingleParts = debtKeys.map(calcMopsSingle).filter(v => v !== null && Number.isFinite(v));
+                if (debtSingleParts.length > 0) {
+                    q0.debtNet = debtSingleParts.reduce((a, b) => a + b, 0);
+                }
+                const mopsCapInc = calcMopsSingle('capInc');
+                if (mopsCapInc !== null) {
+                    q0.capInc = mopsCapInc;
+                    q0.capIncEstimated = false;
+                }
+                const mopsDivPaid = calcMopsSingle('divPaid');
+                if (mopsDivPaid !== null) {
+                    q0.divPaid = mopsDivPaid > 0 ? -mopsDivPaid : mopsDivPaid;
+                }
+                q0.mopsSupplemented = true;
+            }
+        }
+
+
+        // 備援現金增資推算（依 TaiwanStockDividend 之現增股數與認購價）
+        (resDiv.data || []).forEach(r => {
+            if (!r) return;
+            const shares = Number(r.TotalNumberOfCashCapitalIncrease);
+            const price = Number(r.CashIncreaseSubscriptionpRrice ?? r.CashIncreaseSubscriptionPrice);
+            if (!Number.isFinite(shares) || !Number.isFinite(price) || shares <= 0 || price <= 0) return;
+            const refDate = r.AnnouncementDate || r.CashExDividendTradingDate || r.date;
+            const qk = dateToQuarterKey(refDate);
+            if (!qk) return;
+            const targetQ = cashFlow.quarters.find(q => q.qKey === qk);
+            if (targetQ && targetQ.capInc === null) {
+                targetQ.capInc = Math.round(shares * price / 1000);
+                targetQ.capIncEstimated = true;
+            }
+        });
+
+
+        // 資負表有息負債 ΔDebt 防呆 & Q_latest CFF 驗算
+        cashFlow.quarters.forEach(q => {
+            const bsRow = bsMap.get(q.qKey);
+            if (!q.mopsSupplemented && q.debtNet !== null && q.debtNet < 0 && !q.hasBorrowIncrease && bsRow && bsRow.deltaDebt !== null) {
+                q.debtNote = `(FinMind缺舉借項，資負表有息負債淨變動=${fmtThousand(bsRow.deltaDebt)})`;
+            }
+        });
+
+
+        if (q0 && q0.mopsSupplemented && q0.cff !== null) {
+            const leaseSigned = q0.leasePrincipal !== null ? (q0.leasePrincipal > 0 ? -q0.leasePrincipal : q0.leasePrincipal) : 0;
+            const sumCffParts = (q0.debtNet || 0) + (q0.capInc || 0) + (q0.divPaid || 0) + leaseSigned;
+            const cffDiff = Math.abs(sumCffParts - q0.cff);
+            if (cffDiff > Math.max(1000, Math.abs(q0.cff) * 0.10)) {
+                cashFlow.cffCheckWarning = `ℹ️ ${q0.qKey} 籌資現金流勾稽差額 ${fmtThousand(Math.round(cffDiff))} 仟元（可能含庫藏股或其他籌資項目）`;
+            }
+        }
+
+
+        // 計算股利 X / Z / Y 元數據
+        const listingYearsY = marketMeta && marketMeta.listingDate ? computeListingYears(marketMeta.listingDate) : null;
+        let consecutiveYearsX = 0;
+        for (let i = 0; i < dividend.length; i++) {
+            if ((dividend[i].cashTotal + dividend[i].stockTotal) > 0) {
+                consecutiveYearsX++;
+            } else {
+                break;
+            }
+        }
+        const dividendMeta = {
+            listingYearsY,
+            consecutiveYearsX,
+            totalCountZ: dividend.length
+        };
+
+
+        const ordinarySharesK = marketMeta ? marketMeta.ordinarySharesK : null;
+        const preferredSharesK = marketMeta ? marketMeta.preferredSharesK : null;
+        const balanceSheetMeta = {
+            ordinarySharesK,
+            preferredSharesK,
+            leaseLiabTotal: mopsBs0.ok ? mopsBs0.leaseLiabTotal : null
+        };
+
+
+        const annualSummary = buildAnnualSummary(allFinRows, cashFlow.annualCfMap, dividend, mopsQ4DivMap, ordinarySharesK);
+
+
+        // 近 1 年股本變動判斷 (減資 / 現金增資 / 股票股利)
+        const cutoff1YDate = new Date(getCstNowDate().getTime() - 365 * 86400000);
+        const cutoff1YYmd = `${cutoff1YDate.getFullYear()}-${String(cutoff1YDate.getMonth() + 1).padStart(2, '0')}-${String(cutoff1YDate.getDate()).padStart(2, '0')}`;
+        const hasRecentCapRed = capReduction.some(c => c.date && c.date >= cutoff1YYmd);
+        const hasRecentCapInc = cashFlow.quarters.slice(0, 4).some(q => q.capInc !== null && q.capInc > 0);
+        const minDivYr = currentYear - 1;
+        const hasRecentStockDiv = dividend.some(d => parseInt(d.year, 10) >= minDivYr && d.stockTotal > 0);
+        const hasRecentShareChange = hasRecentCapRed || hasRecentCapInc || hasRecentStockDiv;
+
+
+        const isFinIndustry = Boolean(
+            (marketMeta && marketMeta.isFinancialIndustry) ||
+            allFinRows.slice(0, 8).some(r => r.isFinancialFormat)
+        );
+
+
         const datasets = {
-            finStatements: normalizeFinStatements(resFin.data),
-            balanceSheet: normalizeBalanceSheet(resBs.data),
-            cashFlow: normalizeCashFlow(resCf.data),
-            dividend: normalizeDividend(resDiv.data),
-            capReduction: normalizeCapReduction(resCap.data)
+            finStatements: allFinRows.slice(0, 8),
+            balanceSheet: allBsRows.slice(0, 8),
+            balanceSheetMeta,
+            cashFlow: {
+                quarters: cashFlow.quarters,
+                ltmCount: cashFlow.ltmCount,
+                ltm: cashFlow.ltm,
+                cffCheckWarning: cashFlow.cffCheckWarning
+            },
+            annualSummary,
+            dividend,
+            dividendMeta,
+            capReduction,
+            majorEvents: majorEventsRes,
+            marketMeta: {
+                companyName: marketMeta?.companyName || "",
+                industryCode: marketMeta?.industryCode || "",
+                listingDate: marketMeta?.listingDate || "",
+                isFinancialIndustry: isFinIndustry
+            },
+            hasRecentShareChange
         };
 
 
@@ -1722,7 +2746,7 @@ function initMainApp() {
         };
 
 
-        // 錨點 1：損益表 (income-statement)
+        // 錨點 1：損益表 (income-statement) — BN-DATA-03 擴展檢核近 4 季共同期
         if (isCmSuccess('income-statement')) {
             const parsed = parseCmTableRows(cmResults['income-statement']);
             const fmList = fmData.finStatements || [];
@@ -1743,25 +2767,25 @@ function initMainApp() {
                 const fmLatest = fmList[0].qKey;
                 const commonKeys = Array.from(cmMap.keys()).filter(k => fmMap.has(k)).sort((a, b) => quarterKeyToSortNum(b) - quarterKeyToSortNum(a));
                 if (commonKeys.length > 0) {
-                    const targetQ = commonKeys[0];
-                    const cmRow = cmMap.get(targetQ);
-                    const fmRow = fmMap.get(targetQ);
-
-
-                    if (fmRow.isFinancialFormat || (fmRow.revenue === null && fmRow.opIncome === null)) {
-                        const fmNet = fmRow.netIncome !== null ? fmRow.netIncome : fmRow.parentNetIncome;
-                        checkField("損益", targetQ, "稅後淨利", cmRow.netIncome, fmNet, false);
-                        notes.push("金融業損益略過營收/營益口徑，僅核對稅後淨利");
-                    } else {
-                        checkField("損益", targetQ, "營業收入", cmRow.revenue, fmRow.revenue, false);
-                        checkField("損益", targetQ, "營業利益", cmRow.opIncome, fmRow.opIncome, false);
-                        checkField("損益", targetQ, "稅後淨利", cmRow.netIncome, fmRow.netIncome, false);
-                    }
-
-
-                    passedItems.push(`損益 ${targetQ}`);
+                    const targetQuarters = commonKeys.slice(0, 4);
+                    let anyFinFormat = false;
+                    targetQuarters.forEach(targetQ => {
+                        const cmRow = cmMap.get(targetQ);
+                        const fmRow = fmMap.get(targetQ);
+                        if (fmRow.isFinancialFormat || (fmRow.revenue === null && fmRow.opIncome === null)) {
+                            anyFinFormat = true;
+                            const fmNet = fmRow.netIncome !== null ? fmRow.netIncome : fmRow.parentNetIncome;
+                            checkField("損益", targetQ, "稅後淨利", cmRow.netIncome, fmNet, false);
+                        } else {
+                            checkField("損益", targetQ, "營業收入", cmRow.revenue, fmRow.revenue, false);
+                            checkField("損益", targetQ, "營業利益", cmRow.opIncome, fmRow.opIncome, false);
+                            checkField("損益", targetQ, "稅後淨利", cmRow.netIncome, fmRow.netIncome, false);
+                        }
+                    });
+                    if (anyFinFormat) notes.push("金融業損益略過營收/營益口徑，僅核對稅後淨利");
+                    passedItems.push(`損益 ${targetQuarters.join(',')}`);
                     if (cmLatest && fmLatest && cmLatest !== fmLatest) {
-                        notes.push(`損益最新期別差異(CM:${cmLatest}/FM:${fmLatest}，已對齊${targetQ})`);
+                        notes.push(`損益最新期別差異(CM:${cmLatest}/FM:${fmLatest}，已對齊${targetQuarters[0]})`);
                     }
                 } else {
                     notes.push(`損益無共同期別可核對(CM:${cmLatest || '-'}/FM:${fmLatest || '-'})`);
@@ -1811,7 +2835,7 @@ function initMainApp() {
         }
 
 
-        // 錨點 3：現金流量表 OCF (cash-flow) — 嚴禁比對 CMoney 的自由現金流欄位
+        // 錨點 3：現金流量表 OCF (cash-flow) — BN-DATA-03 擴展檢核近 4 季共同期，嚴禁比對自由現金流
         if (isCmSuccess('cash-flow')) {
             const parsed = parseCmTableRows(cmResults['cash-flow']);
             const fmQuarters = (fmData.cashFlow && fmData.cashFlow.quarters) || [];
@@ -1831,11 +2855,13 @@ function initMainApp() {
                     const fmLatest = fmQuarters[0].qKey;
                     const commonKeys = Array.from(cmMap.keys()).filter(k => fmMap.has(k)).sort((a, b) => quarterKeyToSortNum(b) - quarterKeyToSortNum(a));
                     if (commonKeys.length > 0) {
-                        const targetQ = commonKeys[0];
-                        checkField("現流", targetQ, "營業活動現金流(OCF)", cmMap.get(targetQ).ocf, fmMap.get(targetQ).ocf, false);
-                        passedItems.push(`現流 ${targetQ}`);
+                        const targetQuarters = commonKeys.slice(0, 4);
+                        targetQuarters.forEach(targetQ => {
+                            checkField("現流", targetQ, "營業活動現金流(OCF)", cmMap.get(targetQ).ocf, fmMap.get(targetQ).ocf, false);
+                        });
+                        passedItems.push(`現流 ${targetQuarters.join(',')}`);
                         if (cmLatest && fmLatest && cmLatest !== fmLatest) {
-                            notes.push(`現流最新期別差異(CM:${cmLatest}/FM:${fmLatest}，已對齊${targetQ})`);
+                            notes.push(`現流最新期別差異(CM:${cmLatest}/FM:${fmLatest}，已對齊${targetQuarters[0]})`);
                         }
                     } else {
                         notes.push(`現流無共同期別可核對(CM:${cmLatest || '-'}/FM:${fmLatest || '-'})`);
@@ -1949,7 +2975,7 @@ function initMainApp() {
             }
         } else if (passedItems.length > 0) {
             const noteStr = notes.length > 0 ? `；${notes.join('；')}` : "";
-            outLines.push(`🛡️ 【雙源自動校驗】：PASS（CMoney 與 FinMind MOPS 最新共同期 ${passedItems.join('、')} 核對一致，誤差 < 2%${noteStr}）`);
+            outLines.push(`🛡️ 【雙源自動校驗】：PASS（CMoney 與 FinMind MOPS 近4季/最新共同期 ${passedItems.join('、')} 核對一致，誤差 < 2%${noteStr}）`);
         } else {
             const noteStr = notes.length > 0 ? `（${notes.join('；')}）` : "（無可核對之 CMoney 財報/股利模組）";
             outLines.push(`ℹ️ 【雙源自動校驗】：已略過${noteStr}`);
@@ -1960,11 +2986,33 @@ function initMainApp() {
     }
 
 
-    function formatFinMindSection(stockId, fmData, validationLines) {
+    function formatFinMindSection(stockId, fmData, validationLines, stockNameSnapshot = "", profileListingYears = null) {
         const out = [];
-        out.push(`【${stockId} | FinMind MOPS 官方財報補件與雙源校驗${fmData.fromCache ? " (30分鐘快取)" : ""}】`);
+        const resolvedName = (stockNameSnapshot || (fmData.marketMeta && fmData.marketMeta.companyName) || "").trim();
+
+
+        out.push(`【${stockId}${resolvedName ? " " + resolvedName : ""} | FinMind MOPS 官方財報補件與雙源校驗${fmData.fromCache ? " (30分鐘快取)" : ""}】`);
         if (Array.isArray(validationLines) && validationLines.length > 0) {
             out.push(...validationLines);
+        }
+
+
+        // 0. 近 5 年年度彙總簡表 (BN-DATA-02)
+        out.push("");
+        out.push("[MOPS 近5年年度彙總簡表 (單位: 仟元)]");
+        out.push("年度\t年度營收\t營業利益\t歸母淨利\t真實OCF\t真實Capex\t真實FCF\tCFF\t發放現金股利總額(仟元)");
+        if (fmData.annualSummary && fmData.annualSummary.length > 0) {
+            fmData.annualSummary.forEach(ann => {
+                const revCell = (ann.isFinancialFormat && ann.revenue === null && ann.netRevenue !== null)
+                    ? `${fmtThousand(ann.netRevenue)}(淨收益口徑)`
+                    : fmtThousand(ann.revenue);
+                const divCell = ann.divCashTotal !== null
+                    ? `${fmtThousand(ann.divCashTotal)}${ann.divEstimated ? "(推估)" : ""}`
+                    : "-";
+                out.push(`${ann.year}\t${revCell}\t${fmtThousand(ann.opIncome)}\t${fmtThousand(ann.parentNetIncome)}\t${fmtThousand(ann.ocf)}\t${fmtThousand(ann.capex)}\t${fmtThousand(ann.fcf)}\t${fmtThousand(ann.cff)}\t${divCell}`);
+            });
+        } else {
+            out.push("(查無完整年度彙總資料)");
         }
 
 
@@ -1984,37 +3032,62 @@ function initMainApp() {
         }
 
 
-        // 2. 資產負債表 (最近 8 季)
+        // 2. 資產負債表 (最近 8 季 + 股數/租賃負債摘要 + 其他應收款 + 季差)
         out.push("");
         out.push("[MOPS 資產負債表關鍵細項 (季末 | 單位: 仟元)]");
-        out.push("季度\t現金及約當現金\t按攤銷後成本衡量之金融資產\t無形資產\t總資產\t合約負債\t總負債\t資本公積\t法定盈餘公積\t未分配盈餘\t歸屬母公司業主權益\t權益總計");
+        const bsMeta = fmData.balanceSheetMeta || {};
+        const ordSharesTxt = bsMeta.ordinarySharesK !== null && bsMeta.ordinarySharesK !== undefined ? fmtThousand(bsMeta.ordinarySharesK) + " 仟股" : "-";
+        const prefSharesTxt = bsMeta.preferredSharesK !== null && bsMeta.preferredSharesK !== undefined ? fmtThousand(bsMeta.preferredSharesK) + " 仟股" : "-";
+        const leaseTxt = bsMeta.leaseLiabTotal !== null && bsMeta.leaseLiabTotal !== undefined ? fmtThousand(bsMeta.leaseLiabTotal) + " 仟元" : "-";
+        out.push(`股本與租賃摘要：期末普通股股數 = ${ordSharesTxt} | 特別股股數 = ${prefSharesTxt} | 最新季MOPS租賃負債合計(流動+非流動) = ${leaseTxt}`);
+        out.push("季度\t現金及約當現金\t按攤銷後成本衡量之金融資產\t其他應收款\t無形資產\t總資產\t合約負債\t有息負債合計(季變動)\t總負債\t資本公積\t法定盈餘公積\t未分配盈餘\t歸屬母公司業主權益\t權益總計");
         if (fmData.balanceSheet && fmData.balanceSheet.length > 0) {
             fmData.balanceSheet.forEach(r => {
-                out.push(`${r.qKey}\t${fmtThousand(r.cash)}\t${fmtThousand(r.amortizedAsset)}\t${fmtThousand(r.intangible)}\t${fmtThousand(r.totalAssets)}\t${fmtThousand(r.contractLiab)}\t${fmtThousand(r.totalLiab)}\t${fmtThousand(r.capitalSurplus)}\t${fmtThousand(r.legalReserve)}\t${fmtThousand(r.retainedEarnings)}\t${fmtThousand(r.equityParent)}\t${fmtThousand(r.totalEquity)}`);
+                const debtCell = r.totalInterestDebt !== null
+                    ? `${fmtThousand(r.totalInterestDebt)}${r.deltaDebt !== null ? ` (${r.deltaDebt >= 0 ? "+" : ""}${fmtThousand(r.deltaDebt)})` : ""}`
+                    : "-";
+                out.push(`${r.qKey}\t${fmtThousand(r.cash)}\t${fmtThousand(r.amortizedAsset)}\t${fmtThousand(r.otherReceivable)}\t${fmtThousand(r.intangible)}\t${fmtThousand(r.totalAssets)}\t${fmtThousand(r.contractLiab)}\t${debtCell}\t${fmtThousand(r.totalLiab)}\t${fmtThousand(r.capitalSurplus)}\t${fmtThousand(r.legalReserve)}\t${fmtThousand(r.retainedEarnings)}\t${fmtThousand(r.equityParent)}\t${fmtThousand(r.totalEquity)}`);
             });
         } else {
             out.push("(查無 FinMind 資產負債表資料)");
         }
 
 
-        // 3. 現金流量表 (最近 8 季單季拆算 + LTM, BN-FM-06)
+        // 3. 現金流量表 (最近 8 季單季拆算 + LTM + MOPS 雙源補齊 + ΔDebt 防呆)
         out.push("");
         out.push("[MOPS 現金流量表單季拆算與真實FCF (單位: 仟元)]");
         const cf = fmData.cashFlow;
         if (cf && cf.quarters && cf.quarters.length > 0) {
             out.push(`近${cf.ltmCount}季(LTM)彙總：真實OCF = ${fmtThousand(cf.ltm.ocf)} | 真實Capex = ${fmtThousand(cf.ltm.capex)} | 真實FCF = ${fmtThousand(cf.ltm.fcf)} | 籌資現金流(CFF) = ${fmtThousand(cf.ltm.cff)} | 租賃本金償還 = ${fmtThousand(cf.ltm.leasePrincipal)}`);
-            out.push("季度\t單季OCF\t單季真實Capex\t單季真實FCF\t折舊費用\t籌資現金流(CFF)\t租賃本金償還\t現金增資\t舉借/償還借款淨額\t年初約當現金\t期末約當現金");
+            if (cf.cffCheckWarning) {
+                out.push(cf.cffCheckWarning);
+            }
+            out.push("季度\t單季OCF\t單季真實Capex\t單季真實FCF\t折舊費用\t籌資現金流(CFF)\t租賃本金償還\t現金增資\t發放現金股利\t舉借/償還借款淨額\t年初約當現金\t期末約當現金");
+            const cfNotes = [];
             cf.quarters.forEach(r => {
-                out.push(`${r.qKey}\t${fmtThousand(r.ocf)}\t${fmtThousand(r.capex)}\t${fmtThousand(r.fcf)}\t${fmtThousand(r.depreciation)}\t${fmtThousand(r.cff)}\t${fmtThousand(r.leasePrincipal)}\t${fmtThousand(r.capInc)}\t${fmtThousand(r.debtNet)}\t${fmtThousand(r.cashBegin)}\t${fmtThousand(r.cashEnd)}`);
+                const capIncCell = r.capInc !== null
+                    ? `${fmtThousand(r.capInc)}${r.capIncEstimated ? "(推算)" : ""}`
+                    : "-";
+                const debtCell = `${fmtThousand(r.debtNet)}${r.mopsSupplemented ? "(MOPS實測)" : ""}`;
+                if (r.debtNote) cfNotes.push(`${r.qKey}: ${r.debtNote}`);
+                out.push(`${r.qKey}\t${fmtThousand(r.ocf)}\t${fmtThousand(r.capex)}\t${fmtThousand(r.fcf)}\t${fmtThousand(r.depreciation)}\t${fmtThousand(r.cff)}\t${fmtThousand(r.leasePrincipal)}\t${capIncCell}\t${fmtThousand(r.divPaid)}\t${debtCell}\t${fmtThousand(r.cashBegin)}\t${fmtThousand(r.cashEnd)}`);
             });
+            if (cfNotes.length > 0) {
+                out.push(`ℹ️ 有息負債交叉防呆提示：${cfNotes.join('；')}`);
+            }
         } else {
             out.push("(查無 FinMind 現金流量表資料)");
         }
 
 
-        // 4. 股利政策與公積配息判定 (單位: 元/股)
+        // 4. 股利政策與公積配息判定 (含 X/Z/Y 摘要)
         out.push("");
         out.push("[MOPS 股利政策與公積配息判定 (單位: 元/股)]");
+        const dMeta = fmData.dividendMeta || { listingYearsY: null, consecutiveYearsX: 0, totalCountZ: 0 };
+        const effectiveY = (dMeta.listingYearsY !== null && dMeta.listingYearsY !== undefined)
+            ? `${dMeta.listingYearsY} 年`
+            : (profileListingYears ? `${profileListingYears}` : "未知");
+        out.push(`掛牌年資 Y＝${effectiveY}｜連續配息 X＝${dMeta.consecutiveYearsX} 年｜總筆數 Z＝${dMeta.totalCountZ} 筆（含 0 元年度不省略）`);
         out.push("所屬年度\t盈餘配息\t公積配息\t合計現金股利\t股票股利\t公積配息判定\t除息交易日\t現金發放日");
         if (fmData.dividend && fmData.dividend.length > 0) {
             fmData.dividend.forEach(r => {
@@ -2039,7 +3112,62 @@ function initMainApp() {
         }
 
 
+        // 6. 近 3 個月重大訊息與資本日程 (BN-DATA-04)
+        out.push("");
+        out.push("[MOPS 近3個月重大訊息與資本日程]");
+        const me = fmData.majorEvents;
+        if (me && me.mopsTimedOutAll) {
+            out.push("(MOPS 重訊端點逾時，本次略過)");
+        } else if (me && Array.isArray(me.events) && me.events.length > 0) {
+            me.events.forEach(ev => {
+                const prefix = ev.isAlert ? "⚠️ " : "";
+                const timePart = ev.time ? ` ${ev.time}` : "";
+                out.push(`${prefix}${ev.date}${timePart}\t${ev.subject}`);
+            });
+        } else {
+            out.push("近3個月無重大訊息或裁罰紀錄");
+        }
+
+
+        if (fmData.hasRecentShareChange) {
+            out.push("");
+            out.push("ℹ️ 提示：近 1 年內曾發生增資、減資或股票股利配發，比較各期 EPS 時請留意流通在外股數變動對稀釋與口徑之影響。");
+        }
+
+
+        // 契約 F：結尾識別確認行
+        out.push("");
+        out.push(resolvedName
+            ? `【${stockId} ${resolvedName} | 以上為全數據結尾】`
+            : `【${stockId} | 以上為 FinMind MOPS 全數據結尾】`);
+
+
         return out;
+    }
+
+
+    function applyFinancialRatioMaskToLines(lines) {
+        if (!Array.isArray(lines)) return lines;
+        return lines.map(line => {
+            if (typeof line !== 'string' || !line.includes('\t')) return line;
+            const cols = line.split('\t');
+            if (cols[0] && (cols[0].includes('流動比率') || cols[0].includes('速動比率'))) {
+                for (let i = 1; i < cols.length; i++) {
+                    cols[i] = "- (金融業不適用)";
+                }
+                return cols.join('\t');
+            }
+            return line;
+        });
+    }
+
+
+    function extractListingYearsFromProfileLines(lines) {
+        if (!Array.isArray(lines)) return null;
+        const line = lines.find(l => typeof l === 'string' && l.startsWith('掛牌年數\t'));
+        if (!line) return null;
+        const val = line.split('\t')[1]?.trim() || "";
+        return (val && val !== '-') ? val : null;
     }
 
 
@@ -2356,7 +3484,7 @@ function initMainApp() {
 
                     const midMatch = tText.match(/中位目標價[\s\n\r]*([0-9.,]+)(?:[\s\n\r]*(\([+-]?[0-9.]+%\)|[+-]?[0-9.]+%))?/);
                     if (midMatch) {
-                        midTarget = midMatch[2] ? `${midMatch[1]} (${midMatch[2].replace(/[()]/g, '')})` : midMatch[1];
+                        midTarget = midMatch[2] ? `${maxMatch ? midMatch[1] : midMatch[1]} (${midMatch[2].replace(/[()]/g, '')})` : midMatch[1];
                     }
 
 
@@ -2968,6 +4096,10 @@ function initMainApp() {
             const tables = doc.querySelectorAll('.revenueSource__table table, .stockPanel__view table');
             if (tables.length === 0) return [...EMPTY_DATA_FAIL];
             let validTableCount = 0;
+            let hasQ4AllDash = false;
+            let hasMajorityDash = false;
+
+
             tables.forEach((tbl) => {
                 const validRows = Array.from(tbl.querySelectorAll('tbody tr'))
                     .map(r => Array.from(r.querySelectorAll('td')).map(td => td.innerText.trim()))
@@ -2976,11 +4108,43 @@ function initMainApp() {
                     if (validTableCount > 0) res.push("-----------------");
                     const theads = Array.from(tbl.querySelectorAll('thead th')).map(th => th.innerText.trim());
                     if (theads.length > 0) res.push(theads.join('\t'));
-                    validRows.forEach(c => res.push(c.join('\t')));
+
+
+                    const q4Indices = [];
+                    theads.forEach((h, idx) => {
+                        if (h.includes('Q4') || h.includes('第4季')) q4Indices.push(idx);
+                    });
+
+
+                    q4Indices.forEach(qIdx => {
+                        if (validRows.every(r => (r[qIdx] === undefined || r[qIdx].trim() === '-'))) {
+                            hasQ4AllDash = true;
+                        }
+                    });
+
+
+                    let totalDataCells = 0;
+                    let dashDataCells = 0;
+                    validRows.forEach(c => {
+                        for (let ci = 1; ci < c.length; ci++) {
+                            totalDataCells++;
+                            if (c[ci].trim() === '-') dashDataCells++;
+                        }
+                        res.push(c.join('\t'));
+                    });
+                    if (totalDataCells > 0 && (dashDataCells / totalDataCells) > 0.5) {
+                        hasMajorityDash = true;
+                    }
                     validTableCount++;
                 }
             });
             if (validTableCount === 0) return [...EMPTY_DATA_FAIL];
+            if (hasQ4AllDash) {
+                res.push('ℹ️ 偵測到部分年度 Q4 為 "-"（CMoney 部門表常省略 Q4 單季，可依全年總營收扣減 Q1~Q3 反推）');
+            }
+            if (hasMajorityDash) {
+                res.push('⚠️ 偵測到部門營收多數欄位缺漏 ("-")，請留意資料完整度');
+            }
             return res;
         }},
         'cash-flow': { label: "現金流量表", urlSuffix: '?s=cash-flow', requiresExpand: true, delay: 800, domParserFn: (doc, limit) => {
@@ -3000,6 +4164,17 @@ function initMainApp() {
             let res = [getMetaHeader(doc, "財務比率")];
             const tables = doc.querySelectorAll('.stockPanel__view table');
             if (tables.length === 0) return [...EMPTY_DATA_FAIL];
+
+
+            const codeMatch = window.location.pathname.match(/\/stock\/([A-Za-z0-9]+)(?:[\/\?#]|$)/);
+            const curCode = codeMatch ? codeMatch[1].toUpperCase() : "";
+            const stockName = doc.querySelector('.stockData__name')?.innerText || "";
+            const profileIndustryText = Array.from(doc.querySelectorAll('.profile__item')).map(el => el.innerText || "").join(" ");
+            const isFinIndustry = getCachedIsFinancialFromMarket(curCode)
+                || FINANCIAL_INDUSTRY_REGEX.test(profileIndustryText)
+                || FINANCIAL_INDUSTRY_REGEX.test(stockName);
+
+
             let validTableCount = 0;
             tables.forEach((tbl) => {
                 const validRows = Array.from(tbl.querySelectorAll('tbody tr'))
@@ -3016,6 +4191,11 @@ function initMainApp() {
                             }
                             if (!c[0].includes('(次)') && !c[0].includes('（次）')) {
                                 c[0] = c[0] + '(次)';
+                            }
+                        }
+                        if (isFinIndustry && c[0] && (c[0].includes("流動比率") || c[0].includes("速動比率"))) {
+                            for (let i = 1; i < c.length; i++) {
+                                c[i] = "- (金融業不適用)";
                             }
                         }
                         res.push(c.join('\t'));
@@ -3084,6 +4264,7 @@ function initMainApp() {
         const match = location.pathname.match(/\/stock\/([A-Za-z0-9]+)(?:[\/\?#]|$)/);
         if (!match) { showToast("⚠️ 批量抓取僅支援個股/ETF頁面發起"); return; }
         const stockId = match[1].toUpperCase();
+        const stockNameSnapshot = (document.querySelector('.stockData__name')?.innerText || "").trim();
 
 
         const isStockContext = (CONFIG.current_cat_id !== 2) && (!stockId.startsWith('00'));
@@ -3137,7 +4318,7 @@ function initMainApp() {
 
                 if (fmRes && fmRes.ok) {
                     try {
-                        const fmLines = formatFinMindSection(stockId, fmRes, [skipLine]);
+                        const fmLines = formatFinMindSection(stockId, fmRes, [skipLine], stockNameSnapshot);
                         bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fmLines.join('\n')}`;
                     } catch (err) {
                         console.warn("CM Scraper FinMind standalone format error:", err);
@@ -3284,9 +4465,9 @@ function initMainApp() {
             // 判定順位 4：Worker 正常完賽 (!task.active 或 task.queue.length === 0)
             if (!task.active || task.queue.length === 0) {
                 if (fmState.enabled && !fmState.done) {
-                    if (Date.now() - fmState.startedAt < 12000) {
-                        if (btn) btn.innerText = "⏳ 等待 FinMind 補件與校驗...";
-                        if (sb) sb.innerText = "⏳ 等待 FinMind API 回傳...";
+                    if (Date.now() - fmState.startedAt < 15000) {
+                        if (btn) btn.innerText = "⏳ 等待 FinMind/MOPS 補件與校驗...";
+                        if (sb) sb.innerText = "⏳ 等待 FinMind/MOPS API 回傳...";
                         return;
                     } else {
                         fmState.done = true;
@@ -3300,10 +4481,26 @@ function initMainApp() {
                 if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = false; }
 
 
+                // 批次金融業識別保底遮罩與基本資料掛牌年數擷取
+                const profileLines = task.results ? task.results['profile'] : null;
+                const profileListingYears = extractListingYearsFromProfileLines(profileLines);
+                const profileText = Array.isArray(profileLines) ? profileLines.join('\n') : "";
+                const isBatchFinIndustry = Boolean(
+                    (fmState.data && fmState.data.ok && fmState.data.marketMeta && fmState.data.marketMeta.isFinancialIndustry) ||
+                    (fmState.data && fmState.data.ok && Array.isArray(fmState.data.finStatements) && fmState.data.finStatements.some(r => r.isFinancialFormat)) ||
+                    FINANCIAL_INDUSTRY_REGEX.test(profileText) ||
+                    FINANCIAL_INDUSTRY_REGEX.test(stockNameSnapshot) ||
+                    getCachedIsFinancialFromMarket(task.stockId)
+                );
+
+
                 let finalOut = [];
                 for (let k in task.results) {
                     if (!MODULE_REGISTRY[k]) continue;
                     let data = task.results[k];
+                    if (k === 'financial-ratio' && isBatchFinIndustry && Array.isArray(data)) {
+                        data = applyFinancialRatioMaskToLines(data);
+                    }
                     if (data && data.length > 1) finalOut.push(`\n\n=== 【${MODULE_REGISTRY[k].label}】 ===\n\n` + data.join('\n'));
                     else finalOut.push(`\n\n=== 【${MODULE_REGISTRY[k].label}】 ===\n\n${data?.[0] || "(無數據或抓取失敗)"}`);
                 }
@@ -3316,7 +4513,7 @@ function initMainApp() {
                         try {
                             const validation = runDualSourceValidation(task.results, fmState.data);
                             hasValidationAnomaly = validation.hasAnomalies;
-                            const fmLines = formatFinMindSection(task.stockId, fmState.data, validation.lines);
+                            const fmLines = formatFinMindSection(task.stockId, fmState.data, validation.lines, stockNameSnapshot, profileListingYears);
                             finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n` + fmLines.join('\n'));
                         } catch (err) {
                             console.warn("CM Scraper FinMind format/validation error:", err);
@@ -3766,7 +4963,7 @@ function initMainApp() {
         panel.innerHTML = `
             <div id="cm-panel-head">
                 <button id="cm-toggle-left" class="cm-toggle-btn">◀ 設定</button>
-                <span>數據助手 v3.9.5</span>
+                <span>數據助手 v3.9.6</span>
                 <button id="cm-toggle-right" class="cm-toggle-btn">參數 ▶</button>
             </div>
 
@@ -3958,6 +5155,8 @@ function initMainApp() {
                 }
 
 
+                const stockNameSnapshot = (document.querySelector('.stockData__name')?.innerText || "").trim();
+                const profileListingYears = null;
                 const fmRunId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
                 activeStandaloneFmRunId = fmRunId;
                 isFinMindSingleBtnRunning = true;
@@ -3983,7 +5182,7 @@ function initMainApp() {
 
                     if (fmRes && fmRes.ok) {
                         try {
-                            const fmLines = formatFinMindSection(stockId, fmRes, [skipLine]);
+                            const fmLines = formatFinMindSection(stockId, fmRes, [skipLine], stockNameSnapshot, profileListingYears);
                             bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fmLines.join('\n')}`;
                         } catch (err) {
                             console.warn("CM Scraper FinMind single format error:", err);
