@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         股市爆料同學會-輔助工具
 // @namespace    http://tampermonkey.net/
-// @version      3.9.6
+// @version      3.9.7
 // @description  架構躍進版：智慧零點擊Profile路由、Google試算表雲端同步、雙欄拓寬佈局、失焦複製防禦、批次防踩踏與FinMind/MOPS雙源財報補件校驗
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/watchlist*
@@ -159,7 +159,7 @@ function initMainApp() {
 
     const MODULE_KEY_REGEX = /^[A-Za-z0-9_-]+$/;
     const FM_CACHE_TTL_MS = 30 * 60 * 1000;
-    const FM_CACHE_VERSION = '3.9.6';
+    const FM_CACHE_VERSION = '3.9.7';
     const fmMemoryCache = new Map();
     const marketMetaCache = new Map();
     const marketMetaInFlight = new Map();
@@ -251,7 +251,7 @@ function initMainApp() {
         : { ...DEFAULT_ACC_STATE };
 
 
-    // 出廠真理源定錨：v3.9.4 / v3.9.5 / v3.9.6 配置
+    // 出廠真理源定錨：v3.9.4 / v3.9.5 / v3.9.6 / v3.9.7 配置
     const DEFAULT_CATEGORIES = [
         {
             catId: 0,
@@ -388,8 +388,10 @@ function initMainApp() {
     let userManuallySelectedProfile = false;
     let activeBatchRunId = "";
     let activeStandaloneFmRunId = "";
+    let activeQuickKlineRunId = "";
     let isStandaloneFinMindRunning = false;
     let isFinMindSingleBtnRunning = false;
+    let isQuickKlineRunning = false;
 
 
     GM_registerMenuCommand("🔄 重置面板位置 (尋回 UI)", function() {
@@ -418,7 +420,7 @@ function initMainApp() {
             f14: 14 + 2 + off,
             f18: 18 + 2 + off,
             f24: 24 + 2 + off,
-            centerW: 460 + (off * 16),
+            centerW: 480 + (off * 20),
             drawerW: 260 + (off * 12),
             cbSize: 14 + off
         };
@@ -490,6 +492,7 @@ function initMainApp() {
             .cm-header-row select { flex: 1; background: #444; color: #fff; border: 1px solid #666; border-radius: 4px; font-size: ${ui.f13}px; padding: 0 6px; box-sizing: border-box; height: 100%; min-width: 0; }
             .cm-btn-rename { background: #444; color: #fcc111; border: 1px solid #666; border-radius: 4px; font-size: ${ui.f12}px; cursor: pointer; height: 100%; padding: 0 8px; box-sizing: border-box; transition: 0.2s; display: flex; align-items: center; justify-content: center; font-weight: bold; white-space: nowrap; flex-shrink: 0; }
             .cm-btn-rename:hover { background: #555; color: #fff; }
+            .cm-btn-rename:disabled { filter: grayscale(0.8); cursor: not-allowed; }
 
             /* 雙欄 Grid 佈局 + 通欄財務矩陣 */
             .cm-checkbox-area-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -702,7 +705,7 @@ function initMainApp() {
         const path = window.location.pathname;
         const s = new URLSearchParams(window.location.search).get('s');
         if (path.includes('watchlist')) return "watchlist";
-        if (path.includes('/market') && s === 'technical-analysis') return "market_kline";
+        if (path.includes('/market') && (s === 'technical-analysis' || !s)) return "market_kline";
         if (s === 'constituent') return "constituent";
         if (s === 'discount-premium') return "discount";
         if (s === 'trading-fee') return "trading-fee";
@@ -3294,7 +3297,7 @@ function initMainApp() {
             label: "基本資料",
             urlSuffix: '?s=profile',
             requiresExpand: false,
-            delay: 600,
+            delay: 800,
             domParserFn: (doc, limit) => {
                 let res = [getMetaHeader(doc, "基本資料")];
                 const items = doc.querySelectorAll('.profile__item');
@@ -3302,18 +3305,24 @@ function initMainApp() {
                 items.forEach(it => {
                     const titleEl = it.querySelector('.profile__itemTitle');
                     if (titleEl) {
-                        const key = titleEl.innerText.replace(/[\s\t\n]+/g, '').trim();
-                        const val = it.innerText.replace(titleEl.innerText, '').replace(/[\s\t\n]+/g, ' ').trim();
+                        const key = (titleEl.innerText || "").replace(/[\u00A0\t\r\n ]+/g, '').trim();
+                        const contentEl = it.querySelector('.profile__itemContent');
+                        const rawVal = contentEl
+                            ? (contentEl.innerText || "")
+                            : (it.innerText || "").replace(titleEl.innerText || "", '');
+                        const val = rawVal.replace(/[\r\n\t\u00A0]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim();
                         if (key) map[key] = val;
                     }
                 });
 
 
                 const isETF = !!map['基金名稱'];
+                const etfScale = map['資產規模(億)'] || map['規模(億)'] || map['資產規模'] || "-";
                 const coreKeys = isETF
                     ? ['基金名稱', '發行公司', '類型', '成立日期', '資產規模(億)', '追蹤指數', '配息頻率', '追蹤方式']
                     : ['上市日期', '上櫃日期', '掛牌年數', '上市上櫃', '成立日期', '產業', '細產業別', '資本額(億)', '股本(億)', '經營項目'];
-                if (items.length === 0 || coreKeys.every(k => !map[k] || map[k] === '-')) {
+                const hasCoreValue = coreKeys.some(k => map[k] && map[k] !== '-') || (isETF && etfScale !== "-");
+                if (items.length === 0 || !hasCoreValue) {
                     return [...EMPTY_DATA_FAIL];
                 }
 
@@ -3323,7 +3332,7 @@ function initMainApp() {
                     res.push(`發行公司\t${map['發行公司'] || "-"}`);
                     res.push(`類型\t${map['類型'] || "-"}`);
                     res.push(`成立日期\t${map['成立日期'] || "-"}`);
-                    res.push(`資產規模(億)\t${map['資產規模(億)'] || "-"}`);
+                    res.push(`資產規模(億)\t${etfScale}`);
                     res.push(`追蹤指數\t${map['追蹤指數'] || "-"}`);
                     res.push(`配息頻率\t${map['配息頻率'] || "-"}`);
                     res.push(`追蹤方式\t${map['追蹤方式'] || "-"}`);
@@ -3484,7 +3493,7 @@ function initMainApp() {
 
                     const midMatch = tText.match(/中位目標價[\s\n\r]*([0-9.,]+)(?:[\s\n\r]*(\([+-]?[0-9.]+%\)|[+-]?[0-9.]+%))?/);
                     if (midMatch) {
-                        midTarget = midMatch[2] ? `${maxMatch ? midMatch[1] : midMatch[1]} (${midMatch[2].replace(/[()]/g, '')})` : midMatch[1];
+                        midTarget = midMatch[2] ? `${midMatch[1]} (${midMatch[2].replace(/[()]/g, '')})` : midMatch[1];
                     }
 
 
@@ -4260,7 +4269,172 @@ function initMainApp() {
     }
 
 
+    function startQuickKlineScrape(targetModKey) {
+        if (GM_getValue("cm_batch_task")?.active || isStandaloneFinMindRunning || isQuickKlineRunning) {
+            showToast("⚠️ 已有批次或 K 線快抓任務進行中", "error");
+            return;
+        }
+
+
+        const mod = MODULE_REGISTRY[targetModKey];
+        if (!mod) return;
+
+
+        let stockId = "TAIEX";
+        let targetUrl = mod.absoluteUrl || "";
+        if (targetModKey === 'kline') {
+            const match = location.pathname.match(/\/stock\/([A-Za-z0-9]+)(?:[\/\?#]|$)/);
+            if (!match) {
+                showToast("⚠️ 個股 K 線單抓僅支援個股/ETF頁面", "error");
+                return;
+            }
+            stockId = match[1].toUpperCase();
+            targetUrl = `https://www.cmoney.tw/forum/stock/${stockId}${mod.urlSuffix}`;
+        }
+
+
+        if (batchMonitorTimer) {
+            clearInterval(batchMonitorTimer);
+            batchMonitorTimer = null;
+        }
+
+
+        const klineCfgSnapshot = {
+            stock_type: document.getElementById('cfg-prof-stock-ktype')?.dataset.ktype || CONFIG.kline_type || "week",
+            stock_limit: safeInt(document.getElementById('cfg-prof-stock-kdays')?.value, CONFIG.kline_days),
+            market_type: document.getElementById('cfg-prof-market-ktype')?.dataset.ktype || CONFIG.kline_type || "week",
+            market_limit: safeInt(document.getElementById('cfg-prof-market-kdays')?.value, CONFIG.market_kline_days)
+        };
+        const klineSortSnapshot = document.getElementById('cfg-kline-sort')?.value || CONFIG.kline_sort || "desc";
+
+
+        const taskId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        activeBatchRunId = taskId;
+        activeQuickKlineRunId = taskId;
+        isQuickKlineRunning = true;
+
+
+        const batchBtn = document.getElementById('cm-btn-batch-exec');
+        const klineSingleBtn = document.getElementById('cm-btn-kline-single');
+        const marketSingleBtn = document.getElementById('cm-btn-market-kline-single');
+        const sb = document.getElementById('cm-status-bar');
+
+
+        const setQuickLockUi = (locked) => {
+            if (batchBtn) {
+                if (locked) {
+                    batchBtn.disabled = true;
+                    batchBtn.innerText = `⏳ 快抓 ${mod.label} 中...`;
+                } else {
+                    batchBtn.innerText = "⚡ 自動開頁彙整勾選資料";
+                    batchBtn.disabled = !location.pathname.includes('/stock/');
+                }
+            }
+            if (klineSingleBtn) {
+                klineSingleBtn.disabled = locked;
+                klineSingleBtn.innerText = (locked && targetModKey === 'kline') ? "⏳..." : "⚡單抓";
+            }
+            if (marketSingleBtn) {
+                marketSingleBtn.disabled = locked;
+                marketSingleBtn.innerText = (locked && targetModKey === 'market_kline') ? "⏳..." : "⚡單抓";
+            }
+        };
+
+
+        setQuickLockUi(true);
+        if (sb) sb.innerText = `⏳ 背景快抓 ${mod.label}...`;
+
+
+        GM_setValue("cm_batch_task", {
+            id: taskId,
+            active: true,
+            stockId: stockId,
+            queue: [targetModKey],
+            total: 1,
+            results: {},
+            kline_cfg: klineCfgSnapshot,
+            kline_sort: klineSortSnapshot
+        });
+
+
+        window.open(targetUrl, "CMScrapeWorker");
+
+
+        let lastQueueLen = 1;
+        let lastProgressAt = Date.now();
+
+
+        batchMonitorTimer = setInterval(() => {
+            const task = GM_getValue("cm_batch_task");
+
+
+            if (!task || task.id !== taskId || activeQuickKlineRunId !== taskId) {
+                isQuickKlineRunning = false;
+                setQuickLockUi(false);
+                clearInterval(batchMonitorTimer);
+                batchMonitorTimer = null;
+                return;
+            }
+
+
+            if (task.queue.length !== lastQueueLen) {
+                lastQueueLen = task.queue.length;
+                lastProgressAt = Date.now();
+            }
+
+
+            if (task.active && (Date.now() - lastProgressAt > 180000)) {
+                clearInterval(batchMonitorTimer);
+                batchMonitorTimer = null;
+                isQuickKlineRunning = false;
+                setQuickLockUi(false);
+                task.active = false;
+                GM_setValue("cm_batch_task", task);
+                showToast("⚠️ K線快抓任務進度超時停滯 (3分鐘)，已自動中斷並解鎖！", "error");
+                if (sb) sb.innerText = "⚠️ 任務超時中斷";
+                return;
+            }
+
+
+            if (!task.active || task.queue.length === 0) {
+                clearInterval(batchMonitorTimer);
+                batchMonitorTimer = null;
+                isQuickKlineRunning = false;
+                setQuickLockUi(false);
+
+
+                const data = task.results ? task.results[targetModKey] : null;
+                const bodyText = (data && data.length > 1)
+                    ? `=== 【${mod.label}】 ===\n\n${data.join('\n')}`
+                    : `=== 【${mod.label}】 ===\n\n${data?.[0] || "(無數據或抓取失敗)"}`;
+
+
+                GM_setValue("cm_last_scraped_data", bodyText);
+                GM_setValue("cm_last_scraped_stock_id", targetModKey === 'kline' ? task.stockId : "TAIEX");
+
+
+                const hasError = bodyText.includes("【抓取失敗】");
+                const toastMsg = hasError
+                    ? `⚠️ ${mod.label} 快抓失敗！`
+                    : `✅ ${mod.label} 快抓完成已複製！`;
+                writeClipboardWithFocusGuard(bodyText, toastMsg);
+                if (sb) sb.innerText = hasError ? `⚠️ ${mod.label} 快抓失敗` : `✅ ${mod.label} 已複製`;
+
+
+                GM_setValue("cm_batch_task", null);
+                return;
+            }
+        }, 1000);
+    }
+
+
     function startRelayBatchScrape() {
+        if (GM_getValue("cm_batch_task")?.active || isStandaloneFinMindRunning || isQuickKlineRunning) {
+            showToast("⚠️ 已有批次或 K 線快抓任務進行中", "error");
+            return;
+        }
+
+
         const match = location.pathname.match(/\/stock\/([A-Za-z0-9]+)(?:[\/\?#]|$)/);
         if (!match) { showToast("⚠️ 批量抓取僅支援個股/ETF頁面發起"); return; }
         const stockId = match[1].toUpperCase();
@@ -4286,6 +4460,14 @@ function initMainApp() {
         }
 
 
+        const setQuickButtonsDisabled = (disabled) => {
+            const kBtn = document.getElementById('cm-btn-kline-single');
+            const mBtn = document.getElementById('cm-btn-market-kline-single');
+            if (kBtn) kBtn.disabled = disabled;
+            if (mBtn) mBtn.disabled = disabled;
+        };
+
+
         // 情境 2：Standalone FinMind 獨立背景補件 (不寫入 cm_batch_task、不開 Worker 分頁)
         if (cmoneyModules.length === 0 && finmindChecked) {
             const btn = document.getElementById('cm-btn-batch-exec');
@@ -4299,6 +4481,7 @@ function initMainApp() {
                 btn.innerText = "⏳ 背景抓取 FinMind 財報...";
                 btn.disabled = true;
             }
+            setQuickButtonsDisabled(true);
             if (sb) sb.innerText = "⏳ 背景抓取 FinMind API...";
 
 
@@ -4307,8 +4490,9 @@ function initMainApp() {
                 isStandaloneFinMindRunning = false;
                 if (btn) {
                     btn.innerText = "⚡ 自動開頁彙整勾選資料";
-                    btn.disabled = false;
+                    btn.disabled = !location.pathname.includes('/stock/');
                 }
+                setQuickButtonsDisabled(false);
 
 
                 const skipLine = "ℹ️ 【雙源自動校驗】：已略過（本次僅執行 FinMind 獨立補件，未勾選 CMoney 對照模組）";
@@ -4341,8 +4525,9 @@ function initMainApp() {
                 isStandaloneFinMindRunning = false;
                 if (btn) {
                     btn.innerText = "⚡ 自動開頁彙整勾選資料";
-                    btn.disabled = false;
+                    btn.disabled = !location.pathname.includes('/stock/');
                 }
+                setQuickButtonsDisabled(false);
                 const skipLine = "ℹ️ 【雙源自動校驗】：已略過（本次僅執行 FinMind 獨立補件，未勾選 CMoney 對照模組）";
                 const errText = "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
                 const bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n${errText}`;
@@ -4361,6 +4546,7 @@ function initMainApp() {
             btnInit.innerText = "⏳ 開啟分頁彙整中...";
             btnInit.disabled = true;
         }
+        setQuickButtonsDisabled(true);
 
 
         // BN-FIX-01 & BN-UI-03: 快照當下 UI 的 kline_cfg (讀取 dataset.ktype) 與 kline_sort 透傳給 Worker
@@ -4435,7 +4621,8 @@ function initMainApp() {
 
             // 判定順位 1：任務已清除或被新批次指紋取代
             if (!task || task.id !== taskId) {
-                if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = false; }
+                if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = !location.pathname.includes('/stock/'); }
+                setQuickButtonsDisabled(false);
                 clearInterval(batchMonitorTimer);
                 batchMonitorTimer = null;
                 return;
@@ -4453,7 +4640,8 @@ function initMainApp() {
             if (task.active && (Date.now() - lastProgressAt > 180000)) {
                 clearInterval(batchMonitorTimer);
                 batchMonitorTimer = null;
-                if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = false; }
+                if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = !location.pathname.includes('/stock/'); }
+                setQuickButtonsDisabled(false);
                 task.active = false;
                 GM_setValue("cm_batch_task", task);
                 showToast("⚠️ 批次任務進度超時停滯 (3分鐘)，已自動中斷並解鎖！", "error");
@@ -4478,7 +4666,8 @@ function initMainApp() {
 
                 clearInterval(batchMonitorTimer);
                 batchMonitorTimer = null;
-                if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = false; }
+                if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = !location.pathname.includes('/stock/'); }
+                setQuickButtonsDisabled(false);
 
 
                 // 批次金融業識別保底遮罩與基本資料掛牌年數擷取
@@ -4862,13 +5051,14 @@ function initMainApp() {
         const panel = document.createElement('div'); panel.id = 'cm-main-panel';
 
 
-        // BN-UI-01 ~ BN-UI-04: 雙欄 + 通欄 3 欄財務矩陣、K線單擊循環按鈕與 FinMind 獨立單抓按鈕
+        // v3.9.7: 雙欄 + 通欄 3 欄財務矩陣、頂部即時五檔[⚡單抓]、#acc-tech雙[⚡單抓] 與 FinMind獨立單抓按鈕
         const cbHtml = `
             <div class="cm-checkbox-area-grid">
                 <!-- 頂部通欄 -->
                 <div class="cm-grid-full">
-                    <div class="cm-cb-group" style="padding: 6px 8px; margin-bottom: 2px; background: #333; border-radius: 6px; border: 1px solid #555;">
+                    <div class="cm-cb-group" style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; margin-bottom: 2px; background: #333; border-radius: 6px; border: 1px solid #555;">
                         <label class="cm-cb-label"><input type="checkbox" class="cm-cb-input cm-module-cb" value="realtime"> 即時五檔</label>
+                        <button type="button" id="cm-btn-realtime-single" class="cm-btn-rename" style="height: auto; padding: 2px 6px; font-size: ${ui.f11}px; background: #17a2b8; color: #fff; border-color: #17a2b8; white-space: nowrap; flex-shrink: 0;" title="立即原地抓取即時五檔與內外盤比並複製">⚡單抓</button>
                     </div>
                 </div>
 
@@ -4882,7 +5072,8 @@ function initMainApp() {
                                 <label class="cm-cb-label" style="cursor:pointer; margin-bottom: 3px;">
                                     <input type="checkbox" class="cm-cb-input cm-module-cb" value="kline"> 個股 K 線狙擊
                                 </label>
-                                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px;">
+                                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: nowrap;">
+                                    <button type="button" id="cm-btn-kline-single" class="cm-btn-rename" style="height: auto; padding: 2px 6px; font-size: ${ui.f11}px; background: #17a2b8; color: #fff; border-color: #17a2b8; white-space: nowrap; flex-shrink: 0;" title="立即開背景分頁快抓個股 K 線並複製">⚡單抓</button>
                                     <button type="button" id="cfg-prof-stock-ktype" class="cm-btn-rename" data-ktype="week" style="min-width: 3.2em; height: auto; padding: 2px 6px; justify-content: center;" title="左鍵切換週期 / 右鍵反向切換">週K</button>
                                     <input type="number" id="cfg-prof-stock-kdays" class="cm-conf-input" value="60">
                                     <span style="font-size: ${ui.f11}px; color: #aaa;">筆</span>
@@ -4893,7 +5084,8 @@ function initMainApp() {
                                 <label class="cm-cb-label" style="cursor:pointer; color:#5cb85c; margin-bottom: 3px;">
                                     <input type="checkbox" class="cm-cb-input cm-module-cb" value="market_kline"> 大盤加權指數 K 線
                                 </label>
-                                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px;">
+                                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: nowrap;">
+                                    <button type="button" id="cm-btn-market-kline-single" class="cm-btn-rename" style="height: auto; padding: 2px 6px; font-size: ${ui.f11}px; background: #17a2b8; color: #fff; border-color: #17a2b8; white-space: nowrap; flex-shrink: 0;" title="立即開背景分頁快抓大盤 K 線並複製">⚡單抓</button>
                                     <button type="button" id="cfg-prof-market-ktype" class="cm-btn-rename" data-ktype="week" style="min-width: 3.2em; height: auto; padding: 2px 6px; justify-content: center;" title="左鍵切換週期 / 右鍵反向切換">週K</button>
                                     <input type="number" id="cfg-prof-market-kdays" class="cm-conf-input" value="60">
                                     <span style="font-size: ${ui.f11}px; color: #aaa;">筆</span>
@@ -4963,7 +5155,7 @@ function initMainApp() {
         panel.innerHTML = `
             <div id="cm-panel-head">
                 <button id="cm-toggle-left" class="cm-toggle-btn">◀ 設定</button>
-                <span>數據助手 v3.9.6</span>
+                <span>數據助手 v3.9.7</span>
                 <button id="cm-toggle-right" class="cm-toggle-btn">參數 ▶</button>
             </div>
 
@@ -5136,6 +5328,36 @@ function initMainApp() {
                 setKlineBtnValue(btn, KTYPE_ORDER[prevIdx]);
             });
         });
+
+
+        // 契約 D: 即時五檔原地單抓按鈕 (#cm-btn-realtime-single)
+        const rtSingleBtn = document.getElementById('cm-btn-realtime-single');
+        if (rtSingleBtn) {
+            rtSingleBtn.onclick = () => {
+                const match = location.pathname.match(/\/stock\/([A-Za-z0-9]+)(?:[\/\?#]|$)/);
+                if (!match) {
+                    showToast("⚠️ 即時五檔單抓僅支援個股/ETF頁面", "error");
+                    return;
+                }
+                const sParam = new URLSearchParams(location.search).get('s');
+                if (sParam) {
+                    showToast("⚠️ 請先切回個股「即時走勢」主頁籤再按即時五檔單抓（或使用自動彙整）", "error");
+                    return;
+                }
+                executeSinglePageScrape('realtime');
+            };
+        }
+
+
+        // 契約 C: 技術分析雙 [⚡單抓] 按鈕 (#cm-btn-kline-single / #cm-btn-market-kline-single)
+        const klineSingleBtn = document.getElementById('cm-btn-kline-single');
+        if (klineSingleBtn) {
+            klineSingleBtn.onclick = () => startQuickKlineScrape('kline');
+        }
+        const marketKlineSingleBtn = document.getElementById('cm-btn-market-kline-single');
+        if (marketKlineSingleBtn) {
+            marketKlineSingleBtn.onclick = () => startQuickKlineScrape('market_kline');
+        }
 
 
         // BN-UI-04 & HF-395-04: #cm-btn-finmind-single 獨立單抓按鈕 (獨立使用 isFinMindSingleBtnRunning，與批次狀態 100% 解耦)
@@ -5895,9 +6117,18 @@ function initMainApp() {
         }
 
 
-        if (batchBtn && !GM_getValue("cm_batch_task")?.active && !isStandaloneFinMindRunning) {
+        const isAnyBatchOrQuickRunning = Boolean(GM_getValue("cm_batch_task")?.active || isStandaloneFinMindRunning || isQuickKlineRunning);
+        if (batchBtn && !isAnyBatchOrQuickRunning) {
             const shouldDisable = !location.pathname.includes('/stock/');
             if (batchBtn.disabled !== shouldDisable) batchBtn.disabled = shouldDisable;
+        }
+        const klineSingleBtn = document.getElementById('cm-btn-kline-single');
+        const marketSingleBtn = document.getElementById('cm-btn-market-kline-single');
+        if (klineSingleBtn && klineSingleBtn.disabled !== isAnyBatchOrQuickRunning) {
+            klineSingleBtn.disabled = isAnyBatchOrQuickRunning;
+        }
+        if (marketSingleBtn && marketSingleBtn.disabled !== isAnyBatchOrQuickRunning) {
+            marketSingleBtn.disabled = isAnyBatchOrQuickRunning;
         }
 
 

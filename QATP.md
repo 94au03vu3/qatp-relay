@@ -88,22 +88,22 @@
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
 > 🔒 **QP-07🚀 / QP-14🚀 表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`3.9.6` ｜ **2. 目標語系**：`JavaScript / Tampermonkey Userscript (Track 1)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單（共 7 項）` ｜ **4. Profile**：`Profile-WebScript`
+> **1. 目標版本號**：`3.9.7` ｜ **2. 目標語系**：`JavaScript / Tampermonkey Userscript (Track 1)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單（共 8 項）` ｜ **4. Profile**：`Profile-WebScript`
 
 > 🔒 **QP-02🚀 QATP 預判標籤總則與安全港閉環**：  
 > ① PM 於本 QATP 預判 `[FAIL]`（阻斷簽核）之允許集合，嚴格限縮於：P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）。  
-> ② **非失真安全港**：輔助性讓步延遲未列入主矩陣者（惟代碼本體欠缺必要讓步導致死循環者不適用安全港）、反向驗證清單標記 `[N/A]` 且附合理無涉自述者（惟不可豁免門禁之最後驗證依據不得入港）、變數命名微小差異或排版微瑕（例如 `institutional-target` 內 `midTarget` 處的冗餘三元運算式 `maxMatch ? midMatch[1] : midMatch[1]`），一律列為 P3 工單衛生觀察項，嚴禁預判為 `[FAIL]`。
+> ② **非失真安全港**：輔助性讓步延遲未列入主矩陣者（惟代碼本體欠缺必要讓步導致死循環者不適用安全港）、反向驗證清單標記 `[N/A]` 且附合理無涉自述者（惟不可豁免門禁之最後驗證依據不得入港）、變數命名微小差異或既有 P3 衛生觀察項（如 `institutional-target` 內 `midTarget` 處的冗餘三元運算式 `maxMatch ? midMatch[1] : midMatch[1]`、部分唯讀資料物件內的資訊性未消費欄位），一律列為 P3 工單衛生觀察項，嚴禁預判為 `[FAIL]`。
 
 ---
 
 ### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
 QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將發現之風險附 4 要素記錄於【3.3.1】：
-* **0.1 【外部請求參數編碼、DOMParser 隔離與注入風險排查】**：檢查 `postMopsFormHtml`、`fetchFinMindDataset`、`fetchMarketOpenApi` 與 `syncGoogleSheetLists` 是否存在硬編碼測試股號、參數拼接前綴或未過濾之 `innerHTML` 注入；確認 MOPS HTML 僅在記憶體內透過 `DOMParser` 解析而未插入主頁面 DOM；檢查所有 DOM 插值是否經 `escapeHtml` 消毒及 `MODULE_KEY_REGEX` 白名單驗證。
-* **0.2 【字串、正則邊界吞噬與換行存活性排查】**：全面複掃所有正則表達式（含 `FINANCIAL_INDUSTRY_REGEX`、`MAJOR_ALERT_REGEX`、`parseOpenApiDateToYmd`、`parseMopsCashFlowHtml`、`parseMopsLeaseLiabHtml`、`parseMopsMajorEventsHtml`、`parseTwsePenaltyList` 及既有 `trading-fee` / `institutional-target` / `flattenTableGrid`），核實無 `.*`/`.*?` 搭配 `s` (`dotAll`) 旗標、無裸露 `\s*`/`\s+` 清洗、無空交替分支 `/(?:|A)/`；並執行**換行存活性驗證**：對重訊主旨清單、FinMind 補件段落與設定匯入區送入多段落真實樣本（含 LF `\n` 與 CRLF `\r\n`），驗證輸出總換行數落入預期區間，無全文壓扁為單行之現象。
-* **0.3 【資源競爭、定時器清理與記憶體配額排查】**：檢查 `marketMetaInFlight` 併發請求去重是否確實透過 `.finally(() => marketMetaInFlight.delete(cacheKey))` 釋放；檢查 `marketMetaCache` 是否嚴格留存記憶體 `Map` 而未寫入 `sessionStorage`；檢查 `batchMonitorTimer` 1000ms 輪詢是否嚴守 `FIX-05` 唯讀規則與 `15000ms` FinMind 等待上限；檢查 `singleScrapePoller` 與 `activeBatchRunId` / `activeStandaloneFmRunId` 防重入隔離。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：依 QP-08 舉證責任（JS 正則字面量 `\n` 屬合法轉義序列，嚴禁誤判），獨立複查 `setupNetworkInterceptor` IIFE 與 `initMainApp` 頂層作用域載入前 50ms 是否存在未防護屬性存取、死區或未捕獲例外；核查 `GM_registerMenuCommand` 重置面板命令及 `DOMContentLoaded` 掛載是否無條件存活；複查 K 線日期轉字串防禦與熱鍵型別守衛 (`HF-395-03`)。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查腳本持久化儲存（`GM_setValue` / `GM_getValue` 與 `sessionStorage` `cm_fm_cache_*`）於瀏覽器 DevTools 預設 Page Context 與 Tampermonkey 擴充套件沙盒 Context 下之可執行性，驗證雙層容錯與 Context 切換指引之可行性（對應 `TC-REG-06`）。
+* **0.1 【外部請求參數編碼、DOMParser 隔離與注入風險排查】**：檢查 `postMopsFormHtml`、`fetchFinMindDataset`、`fetchMarketOpenApi`、`syncGoogleSheetLists` 與 `startQuickKlineScrape` 傳入之 URL/表單參數是否存在硬編碼或未過濾之 `innerHTML` 注入；確認所有新增按鈕文字與 DOM 插值符合安全規範。
+* **0.2 【字串、正則邊界吞噬與換行存活性排查】**：複掃 `MODULE_REGISTRY.profile` 新增之 `/[\u00A0\t\r\n ]+/g` 與 `/[\r\n\t\u00A0]+/g` 接續 `/[^\S\r\n]+/g`，以及既有一切清洗正則，核實無 `.*`/`.*?` 搭配 `s` (`dotAll`) 旗標、無裸露 `\s*`/`\s+`、無空交替分支 `/(?:|A)/`；並執行**換行存活性驗證**：對多段落 `.profile__itemContent`、MOPS 重訊與 FinMind 補件多行文本樣本（含 LF `\n` 與 CRLF `\r\n`）驗證輸出換行數保留於預期區間，無全文壓扁單行風險。
+* **0.3 【資源競爭、定時器清理與互斥狀態鎖排查】**：檢查 `isQuickKlineRunning`、`activeQuickKlineRunId`、`isStandaloneFinMindRunning`、`activeBatchRunId`、`isFinMindSingleBtnRunning` 與 `activeStandaloneFmRunId` 三條執行鏈之鎖定與解鎖閉環（包含正常結算、180s 超時、指紋不符早退、`updateVisibility` 輪詢重刷），確保無永鎖死鎖或交叉誤解鎖；檢查 `marketMetaInFlight` 釋放與 `marketMetaCache` 記憶體隔離。
+* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：依 QP-08 舉證責任（JS 正則字面量 `\n` 屬合法轉義序列，嚴禁誤判），複查 `setupNetworkInterceptor` IIFE 與 `initMainApp` 頂層作用域載入前 50ms 是否存在未防護存取或死區；核查 `GM_registerMenuCommand` 與 `DOMContentLoaded` 入口存活。
+* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查 `GM_getValue` / `GM_setValue` 與 `sessionStorage` `cm_fm_cache_*` 於瀏覽器預設 Page Context 與 Tampermonkey 擴充套件沙盒 Context 下之執行可行性與雙層降級策略，確保無單向環境失效。
 
 ---
 
@@ -111,26 +111,29 @@ QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將�
 
 *(註：載入崩潰 Zero-Meltdown 違規於任何環境恒不得列為豁免；目標情境之資料實質損壞恒為 P0 缺陷。)*
 
-1. **銀行監理三大指標 (`BIS`、`NPL`、備抵呆帳覆蓋率) `[UNVERIFIED_NEED_PROBE]`**
-   * **對稱合法面**：目標個股一般財報補件於背景正常執行；非目標之銀行局 PDF/XLS 二進位監理比率經 `v3.9.6` 明確排除自動爬蟲，維持人工／AI 聯網補件，金融業僅遮罩不適用之 `流動比率`／`速動比率`。
+1. **即時五檔 `#cm-btn-realtime-single` 子頁籤原地限制**
+   * **對稱合法面**：個股即時走勢主頁籤（無 `?s=`）點擊 `#cm-btn-realtime-single` 直接原地擷取即時報價與五檔明細；非個股頁或位於 `?s=...` 子頁籤（`.immediate__data` 未掛載）時刻意阻斷並提示切回主頁籤或改用自動彙整，防止誤回傳 `EMPTY_DATA_FAIL`。
    * **不可豁免鐵律自查**：無衝突。
-2. **歷史年度未重查 MOPS 時之現流表 `ΔDebt` 交叉防呆邊界**
-   * **對稱合法面**：對最新 2 季（`Q_latest`、`Q_prev`）透過 `ajax_t164sb05` 補全實測借款淨額與現增；更早歷史季度為防觸發 MOPS 限流不發起 POST，僅於 FinMind 缺舉借項且為負數時加註資負表 `ΔDebt` 交叉防呆提示，不捏造數值。
+2. **大盤首頁 `/forum/market` 單頁抓取範圍限制**
+   * **對稱合法面**：停留於 `/forum/market`（無 `?s=`）時 `getCurrentPageModule` 固定映射 `"market_kline"` 並保留單抓按鈕；僅於頁面已攔截到大盤 K 線快取時輸出雷達摘要，不包含非 K 線之額外大盤即時報價 DOM 爬蟲。
    * **不可豁免鐵律自查**：無衝突。
-3. **`revenue-source` 部門營收表 Q4 `"-"` 原樣保留**
-   * **對稱合法面**：非空白表格保留 CMoney 原生 `"-"` 儲存格並在末尾加註 Q4 缺漏與反推說明（全空表仍依 `EMPTY_DATA_FAIL` 折疊）；嚴禁前端擅自推算篡改原表。
+3. **銀行監理三大指標 (`BIS`、`NPL`、備抵呆帳覆蓋率) `[UNVERIFIED_NEED_PROBE]`**
+   * **對稱合法面**：一般個股財報與重訊於背景正常補全；銀行局 PDF/XLS 二進位監理比率維持排除自動爬蟲，僅於金融保險業遮罩 `流動比率`／`速動比率`。
    * **不可豁免鐵律自查**：無衝突。
-4. **MOPS 與 TWSE/TPEx OpenAPI 非阻塞單支降級**
-   * **對稱合法面**：單支 MOPS (`10000ms`) 或 OpenAPI (`10000ms`) 逾時或失敗時，僅於對應衍生區塊（重訊／租賃負債／股數）顯示降級或 `"-"`，絕不連坐導致 FinMind 核心 5 表或 CMoney 主體資料失敗。
+4. **歷史年度未重查 MOPS 時之現流表 `ΔDebt` 交叉防呆邊界**
+   * **對稱合法面**：最新 2 季透過 `ajax_t164sb05` 補齊實測借款淨額與現增；更早歷史季度不發起 MOPS POST，僅於 FinMind 缺舉借項且為負值時加註 `ΔDebt` 防呆提示。
    * **不可豁免鐵律自查**：無衝突。
-5. **ETF 情境、TDR 與大盤/自選股路徑對 FinMind 補件與自動路由之排除**
-   * **對稱合法面**：個股情境（非 `00` 開頭且非分類 `2`）正常執行 FinMind/MOPS 補件與單抓；ETF 情境、`00` 開頭標的及 `/watchlist`、`/market` 路徑依守衛直接排除或攔截中斷。
+5. **`revenue-source` 部門營收表 Q4 `"-"` 原樣保留**
+   * **對稱合法面**：非空表保留原生 `"-"` 並加註 Q4 反推提示；全空表仍回傳 `EMPTY_DATA_FAIL`。
    * **不可豁免鐵律自查**：無衝突。
-6. **冷門股與 ETF 法人目標價無覆蓋報告豁免 (`institutional-target`)**
-   * **對稱合法面**：所有一般空表折疊回傳 `EMPTY_DATA_FAIL`；唯 `institutional-target` 於無關鍵字且無表格或無摘要時回傳 `(該標的尚無法人券商目標價報告或覆蓋)`（`targetTable` 存在但全為空骨架仍回傳 `EMPTY_DATA_FAIL`）。
+6. **MOPS 與 TWSE/TPEx OpenAPI 非阻塞單支降級**
+   * **對稱合法面**：單支外部端點逾時 (`10000ms`) 僅局部降級該衍生欄位，絕不連坐 FinMind 核心 5 表與 CMoney 主體資料複製；主分頁等待 `fmState` 上限為 `15000ms`。
    * **不可豁免鐵律自查**：無衝突。
-7. **契約 A～E 範圍排除聲明**
-   * **對稱合法面**：`v3.9.6` 聚焦實作已交付之契約 F～J 全部需求；未納入本次工作包之前期傳聞需求（契約 A～E）刻意排除於本版外，不視為缺漏。
+7. **ETF 情境、TDR 與大盤/自選股路徑對 FinMind 補件與自動路由之排除**
+   * **對稱合法面**：個股情境正常啟用 FinMind 補件與單抓；ETF、`00` 開頭標的及 `/watchlist`、`/market` 路徑依守衛排除。
+   * **不可豁免鐵律自查**：無衝突。
+8. **冷門股與 ETF 法人目標價無覆蓋報告豁免 (`institutional-target`)**
+   * **對稱合法面**：一般空表統一折疊回傳 `EMPTY_DATA_FAIL`；唯 `institutional-target` 無覆蓋報告分支維持輸出 `(該標的尚無法人券商目標價報告或覆蓋)`（`targetTable` 存在但全空骨架仍回傳 `EMPTY_DATA_FAIL`）。
    * **不可豁免鐵律自查**：無衝突。
 
 ---
@@ -143,63 +146,58 @@ QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將�
 
 | 編號 | 測試名稱 | 測試情境與前置輸入 | 白箱推演 / 測試步驟 | 預期結果 (四態收斂基準) | 代碼 AST 語意錨點 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TC-NEW-01** | 頭部版本宣告、`@connect` 白名單與面板標題 | 腳本 Metadata 與 UI 主標題區 | 1. 檢查檔案頭部前 10 行內 `@version` 與 `@connect` 宣告；<br>2. 檢查 `createUI` 面板標題字面量。 | `@version` 為 `3.9.6`；`@connect` 含 `mopsov.twse.com.tw`、`openapi.twse.com.tw`、`www.tpex.org.tw`；面板標題為 `數據助手 v3.9.6`。 | Metadata 區 緊鄰 `@connect` 處；`createUI` 內 緊鄰 `id="cm-panel-head"` 處 |
-| **TC-NEW-02** | 契約 F：報告結尾股號識別確認行 | `stockId = "2812"`，分別測試有 `stockName` (`"台中銀"`) 與無名稱 (`""`) 兩種情境 | 檢查 `formatFinMindSection` 末段組裝邏輯及 `startRelayBatchScrape` / `#cm-btn-finmind-single` 傳入 `stockNameSnapshot` 之呼叫點。 | 有名稱時末行輸出 `【2812 台中銀 | 以上為全數據結尾】`；無名稱時降級輸出 `【2812 | 以上為 FinMind MOPS 全數據結尾】`。 | `formatFinMindSection` 內 緊鄰 `// 契約 F：結尾識別確認行` 處 |
-| **TC-NEW-03** | 契約 G (`BN-DATA-01`)：MOPS `ajax_t164sb05` 單季拆算與防跨欄穿透 | 模擬 `5457` (`2026/Q1`) 與 Q2/Q3/Q4 比較表 HTML（含當期空白/`"-"` 而比較期或 `%` 欄有值） | 1. 檢查 `fetchAllFinMindData` 發起 `ajax_t164sb05` 條件（最多 2 季：`q0` 與同年度 `q1` 或 `Q4`）；<br>2. 檢查 `resolveMopsCurrentColIdx` 與 `parseMopsCashFlowHtml` 單格取讀；<br>3. 檢查 `applySignRule` 與 Q2–Q1 減法拆算。 | 鎖定 `thead` 本期金額欄 `cells[curColIdx]`，本期空白/`"-"` 時回傳 `null` 不向右誤讀比較期；Q1 直接取 YTD、Q2~Q4 減前季得單季並標記 `(MOPS實測)`。 | `resolveMopsCurrentColIdx`、`parseMopsCashFlowHtml` 內 緊鄰 `curColIdx` 處；`fetchAllFinMindData` 內 緊鄰 `mopsTasks.push` 處 |
-| **TC-NEW-04** | 契約 G (`BN-DATA-01`)：現增備援推算與有息負債 `ΔDebt` / `CFF` 防呆 | 1. FinMind `capInc === null` 且 `TaiwanStockDividend` 含 `TotalNumberOfCashCapitalIncrease = 22000000`, `CashIncreaseSubscriptionpRrice = 33`；<br>2. FinMind 缺舉借項且 `debtNet < 0` 並有 `deltaDebt` | 1. 推演現增備援換算與季度歸屬；<br>2. 推演 `normalizeBalanceSheet` 有息負債 5 科目合計與連續季 `deltaDebt`；<br>3. 推演 `q.debtNote` 與 `cffCheckWarning` 觸發條件。 | 現增備援算得 `726000` 仟元並輸出 `(推算)`；未經 MOPS 補齊之單邊負向借款列附加 `(FinMind缺舉借項，資負表有息負債淨變動=...)`；MOPS 補齊季 `CFF` 勾稽差額逾 `max(1000, 10%|CFF|)` 時加註提醒。 | `normalizeBalanceSheet` 內 緊鄰 `totalInterestDebt` 處；`fetchAllFinMindData` 內 緊鄰 `TotalNumberOfCashCapitalIncrease` 處 |
-| **TC-NEW-05** | 契約 H (`BN-DATA-02`)：6 年窗口與 5 年年度彙總簡表 | FinMind 回傳 2020～2026 共 27 季，且當年度 (`2026`) 僅有 Q1~Q3（未滿 4 季） | 檢查 `start6Y` 查詢窗口、`buildAnnualSummary` 年度過濾、4 季完整度檢查、`annualCfMap` Q4 YTD 讀取與現金股利總額（實測優先、股數推估次之）。 | 查詢窗口為 `${currentYear - 6}-01-01`；簡表排除未滿 4 季之進行中當年，輸出最近 5 個完整年度；金融業年度營收顯示 `(淨收益口徑)`；推估股利總額標註 `(推估)`。 | `buildAnnualSummary` 內 緊鄰 `candidateYears` 處；`fetchAllFinMindData` 內 緊鄰 `start6Y` 處 |
-| **TC-NEW-06** | 契約 H (`BN-DATA-02`)：TWSE/TPEx 股本鍵名、MOPS 租賃負債與 `OtherReceivable` | 1. TPEx `mopsfin_t187ap03_O` 含 `IssueShares` 與 `PreferredStock.shares`；<br>2. TWSE `t187ap03_L` 含 `已發行普通股數或TDR原股發行股數`；<br>3. `ajax_t164sb03` 含 `租賃負債－流動/非流動` | 1. 檢查 `parseTwseCompanyMap`、`parseTpexCompanyMap` 鍵名映射與 `/1000` 換算；<br>2. 檢查 `parseMopsLeaseLiabHtml` 鎖定 `curColIdx` 加總流動與非流動租賃負債；<br>3. 檢查 `normalizeBalanceSheet` `otherReceivable` 與 `formatFinMindSection` 輸出欄位。 | TPEx 優先讀取 `IssueShares` 與 `PreferredStock.shares`；MOPS `ajax_t164sb03` 僅取本期欄合計租賃負債；資負表輸出 `股本與租賃摘要` 行與 `其他應收款` 欄。 | `parseTpexCompanyMap` 內 緊鄰 `IssueShares` 處；`parseMopsLeaseLiabHtml` 內 緊鄰 `leaseNonCur` 處 |
-| **TC-NEW-07** | 契約 I (`BN-DATA-03`)：`normalizeDividend` 過濾 0 元純現增／預告列 | 輸入 `5457` 列 `{ year: "不適用", date: "2026-01-23", CashEarningsDistribution: 0, TotalNumberOfCashCapitalIncrease: 22000000 }` 及歷史正常 0 元年度列 `{ year: "2024", CashEarningsDistribution: 0 }` | 逐條件推演 `normalizeDividend` 前置過濾判斷式。 | `year === "不適用"`／空值／`"-"` 且配息加總 `=== 0` 時直接 `return` 跳過（不產出假 `2026年度`）；未來年度無日期之全 `0` 空列跳過；正常歷史 `0` 元年度完整保留。 | `normalizeDividend` 內 緊鄰 `isEmptyOrNaYear` 處 |
-| **TC-NEW-08** | 契約 I (`BN-DATA-03`)：`X / Z / Y` 股利摘要計算與輸出 | 1. 有 `marketMeta.listingDate`（如 `"20060410"` 或 6/7 碼民國日）；<br>2. 無 OpenAPI 但有 `profile` `掛牌年數`；<br>3. 最新年度股利為 `0`（如 `6443`） | 推演 `computeListingYears`、`dividendMeta.consecutiveYearsX`、`totalCountZ` 及 `extractListingYearsFromProfileLines` 回退鏈。 | 最新年度為 `0` 時 `X = 0`；中間 `0` 元年度計入 `Z` 並於遇 `0` 處終止 `X`；`Y` 缺失時回退 `profile` 掛牌年數或 `"未知"`；於 `[MOPS 股利政策與公積配息判定]` 下方固定輸出 `X/Z/Y` 摘要行。 | `fetchAllFinMindData` 內 緊鄰 `consecutiveYearsX` 處；`formatFinMindSection` 內 緊鄰 `掛牌年資 Y＝` 處 |
-| **TC-NEW-09** | 契約 I (`BN-DATA-03`)：`runDualSourceValidation` LTM 近 4 季擴展校驗 | CMoney `income-statement` 與 `cash-flow` 含 8 季，且第 3 共同季（如 `2025/Q2`）OCF 誤差超過 2% 且大於 5 仟元 | 推演錨點 1（損益）與錨點 3（現流）之 `commonKeys.slice(0, 4)` 迴圈邏輯與 `anomalies` / `passedItems` 生成。 | 損益與現流皆逐季檢查最近 4 個共同期；第 3 共同季異常立即觸發 `🚨` 警告；資負與股利維持核對最新期；現流仍嚴格以 `!h.includes('自由')` 排除自由現金流。 | `runDualSourceValidation` 內 緊鄰 `commonKeys.slice(0, 4)` 處 |
-| **TC-NEW-10** | 契約 J (`BN-DATA-04`)：營收組成 Q4 註記與金融保險業比率遮罩 | 1. `revenue-source` 表頭含 `Q4` 且整欄皆 `"-"` 或資料格 `"-"` 佔比 `> 50%`；<br>2. `financial-ratio` 為金融業（`industryCode === "17"`、名稱含金融/銀行/保險/金控或 `isFinancialFormat`） | 推演 `MODULE_REGISTRY['revenue-source']`、`MODULE_REGISTRY['financial-ratio']` 與批次組裝 `applyFinancialRatioMaskToLines`。 | `revenue-source` 保留原始 `"-"` 並於表末加註 Q4 反推提示／缺漏警示；金融業單頁或批次組裝皆將 `流動比率`、`速動比率` 替換為 `"- (金融業不適用)"`。 | `MODULE_REGISTRY['revenue-source']` 內 緊鄰 `hasQ4AllDash` 處；`applyFinancialRatioMaskToLines` |
-| **TC-NEW-11** | 契約 J (`BN-DATA-04`)：近 3 個月 MOPS 重訊＋裁罰＋EPS 提示與換行存活性 | 1. 含 `ajax_t05st01` 3 個月、`t187ap22_L` (`股票代號`, `發函日期`)、`t187ap04_L`、`mopsfin_t187ap04_O` 多條重訊（含 `搜索`、`處分`、`停工`）；<br>2. 送入多段 LF/CRLF 樣本驗證單行清洗正則 | 1. 推演近 3 個月計算、去重排序、上限 15 筆與 `⚠️` 高亮；<br>2. 檢查 `hasRecentShareChange`；<br>3. 白箱檢驗 `parseMopsMajorEventsHtml` / `parseTwsePenaltyList` 正則對多段換行樣本的處理是否保持換行不被吞噬。 | 命中有關關鍵字者列首加 `⚠️ `；無 `dotAll` 跨行吞噬，重訊多列換行與段落結構完整保留（換行數符合預期區間）；近 1 年股本變動者輸出 EPS 口徑提示。 | `fetchRecentMajorEvents`、`parseTwsePenaltyList` 內 緊鄰 `股票代號` 處；`MAJOR_ALERT_REGEX` |
+| **TC-NEW-01** | 版本宣告、快取版本與面板主標題 | 腳本 Metadata、`FM_CACHE_VERSION` 與 UI 主標題區 | 1. 檢查頭部前 10 行內 `@version` 與 `@connect`；<br>2. 檢查 `FM_CACHE_VERSION` 常數與 `createUI` 面板標題。 | `@version` 為 `3.9.7`；`@connect` 含 7 個白名單網域；`FM_CACHE_VERSION` 為 `'3.9.7'`；面板標題為 `數據助手 v3.9.7`。 | Metadata 區 緊鄰 `@version` 處；`initMainApp` 內 緊鄰 `FM_CACHE_VERSION` 處；`createUI` 內 緊鄰 `id="cm-panel-head"` 處 |
+| **TC-NEW-02** | 契約 A：`profile` 優先擷取 `.profile__itemContent` 與別名容錯 | `00945B` ETF 頁面含 `.profile__itemTitle` (夾帶換行與說明圖示) 及 `.profile__itemContent` (`"123.45"`)，或標題為 `規模(億)`/`資產規模` | 1. 檢查 `MODULE_REGISTRY.profile.delay`；<br>2. 推演有 `.profile__itemContent` 與無 `.profile__itemContent` 兩種 DOM 結構之提取；<br>3. 推演 ETF `etfScale` 別名檢查與換行清洗正則。 | `delay` 為 `800`；優先取 `.profile__itemContent` 並以單行正則清除多餘空白換行；`規模(億)`/`資產規模` 正確映射至 `資產規模(億)` 且不誤判 `EMPTY_DATA_FAIL`；多行結構外部輸出換行無被壓扁。 | `MODULE_REGISTRY.profile` 內 緊鄰 `const contentEl =` 與 `etfScale` 處 |
+| **TC-NEW-03** | 契約 B：`/forum/market` 無參數首頁單頁路由 | URL 分別為 `/forum/market`（無 `?s=`）、`/forum/market?s=technical-analysis` 與 `/forum/market?s=other` | 1. 推演 `getCurrentPageModule` 回傳值；<br>2. 推演 `updateVisibility` 對 `#cm-single-wrapper` 與 `#cm-btn-single-exec` 之控制。 | `/forum/market` 與 `/forum/market?s=technical-analysis` 皆回傳 `"market_kline"`，單頁按鈕顯示且文案為 `🎯 抓取單頁：大盤 K 線`；其餘未知參數不誤觸發。 | `getCurrentPageModule` 內 緊鄰 `path.includes('/market')` 處 |
+| **TC-NEW-04** | 契約 C：技術分析雙 `[⚡單抓]` UI 與 `centerW` 高字級拓寬 | 設定 `font_offset` 為 `0`、`4`、`8` 檢視 `#acc-tech` | 1. 檢查 `getDynamicUIParams().centerW` 計算公式；<br>2. 檢查 `#cm-btn-kline-single` 與 `#cm-btn-market-kline-single` 元素結構、flex 不折行設定及排列順序。 | `centerW` 為 `480 + (off * 20)`（`off=8` 得 `640px`）；操作列為 `[⚡單抓]` ➔ `[週K/月K/日K]` ➔ `[筆數]` ➔ `筆`，`flex-wrap: nowrap`，`flex-shrink: 0`。 | `getDynamicUIParams` 內 緊鄰 `centerW:` 處；`createUI` 內 緊鄰 `cm-btn-kline-single` 處 |
+| **TC-NEW-05** | 契約 C：`startQuickKlineScrape` 單抓執行流與互斥鎖 | 1. 在 `/stock/2330` 點擊 `#cm-btn-kline-single`；<br>2. 在 `/watchlist` 分別點擊 `#cm-btn-kline-single` 與 `#cm-btn-market-kline-single`；<br>3. 執行中重複點擊或觸發 `updateVisibility` | 追蹤 `startQuickKlineScrape` 入口守衛、Worker 快照建置、1000ms 唯讀輪詢、完成後剪貼簿寫入與 `cm_batch_task` 清理；檢查與 `startRelayBatchScrape`、FinMind 單抓之互斥關係。 | 非個股頁點 `#cm-btn-kline-single` 提示錯誤返回；`#cm-btn-market-kline-single` 於任何已匹配頁面可啟動（`stockId: "TAIEX"`）；Worker 任務不寫 `lastProgressTime`，完賽清 `cm_batch_task` 為 `null`；與批次按鈕互鎖且不干擾 `#cm-btn-finmind-single`。 | `startQuickKlineScrape` 全函式與 `updateVisibility` 內 緊鄰 `isAnyBatchOrQuickRunning` 處 |
+| **TC-NEW-06** | 契約 D：即時五檔通欄 `#cm-btn-realtime-single` 單抓與守衛 | 分別於 `/watchlist`、`/stock/2330?s=dividend`、`/stock/2330`（無 `?s=`）點擊 `#cm-btn-realtime-single` | 檢查 `.cm-grid-full` 容器排版、按鈕點擊守衛條件及成功時調用路徑。 | 非 `/stock/` 頁提示不支援；帶 `?s=` 子頁籤提示切回即時走勢主頁籤；主頁籤無 `?s=` 直接呼叫 `executeSinglePageScrape('realtime')` 原地抓取，不寫 `cm_batch_task` 亦不開 Worker。 | `createUI` 內 緊鄰 `cm-btn-realtime-single` 處 |
 
 #### 🔄 維度二：關鍵防禦機制實體存活審查 (AST Defense Invariant Audit) (TC-REG-xx)
 
 | 編號 | 測試名稱 | 測試情境與前置輸入 | 白箱推演 / 測試步驟 | 預期結果 (四態收斂基準) | 代碼 AST 語意錨點 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TC-REG-01** | XHR/Fetch 雙軌攔截與副圖表隔離 | 同頁依序載入 K 線主圖 API 與副圖指標 API，或請求中途取消 | 檢查 `setupNetworkInterceptor` 之 `isValidKlineHeaders`、`processInterceptedData` 與 Fetch `clone.text().then(...).catch(() => {})`。 | 非同時含 `"日期"` 與 `"收盤"`/`"開盤"` 之回應被忽略；Fetch 異常靜默捕獲無未處理 Rejection。 | `setupNetworkInterceptor` 內 緊鄰 `isValidKlineHeaders` 處 |
-| **TC-REG-02** | 接力引擎 `FIX-05` 唯讀輪詢、`OBS-P3-01` 與 `15000ms` 等待閘門 | 雙引擎平行執行且 Worker 率先完賽、MOPS/FinMind 尚未回傳 | 檢查 `startRelayBatchScrape` 之 `cm_batch_task` 寫入鍵名、輪詢早退條件與 `15000ms` 閘門及 `checkAndExecuteWorkerTask` 單次原子寫回。 | `cm_batch_task` 不含 `lastProgressTime`；輪詢期間不回寫 Storage；Worker 完賽時若 `fmState` 未就緒則等待至多 `15000ms`，超時降級後仍複製 CMoney 結果。 | `startRelayBatchScrape` 內 緊鄰 `Date.now() - fmState.startedAt < 15000` 處 |
-| **TC-REG-03** | `#cm-btn-finmind-single` 與批次狀態解耦 | 在 `#cm-btn-finmind-single` 請求進行中觸發 DOM 變動觀察 (`updateVisibility`) | 檢驗 `isFinMindSingleBtnRunning`、`activeStandaloneFmRunId` 與 `isStandaloneFinMindRunning`、`activeBatchRunId` 之讀寫分離。 | `updateVisibility` 僅參考 `isStandaloneFinMindRunning` 控制批次鈕，兩組按鈕互斥旗標與執行指紋完全獨立，互不解鎖或覆寫。 | `initMainApp` 內 緊鄰 `isFinMindSingleBtnRunning` 處；`createUI` 內 緊鄰 `fmSingleBtn.onclick` 處 |
-| **TC-REG-04** | 銀行業損益識別與合約負債嚴格匹配 | 1. 銀行股無 `Revenue` 僅有 `NetInterestIncome`；<br>2. 製造業無 `ContractLiabilities` 僅有 `OtherCurrentLiabilities` | 檢查 `normalizeFinStatements`、`normalizeBalanceSheet` 及 `runDualSourceValidation`。 | 銀行股 `revenue` 維持 `null` 且標記 `isFinancialFormat`，雙源僅核對稅後淨利；`contractLiab` 嚴格僅匹配 `ContractLiabilities`/`合約負債`，不跨科目冒充。 | `normalizeFinStatements` 內 緊鄰 `isFinancialFormat` 處；`normalizeBalanceSheet` 內 緊鄰 `ContractLiabilities` 處 |
-| **TC-REG-05** | CSS Specificity Guard 與 K 線按鈕無滾輪契約 | 面板字體縮放切換（預設／放大／最大）、左右抽屜展開與高字級捲動舞台 | 檢查 `injectStyles` `!important` 使用範圍、`.cm-conf-input` 相對寬度、`selectMaxW` 計算及 K 線按鈕監聽事件。 | `!important` 僅用於既定控制項防萎縮與 `.cm-liberator-active`/`.cc-center-stage` `max-height`，未鎖死使用者動態屬性；K 線按鈕僅綁定 `click` 與 `contextmenu` (`preventDefault`)，無 `wheel`。 | `injectStyles` 內 緊鄰 `selectMaxW` 處；`createUI` 內 緊鄰 `cfg-prof-stock-ktype` 處 |
-| **TC-REG-06** | `QP-Track1-DualLayer-Rescue` 雙層脫困與空表守衛驗證 | 1. 雙 Context 執行救援與清除 `cm_fm_cache_*`；<br>2. 一般空表與未覆蓋 `institutional-target` | 1. 確認各模組 `EMPTY_DATA_FAIL` 與 `institutional-target` 豁免分支；<br>2. 驗證雙環境 Console 脫困流程移入 3.2.1 實機測試 (`MV-06`)。 | 一般空表統一折疊為 `【抓取失敗】`；`institutional-target` 未覆蓋分支維持優雅降級；雙層脫困實機指引納管於 6-B/MV-06。 | `MODULE_REGISTRY` 內 緊鄰 `EMPTY_DATA_FAIL` 處 |
+| **TC-REG-01** | `v3.9.6` MOPS 現流/租賃單欄鎖定與 OpenAPI 鍵名防迴歸 | MOPS 比較表本期空白而比較期有值；TPEx 含 `IssueShares`/`PreferredStock.shares`；TWSE 裁罰含 `股票代號`/`發函日期` | 複查 `resolveMopsCurrentColIdx`、`parseMopsCashFlowHtml`、`parseMopsLeaseLiabHtml`、`parseTpexCompanyMap`、`parseTwsePenaltyList`。 | 本期欄位 `cells[curColIdx]` 空白時回傳 `null` 不跨欄穿透；TPEx 優先取 `IssueShares`/`PreferredStock.shares`；TWSE 裁罰優先取 `股票代號`/`發函日期`。 | `resolveMopsCurrentColIdx`、`parseTpexCompanyMap`、`parseTwsePenaltyList` |
+| **TC-REG-02** | `v3.9.6` 5 年簡表、LTM 4 季雙源校驗、0 元現增過濾與 `X/Z/Y` | `5457` `不適用` 現增列、`6443` 最新 0 元股利、近 4 季共同期與 `2812` 結尾識別行 | 複查 `buildAnnualSummary`、`normalizeDividend`、`runDualSourceValidation`、`formatFinMindSection` 末行及 `applyFinancialRatioMaskToLines`。 | `normalizeDividend` 不誤產假 `2026年度`；雙源校驗涵蓋近 4 季共同期；金融業遮罩流動/速動比率；末行輸出含股號與名稱識別行。 | `buildAnnualSummary`、`normalizeDividend`、`runDualSourceValidation`、`formatFinMindSection` |
+| **TC-REG-03** | XHR/Fetch 雙軌攔截與 `isValidKlineHeaders` 副圖表隔離 | 同頁依序載入 K 線主圖 API 與副圖指標 API，或請求中途取消 | 檢查 `setupNetworkInterceptor` 之 `isValidKlineHeaders`、`processInterceptedData` 與 Fetch `.catch(() => {})`。 | 非同時含 `"日期"` 與 `"收盤"`/`"開盤"` 之回應被忽略；Fetch 異常靜默捕獲無未處理 Rejection。 | `setupNetworkInterceptor` 內 緊鄰 `isValidKlineHeaders` 處 |
+| **TC-REG-04** | 接力引擎 `FIX-05` 唯讀輪詢、`OBS-P3-01` 與 FinMind 單抓解耦 | 雙引擎平行執行且 `fmState` 尚未完成；同時獨立測試 `#cm-btn-finmind-single` | 檢查 `startRelayBatchScrape` 之 `15000ms` 閘門、無 `lastProgressTime` 寫入及 `isFinMindSingleBtnRunning` 隔離。 | 主輪詢不回寫 Storage；等待 FinMind 上限 `15000ms`；`#cm-btn-finmind-single` 旗標與批次及快抓流程 100% 獨立。 | `startRelayBatchScrape` 內 緊鄰 `15000` 處；`createUI` 內 緊鄰 `isFinMindSingleBtnRunning` 處 |
+| **TC-REG-05** | CSS Specificity Guard 與 K 線按鈕無滾輪契約 | 高字級 (`font_offset = 8`) 與預設字級 (`font_offset = 0`)、按鈕顏色與動態顯隱 | 檢查 `injectStyles` `!important` 使用範圍、`centerW`/`selectMaxW`/`.cm-conf-input` 寬度及 K 線循環鈕監聽器。 | `!important` 未鎖死使用者動態屬性；K 線按鈕僅綁定 `click` 與 `contextmenu` (`preventDefault`)，無 `wheel`。 | `injectStyles` 內 緊鄰 `centerW` 處；`createUI` 內 緊鄰 `cfg-prof-stock-ktype` 處 |
+| **TC-REG-06** | `QP-Track1-DualLayer-Rescue` 雙層脫困與空表守衛 | 頁面預設 Context vs Tampermonkey 擴充套件沙盒 Context 救援；一般空表與未覆蓋 `institutional-target` | 確認各模組 `EMPTY_DATA_FAIL` 與 `institutional-target` 豁免分支；雙環境脫困指令實測登錄於 3.2.1 (`MV-06`)。 | 一般空表統一折疊回傳 `EMPTY_DATA_FAIL`；`institutional-target` 未覆蓋分支維持優雅降級。 | `MODULE_REGISTRY` 內 緊鄰 `EMPTY_DATA_FAIL` 處 |
 
 #### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
 | 編號 | 測試名稱 | 測試情境與前置輸入 | 白箱推演 / 測試步驟 | 預期結果 (四態收斂基準) | 代碼 AST 語意錨點 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TC-RISK-01** | `sessionStorage` 5MB 配額保護與 OpenAPI 併發去重 | 同時間平行觸發 `fetchCompanyMarketMeta` 與 `fetchRecentMajorEvents` | 追蹤 `fetchMarketOpenApi` 之 `marketMetaCache` 與 `marketMetaInFlight` 實作及 `setFinMindCache` 儲存鍵。 | TWSE/TPEx 全市場清單僅存於 `marketMetaCache` (`Map`)，絕不呼叫 `sessionStorage.setItem`；同一 `cacheKey` 併發僅發起 1 次 `GM_xmlhttpRequest`。 | `fetchMarketOpenApi` 內 緊鄰 `marketMetaInFlight` 處 |
-| **TC-RISK-02** | MOPS / OpenAPI 單支逾時或 HTML 異形非阻塞降級 | 模擬 `ajax_t164sb05` 或 `ajax_t05st01` 逾時 (`timeout`)，其餘 FinMind 5 支成功 | 追蹤 `fetchAllFinMindData` 內 `.catch()` 與 `mopsCf0.ok` / `mopsBs0.ok` / `me.mopsTimedOutAll` 分支。 | 不會中斷整個 `fetchAllFinMindData`；FinMind 5 表照常回傳並快取，僅缺失之衍生欄位顯示 `"-"` 或降級訊息。 | `fetchAllFinMindData` 內 緊鄰 `fetchRecentMajorEvents(stockId).catch` 處 |
-| **TC-RISK-03** | `v3.9.5` ➔ `v3.9.6` 快取結構升級版本隔離 | `sessionStorage` 殘留 `v3.9.5` 寫入之 `cm_fm_cache_2330`（無 `cacheVer: '3.9.6'`、無 `annualSummary`） | 推演 `getFinMindCache` 對 `parsed.cacheVer === FM_CACHE_VERSION` 之判斷。 | 舊版快取立即視為 Cache Miss，重新向 FinMind/MOPS 拉取完整 `v3.9.6` 資料並以新 `cacheVer` 覆寫，避免 `annualSummary`/`majorEvents` 缺漏。 | `getFinMindCache` 內 緊鄰 `FM_CACHE_VERSION` 處 |
-| **TC-RISK-04** | `applyJsonData` 非法輸入防禦與雙抽屜 Storage 解耦 | 匯入 `null`、`[]`、異常 `categories`；分別點擊右抽屜儲存與左抽屜儲存 | 檢查 `applyJsonData` 入口守衛、`#cm-cfg-save` 與 `#cm-cfg-save-sys` 寫入鍵清單。 | `applyJsonData` 拒絕非物件/陣列並回傳狀態物件；右抽屜儲存絕不讀寫 `cm_finmind_token` 或左抽屜鍵值。 | `createUI` 內 緊鄰 `const applyJsonData` 與 `cm-cfg-save` 處 |
+| **TC-RISK-01** | 三大背景／Worker 任務互鎖與狀態復原 | 依序測試：① 獨立 FinMind 背景執行時點擊 `#cm-btn-kline-single`；② K 線快抓進行中觸發 `MutationObserver` (`updateVisibility`) | 追蹤 `startRelayBatchScrape`、`startQuickKlineScrape`、`updateVisibility` 內各互斥旗標與按鈕狀態。 | 兩者進行期間均互鎖且 `updateVisibility` 不會提前解鎖按鈕；任務完成或 180s 超時後均能精確釋放鎖並還原文字。 | `startRelayBatchScrape`、`startQuickKlineScrape`、`updateVisibility` |
+| **TC-RISK-02** | `sessionStorage` 配額保護與 `v3.9.7` 快取版本隔離 | `sessionStorage` 殘留 `v3.9.6` 舊快取；平行觸發 OpenAPI 請求 | 檢查 `FM_CACHE_VERSION`、`getFinMindCache` 與 `marketMetaCache`/`marketMetaInFlight`。 | 舊版 `3.9.6` `cm_fm_cache_*` 自動失效重拉並寫入 `'3.9.7'`；全市場 OpenAPI 僅存記憶體不寫入 `sessionStorage`。 | `getFinMindCache`、`fetchMarketOpenApi` |
+| **TC-RISK-03** | MOPS / OpenAPI 單支逾時非阻塞降級 | 模擬 MOPS `ajax_t164sb05` 或 `ajax_t05st01` 逾時 (`10000ms`) | 追蹤 `fetchAllFinMindData` 各分支 `.catch()` 與降級文案輸出。 | 單支逾時不中斷 FinMind 核心 5 表與 CMoney 主體複製，衍生區顯示降級或 `"-"`。 | `fetchAllFinMindData` 內 緊鄰 `fetchRecentMajorEvents` 處 |
+| **TC-RISK-04** | `applyJsonData` 非法輸入與雙抽屜 Storage 解耦 | 匯入 `null`、`[]`、異常 `categories`；點擊右抽屜儲存 | 檢查 `applyJsonData` 入口守衛與 `#cm-cfg-save` 寫入鍵清單。 | `applyJsonData` 安全拒絕非法輸入；右抽屜儲存不覆蓋 `cm_finmind_token` 等左抽屜鍵。 | `createUI` 內 緊鄰 `const applyJsonData` 與 `cm-cfg-save` 處 |
 
 #### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (Static Mock Data-Flow Trace) (TC-DEBT-xx)
 
 | 編號 | 測試名稱 | 測試情境與前置輸入 | 白箱推演 / 測試步驟 | 預期結果 (四態收斂基準) | 代碼 AST 語意錨點 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TC-DEBT-01** | 變數讀寫計數雙向核驗 (無 Write-Only 殭屍變數) | 全碼靜態掃描所有新增與既有變數／快取鍵／Object 屬性 | 核對 `FM_CACHE_VERSION`、`marketMetaCache`、`marketMetaInFlight`、`activeStandaloneFmRunId`、`isFinMindSingleBtnRunning`、`annualSummary`、`balanceSheetMeta`、`dividendMeta`、`majorEvents`、`hasRecentShareChange` 與 `cm_batch_task` 鍵之讀寫雙向性。 | 所有宣告變數與輸出物件鍵皆存在實質讀取點，無任何只寫不讀之 Write-Only 變數（`lastProgressTime` 保持移除）。 | `initMainApp` 全域變數宣告區與 `fetchAllFinMindData` 回傳區 |
-| **TC-DEBT-02** | 全新安裝冷啟動零狀態推演 | `GM_getValue` 皆回傳預設值、`sessionStorage` 全空、`marketMetaCache` 全空 | 追蹤 `initMainApp` 啟動至首次呼叫 `fetchAllFinMindData` 與 `createUI`。 | `CATEGORIES` 深拷貝 `DEFAULT_CATEGORIES`、`safePanelPos` 兜底 `{top:150,left:200}`、`ACC_STATE` 淺拷貝展開；零快取下平行補件不拋錯。 | `initMainApp` 內 緊鄰 `DEFAULT_CATEGORIES` 與 `storedAccState` 處 |
-| **TC-DEBT-03** | 極端殘缺 MOPS / OpenAPI 欄位容錯推演 | MOPS 表格數值為 `(1,234)`、`"-"`、空字串或僅 1 欄；OpenAPI 缺 `上市日期`、`特別股` 為空、熱鍵被污染為數字 `123` | 追蹤 `parseMopsNumericCell`、`parseOpenApiDateToYmd`、`parseTpexCompanyMap`、`setupHotkeySystem`。 | `(1,234)` 正確轉為 `-1234`；空/`"-"` 回傳 `null`；缺 `特別股` 回退 `0`；非字串熱鍵被 `typeof hkString !== 'string'` 安全攔截，全程 0 崩潰。 | `parseMopsNumericCell`、`parseOpenApiDateToYmd`、`setupHotkeySystem` |
+| **TC-DEBT-01** | 變數讀寫計數雙向核驗 (無 Write-Only 殭屍變數) | 全碼靜態掃描新增與既有狀態變數（特別查核 `isQuickKlineRunning`、`activeQuickKlineRunId`） | 核對新增變數之宣告、寫入與讀取點，以及 `cm_batch_task` 鍵名。 | `isQuickKlineRunning` 與 `activeQuickKlineRunId` 均有明確讀寫閉環；無 `lastProgressTime` 寫入殘留。 | `initMainApp` 狀態變數區與 `startQuickKlineScrape` |
+| **TC-DEBT-02** | 全新安裝冷啟動零狀態推演 | `GM_getValue` 皆回傳預設值、`sessionStorage` 與 `marketMetaCache` 全空 | 追蹤 `initMainApp` 至首次渲染 UI。 | `CATEGORIES`、`safePanelPos`、`ACC_STATE` 全部正常自癒兜底，三顆新單抓按鈕初始皆正確掛載且無拋錯。 | `initMainApp` 內 緊鄰 `DEFAULT_CATEGORIES` 與 `createUI` 處 |
+| **TC-DEBT-03** | 極端殘缺 DOM (`profile` / `realtime`) 與 OpenAPI 欄位推演 | `.profile__item` 缺 `.profile__itemContent`、`.stockData__price` 為空、熱鍵為數字 `123` | 追蹤 `MODULE_REGISTRY.profile`、`MODULE_REGISTRY.realtime`、`setupHotkeySystem`。 | 缺 `.profile__itemContent` 時安全回退 `it.innerText` 相減；空表回傳 `EMPTY_DATA_FAIL`；非字串熱鍵遭型別守衛攔截 0 崩潰。 | `MODULE_REGISTRY.profile`、`MODULE_REGISTRY.realtime`、`setupHotkeySystem` |
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
 請 QA 嚴格依照以下結構回傳報告：
-* **3.1 測試環境與涵蓋範圍總覽**（必須確認四項定錨：版本號 `3.9.6`、語系 `JS Userscript`、By-Design 豁免清單 7 項、Profile `Profile-WebScript`，並呈報 Phase 0.1～0.5 排查摘要）。
-* **3.2 四大維度逐項檢驗表格**：每項靜態白箱 TC 必須給予四態終審標籤（`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`，或 `[🟡 未決待處置]`），嚴禁使用舊版懸置標籤。
+* **3.1 測試環境與涵蓋範圍總覽**（必須確認四項定錨：版本號 `3.9.7`、語系 `JS Userscript`、By-Design 豁免清單 8 項、Profile `Profile-WebScript`，並呈報 Phase 0.1～0.5 排查摘要）。
+* **3.2 四大維度逐項檢驗表格**：每項靜態白箱 TC 必須給予四態終審標籤（`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`，或 `[🟡 未決待處置]`）。
 * **3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)**：
 
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | `5457` 現流補全與假 `2026年度` 消除實測 | `fetchAllFinMindData` MOPS `ajax_t164sb05` 與 `normalizeDividend` `isEmptyOrNaYear` 處 | 於 `5457` 頁面執行 `[⚡單抓]` 或批次抓取，貼回 `[MOPS 現金流量表單季拆算與真實FCF]`（確認 `短期借款` 淨額與 `現金增資` 補齊）與 `[MOPS 股利政策]`（確認無 `2026年度 \| 0 \| 0`）實測截圖或輸出片段 | 待回填 |
-| **MV-02** | `4173` 租賃負債、其他應收款與上櫃股本實測 | `parseMopsLeaseLiabHtml`、`parseTpexCompanyMap` `IssueShares` 與 `normalizeBalanceSheet` `otherReceivable` 處 | 於 `4173` 頁面執行抓取，貼回 `股本與租賃摘要` 行（確認普通股數仟股與 `ajax_t164sb03` 租賃負債合計）與 `[MOPS 近5年年度彙總簡表]` 輸出片段 | 待回填 |
-| **MV-03** | `2812` 金融業比率遮罩、淨收益口徑與重訊實測 | `applyFinancialRatioMaskToLines`、`fetchRecentMajorEvents` 與 `formatFinMindSection` 結尾識別行處 | 於 `2812` 執行完整財報掃描批次抓取，確認 `financial-ratio` `流動/速動比率` 顯示 `"- (金融業不適用)"`、`[MOPS 近3個月重大訊息與資本日程]` 含 `⚠️` 關鍵事件、末行顯示 `【2812 台中銀 \| 以上為全數據結尾】` | 待回填 |
-| **MV-04** | `6443` `X=0`、`8433` Q4 註記與 `2812/8433` 4 季雙源校驗實測 | `fetchAllFinMindData` `consecutiveYearsX`、`revenue-source` `hasQ4AllDash` 與 `runDualSourceValidation` `commonKeys.slice(0, 4)` 處 | 分別於 `6443` 與 `8433` 實測，確認 `6443` 顯示 `連續配息 X＝0 年`、`8433?s=revenue-source` 末尾附 Q4 說明，且 4 季校驗能檢出過去第 2～4 季之差異 | 待回填 |
-| **MV-05** | 三檔字體 (`0` / `+2` / `+4`) 與動態樣式級聯實機檢核 | `getDynamicUIParams`、`injectStyles` 與 `createUI` 面板座標／顯隱／按鈕控制項處 | 分別設定 `font_offset = 0, 2, 4` 並觸發顯隱切換與 `#cfg-finmind-token` 👁️ 明碼切換，驗證無切字重疊且行內動態變更即時生效無需重整（貼截圖） | 待回填 |
-| **MV-06** | `QP-Track1-DualLayer-Rescue` 雙環境脫困實測 | 第十三章脫困指南對應 Storage Key (`cm_scrape_categories`, `panel_pos`, `cm_fm_cache_*`) | 於 Chrome DevTools 分別切換至 **(a) 頁面預設 Context** 與 **(b) Tampermonkey 擴充套件沙盒 Context** 執行 `GM_getValue` 探測／重設指令，確認預設 Context 輸出黃字警告而不未捕獲崩潰、擴充套件 Context 成功還原並清除快取 | 待回填 |
+| **MV-01** | 契約 A：`00945B?s=profile` 資產規模提取實測 | `MODULE_REGISTRY.profile` 內 `contentEl` 與 `etfScale` 處 | 於 `00945B?s=profile` 執行單頁或批次抓取，確認 `資產規模(億)` 正確抓出數值（不再輸出 `"-"`） | 待回填 |
+| **MV-02** | 契約 B：`/forum/market` 無參數首頁單頁按鈕實測 | `getCurrentPageModule` 內 `path.includes('/market')` 處 | 直接開啟 `https://www.cmoney.tw/forum/market`（不帶 `?s=`），確認面板底部顯示 `🎯 抓取單頁：大盤 K 線` 且點擊可正常抓取 | 待回填 |
+| **MV-03** | 契約 C & `font_offset = 8` UI 寬度與雙 `[⚡單抓]` 實測 | `getDynamicUIParams` `centerW` 與 `startQuickKlineScrape` 處 | 設 `font_offset = 8` 截圖確認 `#acc-tech` 左起 `[⚡單抓] [週K] [60] 筆` 無遮罩切字；分別點擊個股與大盤 `[⚡單抓]` 確認開 Worker 抓回並複製 | 待回填 |
+| **MV-04** | 契約 D：即時五檔 `#cm-btn-realtime-single` 雙場景實測 | `createUI` 內 `cm-btn-realtime-single` 處 | ① 在個股主頁籤（無 `?s=`）點擊確認 0 跳頁原地複製五檔與內外盤比；② 在 `?s=dividend` 子頁籤點擊確認跳出切回主頁籤提示且不誤報抓取失敗 | 待回填 |
+| **MV-05** | `v3.9.6` 防迴歸實測（`5457`/`4173`/`2812`/`6443`/`8433` 抽測） | `fetchAllFinMindData`、`runDualSourceValidation`、`applyFinancialRatioMaskToLines` 處 | 抽測驗證 `5457` 現流補全、金融股 `2812` 單頁／批次比率遮罩與結尾標記行、及 `8433` Q4 提示維持正常無退化 | 待回填 |
+| **MV-06** | `QP-Track1-DualLayer-Rescue` 雙環境脫困實測 | 第十三章脫困指南對應 Storage Key (`cm_scrape_categories`, `panel_pos`, `cm_fm_cache_*`) | 於 Chrome DevTools 分別切換至 **(a) 頁面預設 Context** 與 **(b) Tampermonkey 擴充套件沙盒 Context** 執行 `GM_getValue` 救援指令，確認無未捕獲異常且還原成功 | 待回填 |
 
 *專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
 
