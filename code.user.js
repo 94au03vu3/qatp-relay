@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         股市爆料同學會-輔助工具
 // @namespace    http://tampermonkey.net/
-// @version      3.9.8
+// @version      3.9.9
 // @description  架構躍進版：智慧零點擊Profile路由、Google試算表雲端同步、雙欄拓寬佈局、失焦複製防禦、批次防踩踏與FinMind/MOPS雙源財報補件校驗
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/watchlist*
@@ -160,7 +160,7 @@ function initMainApp() {
 
     const MODULE_KEY_REGEX = /^[A-Za-z0-9_-]+$/;
     const FM_CACHE_TTL_MS = 30 * 60 * 1000;
-    const FM_CACHE_VERSION = '3.9.8';
+    const FM_CACHE_VERSION = '3.9.9';
     const fmMemoryCache = new Map();
     const marketMetaCache = new Map();
     const marketMetaInFlight = new Map();
@@ -252,7 +252,7 @@ function initMainApp() {
         : { ...DEFAULT_ACC_STATE };
 
 
-    // 出廠真理源定錨：v3.9.4 / v3.9.5 / v3.9.6 / v3.9.7 / v3.9.8 配置
+    // 出廠真理源定錨：v3.9.4 ~ v3.9.9 配置
     const DEFAULT_CATEGORIES = [
         {
             catId: 0,
@@ -1284,6 +1284,7 @@ function initMainApp() {
     }
 
 
+    // TC-DEBT-01: 移除未消費之 market 與 code 兩欄位
     function parseTwseCompanyMap(rows) {
         const map = new Map();
         rows.forEach(r => {
@@ -1297,8 +1298,6 @@ function initMainApp() {
             const prefRaw = parseShareThousands(r['特別股']);
             const preferredSharesK = prefRaw !== null ? prefRaw : 0;
             map.set(code, {
-                market: 'TWSE',
-                code,
                 companyName,
                 industryCode: indCode,
                 listingDate,
@@ -1311,6 +1310,7 @@ function initMainApp() {
     }
 
 
+    // TC-DEBT-01: 移除未消費之 market 與 code 兩欄位
     function parseTpexCompanyMap(rows) {
         const map = new Map();
         rows.forEach(r => {
@@ -1325,8 +1325,6 @@ function initMainApp() {
             const prefRaw = parseShareThousands(prefSource);
             const preferredSharesK = prefRaw !== null ? prefRaw : 0;
             map.set(code, {
-                market: 'TPEx',
-                code,
                 companyName,
                 industryCode: indCode,
                 listingDate,
@@ -2259,9 +2257,9 @@ function initMainApp() {
         const ltmLeasePrincipal = sumField('leasePrincipal');
 
 
+        // TC-DEBT-01: 移除未消費之 allQuarters 欄位
         return {
             quarters: recent8,
-            allQuarters: singleQuarters,
             annualCfMap,
             ltmCount: recent4.length,
             ltmQuartersCount,
@@ -4327,18 +4325,18 @@ function initMainApp() {
         if (!mod || !mod.domParserFn) return;
 
 
+        // D-01 / TC-RISK-06 / 8th OBS-C: 任何觸發路徑（含大盤首頁早退委派）前皆無條件清理殘留 singleScrapePoller
+        if (singleScrapePoller) {
+            clearInterval(singleScrapePoller);
+            singleScrapePoller = null;
+        }
+
+
         // NEW-10: 大盤首頁自動改道委派背景快抓，消滅 20 秒逾時
         if (moduleKey === 'market_kline' && location.pathname.includes('/forum/market') && !location.search.includes('technical-analysis')) {
             showToast("⏳ 大盤首頁自動改走背景快抓...");
             startQuickModuleScrape('market_kline');
             return;
-        }
-
-
-        // 8th OBS-C: 函式最頂部統一清理並重設殘留 singleScrapePoller
-        if (singleScrapePoller) {
-            clearInterval(singleScrapePoller);
-            singleScrapePoller = null;
         }
 
 
@@ -4410,6 +4408,11 @@ function initMainApp() {
         if (batchMonitorTimer) {
             clearInterval(batchMonitorTimer);
             batchMonitorTimer = null;
+        }
+        // D-01 / TC-RISK-06: 雙重保險防禦性清理殘留單頁輪詢
+        if (singleScrapePoller) {
+            clearInterval(singleScrapePoller);
+            singleScrapePoller = null;
         }
 
 
@@ -4821,9 +4824,10 @@ function initMainApp() {
                 }
 
 
-                // HF-394-02 & Dola P3-a: FinMind 組裝與校驗例外隔離，強制保留標準降級結尾識別行
+                // HF-394-02, Dola P3-a & 5th P3-01: FinMind 組裝與校驗例外隔離，統一降級旗標與狀態列警示行為
                 let hasValidationAnomaly = false;
                 let hasFinMindFormatErr = false;
+                let hasFinMindDegraded = false;
                 if (fmState.enabled) {
                     if (fmState.data && fmState.data.ok) {
                         try {
@@ -4833,11 +4837,13 @@ function initMainApp() {
                             finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n` + fmLines.join('\n'));
                         } catch (fmFmtErr) {
                             hasFinMindFormatErr = true;
+                            hasFinMindDegraded = true;
                             console.warn("CM Scraper FinMind format/validation error:", fmFmtErr);
                             hasValidationAnomaly = false;
                             finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n(FinMind 資料格式化異常，本次略過雙源校驗，不影響 CMoney 主體數據)\n${buildFinMindDegradedEndLine(task.stockId, fmState.data, stockNameSnapshot)}`);
                         }
                     } else {
+                        hasFinMindDegraded = true;
                         const errText = fmState.errorMsg || "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
                         finalOut.push(`\n\n=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n` + errText + `\n${buildFinMindDegradedEndLine(task.stockId, fmState.data, stockNameSnapshot)}`);
                     }
@@ -4851,10 +4857,11 @@ function initMainApp() {
 
 
                     const hasError = finalString.includes("【抓取失敗】");
+                    const isFmDegraded = hasFinMindFormatErr || hasFinMindDegraded;
                     let toastMsg = hasError
                         ? `⚠️ ${task.total} 個模組已彙整，但部分抓取失敗！`
-                        : (hasFinMindFormatErr
-                            ? `⚠️ 彙整完成，FinMind 格式化異常已降級！`
+                        : (isFmDegraded
+                            ? `⚠️ 彙整完成，FinMind 暫無回應或異常已降級！`
                             : (hasValidationAnomaly
                                 ? `⚠️ 彙整完成，偵測到雙源校驗差異請留意警告！`
                                 : `✅ ${task.total} 個模組${fmState.enabled ? " + FinMind 校驗" : ""}彙整完成！`));
@@ -4862,7 +4869,11 @@ function initMainApp() {
 
                     writeClipboardWithFocusGuard(finalString, toastMsg);
                     if (sb) {
-                        sb.innerText = hasError ? "⚠️ 批次彙整 (部分失敗)" : (hasFinMindFormatErr ? "⚠️ 批次彙整 (FinMind降級)" : (hasValidationAnomaly ? "⚠️ 雙源校驗發現差異" : "✅ 批次彙整已複製"));
+                        sb.innerText = hasError
+                            ? "⚠️ 批次彙整 (部分失敗)"
+                            : (isFmDegraded
+                                ? "⚠️ 批次彙整 (FinMind降級)"
+                                : (hasValidationAnomaly ? "⚠️ 雙源校驗發現差異" : "✅ 批次彙整已複製"));
                     }
                 }
                 GM_setValue("cm_batch_task", null);
@@ -5181,7 +5192,7 @@ function initMainApp() {
         const panel = document.createElement('div'); panel.id = 'cm-main-panel';
 
 
-        // v3.9.8: 雙欄 + 通欄 3 欄財務矩陣、頂部即時五檔[⚡單抓]、#acc-tech雙[⚡單抓] 與 FinMind獨立單抓按鈕
+        // v3.9.9: 雙欄 + 通欄 3 欄財務矩陣、頂部即時五檔[⚡單抓]、#acc-tech雙[⚡單抓] 與 FinMind獨立單抓按鈕
         const cbHtml = `
             <div class="cm-checkbox-area-grid">
                 <!-- 頂部通欄 -->
@@ -5285,7 +5296,7 @@ function initMainApp() {
         panel.innerHTML = `
             <div id="cm-panel-head">
                 <button id="cm-toggle-left" class="cm-toggle-btn">◀ 設定</button>
-                <span>數據助手 v3.9.8</span>
+                <span>數據助手 v3.9.9</span>
                 <button id="cm-toggle-right" class="cm-toggle-btn">參數 ▶</button>
             </div>
 

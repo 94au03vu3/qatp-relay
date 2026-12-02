@@ -88,11 +88,11 @@
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
 > **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`3.9.8` ｜ **2. 目標語系**：`繁體中文 (TW) / JavaScript (Tampermonkey Userscript)` ｜ **3. By-Design 豁免清單**：`見第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> **1. 目標版本號**：`3.9.9` ｜ **2. 目標語系**：`繁體中文 (TW) / JavaScript (Tampermonkey Userscript)` ｜ **3. By-Design 豁免清單**：`見第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
 
 > **QATP 預判標籤總則與安全港閉環**：  
 > ① 預判 `[FAIL]` 嚴格限縮於：P0 級問題（載入期無法執行、入口失效、資料靜默損壞／污染、正則跨行吞噬）、P1 架構安全級問題、以及法定契約項（版本號未宣告或未遞增、功能虛報）。  
-> ② **非失真安全港**：輔助性讓步延遲（如表格展開與頁籤切換固定讓步延遲）未引起死循環者、無涉項目之合理豁免標記，以及非實質縮寫之參數命名或排版微瑕，均不得預判為 `[FAIL]`，應列為 P3 觀察項。
+> ② **非失真安全港**：輔助性讓步延遲（如表格展開與頁籤切換固定讓步延遲）未引起死循環者、無涉項目之合理豁免標記，以及非實質縮寫之參數命名、已登錄之向後相容樣式 Token（如 `--cm-fs`）或合理封閉之 HTML 標籤匹配（如 `<br\s*[\/]?>`），均不得預判為 `[FAIL]`，應列為 P3 觀察項。
 
 ---
 
@@ -100,29 +100,29 @@
 
 QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜態排查，凡發現異常必須附帶 4 要素登錄於【3.3.1】：
 * **0.1 【外部請求參數轉義與 URL 組裝排查】**：核查 `fetchFinMindDataset`、`postMopsFormHtml`、`startQuickModuleScrape`、`startRelayBatchScrape` 之參數編碼（`encodeURIComponent`）與股票代碼正則萃取，確認無參數路徑拼接污染或未編碼特殊字元漏洞。
-* **0.2 【字串清洗與正規表示式邊界吞噬排查】**：逐條複掃 `MODULE_REGISTRY['institutional-target']`、`trading-fee`、`parseMopsCashFlowHtml`、`parseMopsLeaseLiabHtml`、`parseTwsePenaltyList` 與 `flattenTableGrid` 內全部正規表示式，驗證無 `.*?` + `s` 旗標跨行吞噬、無空交替分支 `/(?:|A)/`、單行清洗均使用 `[^\S\r\n]*` 或顯式排除換行字元集；特別審查 `institutional-target` 中 `<br\s*[\/]?>` 與多行表格抽取 `[\s\n\r]*` 是否安全封閉於預期邊界。
-* **0.3 【計時器資源競爭、競態指紋與記憶體快取隔離排查】**：核查 `startQuickModuleScrape`、`startRelayBatchScrape`、`#cm-btn-finmind-single` 之 Run ID 指紋比對 (`activeBatchRunId`、`activeQuickKlineRunId`、`activeStandaloneFmRunId`)、`singleScrapePoller` 防重入清除、`watchdogTimer` (`28000ms`) 與 `poller` (`26500ms`) 時序關係，以及 `marketMetaCache` 是否嚴格隔離於記憶體而不落盤 `sessionStorage`。
-* **0.4 🚨 【全域頂層範圍語法防線與入口存活排查 (Zero-Meltdown Audit)】**：獨立複查 `setupNetworkInterceptor` 與 `initMainApp` 初始化前 50ms 執行路徑，確認 JS 正則字面量 `\n` 為合法轉義、無未捕獲例外拋出，且 `GM_registerMenuCommand`（重置位置、清除卡住任務）於任何情境皆可無條件註冊。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：審查雙層容錯與 DevTools Context 切換相容性（確認 `initMainApp` 與第十三章應急操作未破壞 GM_* 沙盒與 `sessionStorage` / `localStorage` 邊界一致性）。
+* **0.2 【字串清洗與正規表示式邊界吞噬排查】**：逐條複掃 `MODULE_REGISTRY['institutional-target']`、`trading-fee`、`parseMopsCashFlowHtml`、`parseMopsLeaseLiabHtml`、`parseTwsePenaltyList` 與 `flattenTableGrid` 內全部正規表示式，驗證無 `.*?` + `s` 旗標跨行吞噬、無空交替分支 `/(?:|A)/`、單行清洗均使用 `[^\S\r\n]*` 或顯式排除換行字元集。
+* **0.3 【計時器資源競爭、競態指紋與記憶體快取隔離排查】**：核查 `executeSinglePageScrape` 中 `singleScrapePoller` 清理與 `NEW-10` 早退分支之執行先後順序、`startQuickModuleScrape` 雙重清理、`startRelayBatchScrape` 之 Run ID 指紋比對、`watchdogTimer` (`28000ms`) 與 `poller` (`26500ms`) 預算關係，以及 `marketMetaCache` 記憶體隔離。
+* **0.4 🚨 【全域頂層範圍語法防線與入口存活排查 (Zero-Meltdown Audit)】**：獨立複查 `setupNetworkInterceptor` 與 `initMainApp` 初始化前 50ms 執行路徑，確認 JS 正則字面量 `\n` 為合法轉義、無未捕獲例外拋出，且 `GM_registerMenuCommand`（重置位置、清除卡住任務）無條件註冊。
+* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：對照附隨之《v3.9.7 技術交接檔》第十三章雙層環境救援指令，核查所有持久化 Storage 鍵名與 `v3.9.9` 實體讀寫鍵之完全一致性。
 
 ---
 
 ### 1. 🛡️ 架構妥協與驗收豁免須知 (By-Design Exceptions)
 
 1. **`start11Y` 股利查詢視窗上界限制**
-   * **說明**：`fetchAllFinMindData` 中 `TaiwanStockDividend` 僅查詢 `${currentYear - 11}-01-01` 起之 11～12 年區間；超過 12 年之更早期歷史股利（如部分金融股第 13～15 年紀錄）因未擴大請求起點而不納入本版計算上限。
+   * **說明**：`fetchAllFinMindData` 中 `TaiwanStockDividend` 僅查詢 `${currentYear - 11}-01-01` 起之 11～12 年區間；超過 12 年之更早期歷史股利（如部分金融股第 13～15 年紀錄）不納入本版計算上限。
    * **合法對稱面**：目標 11 年窗格內（包含 `X=11` 之個股及突破 7 年頂格之長配息標的）必須精確計算不得截斷；超出 `start11Y` 起始日以前之年份缺漏視為 By-Design。
-   * **不可豁免鐵律自查**：無衝突（不導致載入異常或目標區間資料損壞）。
+   * **不可豁免鐵律自查**：無衝突。
 2. **Q2 MOPS 累計現流回補口徑限制**
-   * **說明**：受 MOPS 最多 2 支 `ajax_t164sb05` 節流保護，當 `q1Params.qNum === 2` 且 FinMind Q2 漏列 `divPaid`／`debtNet` 時，直接以 Q2（H1 累計）MOPS 實測值回補 `q1`；對台灣市場絕大多數集中於 Q2/Q3 發放股利之企業精確有效，極少數於 Q1 即有現流發放股利且 Q2 漏列者將反映 H1 累計數。
+   * **說明**：受 MOPS 最多 2 支 `ajax_t164sb05` 節流保護，當 `q1Params.qNum === 2` 且 FinMind Q2 漏列 `divPaid`／`debtNet` 時，直接以 Q2（H1 累計）MOPS 實測值回補 `q1`。
    * **合法對稱面**：若 Q2 FinMind 原生資料完整非 `null`，則維持原生單季拆算值不覆蓋。
    * **不可豁免鐵律自查**：無衝突。
 3. **金融業監理 3 指標持續工程止損**
    * **說明**：資本適足率、逾放比、備抵呆帳覆蓋率維持工程止損，不於本腳本擴充跨來源爬蟲。
-   * **合法對稱面**：`financial-ratio` 之流動/速動比率與 FinMind 資負表有息負債合計、現流表真實 Capex/FCF 在金融業態下必須正確套用遮罩；監理 3 指標缺失屬於 By-Design。
+   * **合法對稱面**：`financial-ratio` 流動/速動比率與 FinMind 資負表有息負債合計、現流表真實 Capex/FCF 在金融業態下必須正確套用遮罩；監理 3 指標缺失屬於 By-Design。
    * **不可豁免鐵律自查**：無衝突。
 4. **非目標頁面／情境過濾與空表豁免對稱面**
-   * **說明**：ETF（`00` 開頭或 `catId === 2`）及 `/watchlist`、`/market` 非個股頁面對 `finmind_supp` 實作隔離不觸發 FinMind API；`institutional-target` 於無報告覆蓋標的時維持 `(該標的尚無法人券商目標價報告或覆蓋)` 優雅降級，而非回傳 `EMPTY_DATA_FAIL`；大盤首頁 `/forum/market` 本身不含即時點數報價爬蟲。
+   * **說明**：ETF 及 `/watchlist`、`/market` 非個股頁面對 `finmind_supp` 實作隔離不觸發 FinMind API；`institutional-target` 於無報告覆蓋標的時維持 `(該標的尚無法人券商目標價報告或覆蓋)` 優雅降級；`CMScrapeWorker` 分頁依 `BN-FIX-01` 不建置設定選單與 UI。
    * **合法對稱面**：個股情境啟用 `finmind_supp` 時不得遺漏補件；目標表格存在卻全數空白時必須回傳 `EMPTY_DATA_FAIL`。
    * **不可豁免鐵律自查**：無衝突。
 5. **非目標生態跨軌指標豁免 (`Profile-WebScript`)**
@@ -136,9 +136,9 @@ QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜�
 #### 🌟 維度一：新功能驗收 (TC-NEW-xx)
 
 * **TC-NEW-01：頭部版本、快取版本與標題同步更新**
-  * **測試情境**：驗證腳本版本識別字串升級完整。
-  * **操作步驟**：檢查腳本前 10 行元數據宣告、常數 `FM_CACHE_VERSION` 及 UI 面板標題 DOM 字串。
-  * **預期結果**：元數據宣告精確為 `// @version      3.9.8`、`FM_CACHE_VERSION === '3.9.8'`、面板 `#cm-panel-head` 顯示 `數據助手 v3.9.8`。
+  * **測試情境**：驗證 `v3.9.9` 版本識別字串於全部錨點升級一致。
+  * **操作步驟**：檢查腳本前 10 行元數據宣告、常數 `FM_CACHE_VERSION` 及面板標題 DOM 字串。
+  * **預期結果**：元數據宣告精確為 `// @version      3.9.9`、`FM_CACHE_VERSION === '3.9.9'`、面板 `#cm-panel-head` 顯示 `數據助手 v3.9.9`。
   * **代碼 AST 語意錨點**：檔案頂部元數據區塊；`initMainApp` 內緊鄰 `const FM_CACHE_TTL_MS` 處；`createUI` 內 `#cm-panel-head` 模板處。
 
 * **TC-NEW-02：`consecutiveYearsX` 配息中斷錨點與嚴格遞減判定 (`NEW-01`)**
@@ -201,11 +201,11 @@ QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜�
   * **預期結果**：無 `sParam` 時原地執行 `executeSinglePageScrape('realtime')`；有 `sParam` 時改呼 `startQuickModuleScrape('realtime')` 開啟 `CMScrapeWorker` 跳至 `/stock/${stockId}` 抓完複製關閉，結束時 `cm_last_scraped_stock_id` 對 `market_kline` 寫 `"TAIEX"`，其餘寫 `task.stockId`；任務進行期間所有快捷單抓與批次按鈕同步 `disabled`。
   * **代碼 AST 語意錨點**：`startQuickModuleScrape` 函式體及 `createUI` 內 `#cm-btn-realtime-single` 點擊處理處。
 
-* **TC-NEW-12：FinMind 異常降級結尾識別行保全 (`Dola P3-a`)**
+* **TC-NEW-12：FinMind 異常降級結尾識別行保全與雙引擎狀態口徑一致 (`Dola P3-a` & `Hotfix-02`)**
   * **測試情境**：模擬 FinMind API 逾時失敗（`fmRes.ok === false`）或 `formatFinMindSection` 發生拋錯進入 `catch (fmFmtErr)`，涵蓋獨立背景模式、雙引擎平行模式與 `#cm-btn-finmind-single`。
-  * **操作步驟**：比對三處組裝分支在失敗與例外路徑之輸出尾行與 Toast/狀態列回饋。
-  * **預期結果**：全數調用 `buildFinMindDegradedEndLine` 輸出 `【${stockId}${resolvedName ? " " + resolvedName : ""} | ⚠️ FinMind 異常降級，以上為結尾】`，且 `catch (fmFmtErr)` 設 `hasFinMindFormatErr = true` 並輸出警告 Toast。
-  * **代碼 AST 語意錨點**：`buildFinMindDegradedEndLine` 定義處、`startRelayBatchScrape` 與 `createUI` 內 `fmSingleBtn.onclick` 之降級/例外分支。
+  * **操作步驟**：比對三處組裝分支在失敗與例外路徑之輸出尾行、`toastMsg` 及 `#cm-status-bar` 文字回饋。
+  * **預期結果**：全數調用 `buildFinMindDegradedEndLine` 輸出 `【${stockId}${resolvedName ? " " + resolvedName : ""} | ⚠️ FinMind 異常降級，以上為結尾】`；雙引擎模式於 FinMind 失敗或異常時均設 `isFmDegraded`（`hasFinMindFormatErr || hasFinMindDegraded`）為真，Toast 顯示警告 `"⚠️ 彙整完成，FinMind 暫無回應或異常已降級！"`，狀態列顯示 `"⚠️ 批次彙整 (FinMind降級)"`（不得顯示 `✅`）。
+  * **代碼 AST 語意錨點**：`buildFinMindDegradedEndLine` 定義處、`startRelayBatchScrape` 內 `const isFmDegraded =` 處及 `createUI` 內 `fmSingleBtn.onclick` 之降級/例外分支。
 
 * **TC-NEW-13：MOPS 財報 HTML 鎖定首張有效主表 (`MV-05`)**
   * **測試情境**：模擬 MOPS 回傳多張 `<table>`，首張為主表（含目標科目），尾端另有附註附表。
@@ -219,10 +219,10 @@ QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜�
   * **預期結果**：當 `curQ - prevQ !== 1`（非首期且不連續）時，`calcDelta` 強制回傳 `null` 不盲目相減；LTM 表頭依實際有效季數輸出 `(4季完整)` 或 `(覆蓋 ${validLtmQ} 季)`。
   * **代碼 AST 語意錨點**：`normalizeCashFlow` 內緊鄰 `const isContinuousPrev =` 與 `formatFinMindSection` 內緊鄰 `const ltmCovTag =` 處。
 
-* **TC-NEW-15：Watchdog 預算對齊與 `applyJsonData` 兩階段原子提交 (`3rd OBS-06/07`)**
-  * **測試情境**：(a) Worker K 線輪詢達 50 次上限；(b) `applyJsonData` 匯入包含有效 `finmind_token` 但 `categories` 結構損毀之 JSON。
-  * **操作步驟**：檢查 `watchdogTimer` 毫秒常數；追蹤 `applyJsonData` 預檢失敗分支是否先寫入 `GM_setValue`。
-  * **預期結果**：`watchdogTimer` 為 `28000` ms（大於 `1500 + 25000 = 26500` ms）；`applyJsonData` 先檢驗 `isValidCategoriesStructure` 不過即回傳 `{ ok: false, errorHandled: true }`，對既有 `GM_setValue`、`CONFIG` 與 DOM 執行零寫入。
+* **TC-NEW-15：Watchdog 預算對齊與 `applyJsonData` 兩階段原子提交及鍵名一致 (`3rd OBS-06/07` & `cm_default_etf_prof`)**
+  * **測試情境**：(a) Worker K 線輪詢達 50 次上限；(b) `applyJsonData` 匯入包含有效 `finmind_token` 但 `categories` 結構損毀之 JSON；(c) 匯入合法完整 JSON 含 `default_etf_prof`。
+  * **操作步驟**：檢查 `watchdogTimer` 毫秒常數；追蹤 `applyJsonData` 預檢失敗分支、寫入鍵名及 `gmToConfigMap` 對應關係。
+  * **預期結果**：`watchdogTimer` 為 `28000` ms；`applyJsonData` 先檢驗 `isValidCategoriesStructure` 不過即回傳 `{ ok: false, errorHandled: true }` 且對既有 `GM_setValue`、`CONFIG` 與 DOM 執行零寫入；合法匯入 `data.default_etf_prof` 精確寫入 `"cm_default_etf_prof"`（底線），同步更新 `CONFIG.default_etf_prof` 與 `#cfg-def-etf-prof`。
   * **代碼 AST 語意錨點**：`checkAndExecuteWorkerTask` 內 `watchdogTimer = setTimeout(..., 28000)` 及 `createUI` 內 `applyJsonData` 函式體。
 
 * **TC-NEW-16：法人總評 HTML 實體解碼與換行存活性驗證 (`DOM-01`)**
@@ -271,7 +271,7 @@ QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜�
   * **預期結果**：全域互斥鎖（`cm_batch_task.active || isStandaloneFinMindRunning || isQuickKlineRunning`）攔截並提示錯誤 Toast，按鈕維持 `disabled`，且不與獨立 `#cm-btn-finmind-single`（`isFinMindSingleBtnRunning`）相互死鎖。
 * **TC-RISK-02：主分頁輪詢無競態寫回與 `15000ms` FinMind 等待閘門**
   * **推演情境**：Worker 提前 2 秒完賽而 FinMind/MOPS 仍在背景請求中（未滿 `15000ms` vs 超過 `15000ms`）。
-  * **預期結果**：正常輪詢期間主分頁絕不回寫 `cm_batch_task`；未滿 `15000ms` 時繼續等待，超過 `15000ms` 時強制標記 `fmState.done = true` 降級產出含標準結尾識別行之結果，不阻斷 CMoney 複製。
+  * **預期結果**：正常輪詢期間主分頁絕不回寫 `cm_batch_task`；未滿 `15000ms` 時繼續等待，超過 `15000ms` 時強制標記 `fmState.done = true` 降級產出含標準結尾識別行與警告提示之結果，不阻斷 CMoney 複製。
 * **TC-RISK-03：`CMScrapeWorker` 隔離與 `taskSnapshot` 透傳**
   * **推演情境**：使用者在非預設 Profile 下發起快速 K 線抓取或批次抓取開啟 `CMScrapeWorker` 分頁。
   * **預期結果**：Worker 分頁 `initMainApp` 於 `injectStyles()` 與 `checkAndExecuteWorkerTask()` 後立即 `return`，不建置面板亦不執行 `applyAutoRoute()`，K 線週期與筆數完全讀取 `task.kline_cfg` 快照。
@@ -281,15 +281,15 @@ QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜�
 * **TC-RISK-05：Worker 28000ms Watchdog 熔斷與單次原子寫回**
   * **推演情境**：Worker 分頁卡死超過 `28000ms` 或末模組完成後觸發 `watchdogTimer`。
   * **預期結果**：`isWatchdogFired = true` 阻斷延遲回呼，標記 `【抓取失敗】`，末模組設定 `active = false` 後僅執行單一次 `GM_setValue` 並 `window.close()`。
-* **TC-RISK-06：單頁 K 線輪詢 20s 內快速切換模組防覆寫**
-  * **推演情境**：執行 K 線單頁抓取進入 500ms `singleScrapePoller` 等待期間，使用者切換頁面再次觸發非 K 線單頁抓取。
-  * **預期結果**：`executeSinglePageScrape` 入口無條件清除前次 `singleScrapePoller`，杜絕舊輪詢回呼覆寫新頁面結果。
+* **TC-RISK-06：單頁 K 線輪詢 20s 內切換至大盤首頁觸發委派防覆寫 (`Hotfix-01` / `D-01` 重點複驗)**
+  * **推演情境**：於個股技術分析頁發起 `executeSinglePageScrape('kline')` 進入 500ms `singleScrapePoller` 等待期間，SPA 切換至 `/forum/market` 首頁立即再次觸發 `executeSinglePageScrape('market_kline')` 進入 `NEW-10` 早退委派 `startQuickModuleScrape('market_kline')`。
+  * **預期結果**：`executeSinglePageScrape` 入口於 `NEW-10` 早退之前已無條件清理並歸零 `singleScrapePoller`，且 `startQuickModuleScrape` 入口同步補齊雙重清理；舊 K 線輪詢絕不會延遲覆寫 `cm_last_scraped_data` 與剪貼簿之大盤快抓結果。
 
 #### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (TC-DEBT-xx)
 
-* **TC-DEBT-01：變數讀寫計數雙向核驗（Write-Only 殭屍變數排查）**
-  * **推演步驟**：盤點本版新增與保留之全域／物件欄位讀寫活性：`FM_CACHE_VERSION`、`cm_batch_task.startedAt`、`isQuickKlineRunning`、`activeQuickKlineRunId`、`cashFlow.ltmQuartersCount`、`q.debtNote`、`q1.mopsSupplemented`、`marketMeta` 回傳欄位。
-  * **預期結果**：全數欄位皆有明確寫入點與至少 1 處消費讀取點，無 Write-Only 殭屍變數（亦驗證 `cm_batch_task` 仍不含已廢除之 `lastProgressTime`）。
+* **TC-DEBT-01：變數與 Storage 鍵讀寫計數雙向核驗（Write-Only 殭屍變數排查）**
+  * **推演步驟**：盤點全檔案與本次修訂之欄位與持久鍵讀寫活性：`FM_CACHE_VERSION`、`cm_batch_task.startedAt`、`isQuickKlineRunning`、`activeQuickKlineRunId`、`cashFlow.ltmQuartersCount`、`q.debtNote`、`q1.mopsSupplemented`、`marketMeta` 回傳欄位、`parseTwseCompanyMap`/`parseTpexCompanyMap` 物件欄位、`normalizeCashFlow` 回傳欄位，以及 `applyJsonData` 與 `CONFIG` 全部 `GM_*` 鍵名（特別核對 `cm_default_etf_prof`）。
+  * **預期結果**：全數物件屬性與 `GM_*` 鍵皆具備寫入與消費讀取閉環，0 Write-Only 殭屍欄位/鍵（亦驗證 `market`、`code`、`allQuarters` 已清除，且無 `lastProgressTime` 或 `cm_default_etf-prof`）。
 * **TC-DEBT-02：損毀 Storage（`panel_pos` / `cm_acc_state` / `cm_scrape_categories` / `cm_hk_*`）冷啟動自癒**
   * **推演步驟**：模擬 `panel_pos = { top: NaN, left: null }`、`cm_acc_state = []`、`cm_scrape_categories = []`、`cm_hk_single = 123`。
   * **預期結果**：不拋出任何 `TypeError`；`panel_pos` 回退 `{ top: 150, left: 200 }`、`ACC_STATE` 回退獨立淺拷貝預設值、`CATEGORIES` 以深拷貝 `DEFAULT_CATEGORIES` 覆寫自癒、`matchHotkey` 以 `typeof hkString !== 'string'` 安全返回 `false`。
@@ -297,7 +297,7 @@ QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜�
   * **推演步驟**：模擬首次安裝無任何 `GM_*` 鍵值，以及向 `applyJsonData` 傳入 `null`、`[]`、`"bad"` 與損毀 `categories`。
   * **預期結果**：首次安裝正常初始化 UI 與 `DEFAULT_CATEGORIES`；非法 JSON 輸入被拒絕且對既有設定 0 污染。
 * **TC-DEBT-04：雙層環境救援可行性驗證 (`QP-Track1-DualLayer-Rescue`)**
-  * **推演步驟**：對照《v3.9.7 技術交接檔》第十三章雙 Context 救援規範與 `v3.9.8` 持久化鍵，檢驗雙環境（預設頁面 Context 降級檢查 vs Tampermonkey 沙盒 Context 執行）覆蓋鍵名是否與 `v3.9.8` 完全一致（含 `cm_batch_task`、`cm_fm_cache_*`、`cm_finmind_token`）。
+  * **推演步驟**：對照附隨之《股市爆料同學會-輔助工具 3.9.7 交接檔.txt》第十三章雙層救援規範與 `v3.9.9` 持久化鍵，檢驗雙環境救援指令覆蓋鍵名是否與 `v3.9.9` 完全一致（含 `cm_batch_task`、`cm_fm_cache_*`、`cm_finmind_token`、`panel_pos`、`drawer_top`、`is_panel_open`、`cm_scrape_categories`）。
   * **預期結果**：鍵名 100% 一致，雙環境執行救援指令可正確清理或重置狀態。
 
 ---
@@ -307,7 +307,7 @@ QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜�
 QA 回傳報告必須嚴格依以下結構輸出：
 
 #### 3.1 測試環境與涵蓋範圍總覽
-* 明確核對並回報四項定錨：`目標版本號: 3.9.8`、`目標語系: JavaScript (Tampermonkey Userscript)`、`By-Design 豁免清單: 已載入 5 項對稱宣告`、`Profile: Profile-WebScript`。
+* 明確核對並回報四項定錨：`目標版本號: 3.9.9`、`目標語系: JavaScript (Tampermonkey Userscript)`、`By-Design 豁免清單: 已載入 5 項對稱宣告`、`Profile: Profile-WebScript`。
 
 #### 3.2 四大維度逐項檢驗表格
 | 案例編號 | 檢驗項目摘要 | 實體代碼語意錨點 | 推演結果與證據 | 終審標籤 |
@@ -331,7 +331,7 @@ QA 回傳報告必須嚴格依以下結構輸出：
 *(若無則標註「無」。凡判定 `[FAIL]` 或發現異常，必須附帶：1. 具體語意錨點（零行號）；2. 最小復現邏輯推演；3. 實際行為 vs 預期行為；4. 置信度標記 🔴/🟡/⚪ 與證據鏈)*
 
 #### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-*(承接 Phase 0.1～0.5 排查結果回報；若發現 `institutional-target` 中 `<br\s*[\/]?>` 等非阻斷細節微瑕，請依安全港原則列為 P3 衛生觀察項)*
+*(承接 Phase 0.1～0.5 排查結果回報；合規之安全港項目請列為 P3 衛生觀察項)*
 
 #### 3.4 最終簽核建議
 * **6-A 技術手冊封存條件**：當 3.2 表格全量靜態案例均達四態閉環（`[PASS]`／`[PASS (By-Design)]`／`[PASS (Retired)]`）、AST 變數無 Write-Only 殭屍且無未決之 `[🟡 未決待處置]` 項時，建議簽發 **【6-A 技術手冊封存核准】**，正式解除 ENG 交付責任並放行交接手冊生成；3.2.1 `MV-01`～`MV-07` 另入 **【6-B 現場實機維運追蹤待辦】** 獨立回填驗收。
@@ -339,4 +339,4 @@ QA 回傳報告必須嚴格依以下結構輸出：
 
 ---
 
-*(本輪 QATP 已完成輸出，【肆、 任務切換 Hook】維持常駐監聽。後續當 QA 報告回傳進行仲裁，或接收到 `v3.9.8` 技術交接檔時，將立即切換進入階段 4.5 仲裁／階段 5 收尾／階段 6-A/6-B 簽核審查模式。)*
+*(本輪 `v3.9.9` QATP 已完成輸出，提醒送審遠端 QA 倉庫時請一併附隨《股市爆料同學會-輔助工具 3.9.7 交接檔.txt》以利 `TC-DEBT-04` 核對。【肆、 任務切換 Hook】維持常駐監聽，後續收到第二輪 QA 報告時將立即啟動仲裁或階段 5 收尾簽核。)*
