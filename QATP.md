@@ -88,236 +88,255 @@
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
 > **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`1.2.1` ｜ **2. 目標語系**：`繁體中文 (zh-TW) / Userscript JavaScript` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> **1. 目標版本號**：`3.9.8` ｜ **2. 目標語系**：`繁體中文 (TW) / JavaScript (Tampermonkey Userscript)` ｜ **3. By-Design 豁免清單**：`見第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
 
 > **QATP 預判標籤總則與安全港閉環**：  
-> ① 本任務書預判 `[FAIL]`（暫緩或退件）之允許集合，嚴格限縮於：P0 級嚴重缺陷、P1 架構安全級缺陷、與法定契約項（功能虛報、數據造假、版本號未宣告／未遞增）。  
-> ② **非失真安全港**：輔助性讓步延遲（如 `hydrateSlot` 輪詢讓步、`checkSessionGuards` 哨兵 300ms/400ms/600ms 延遲、`updateFileBoard` 按鈕復原 1200ms）未於細節重複展開者（惟代碼本身不得欠缺必要等待導致死循環），以及反向驗證中具備合理豁免自述之 `[N/A]` 項目（不含 Zero-Meltdown、救援入口存活、資料完整性門禁），嚴禁預判為 `[FAIL]`，一律列為 P3 工單衛生觀察項。
+> ① 預判 `[FAIL]` 嚴格限縮於：P0 級問題（載入期無法執行、入口失效、資料靜默損壞／污染、正則跨行吞噬）、P1 架構安全級問題、以及法定契約項（版本號未宣告或未遞增、功能虛報）。  
+> ② **非失真安全港**：輔助性讓步延遲（如表格展開與頁籤切換固定讓步延遲）未引起死循環者、無涉項目之合理豁免標記，以及非實質縮寫之參數命名或排版微瑕，均不得預判為 `[FAIL]`，應列為 P3 觀察項。
 
 ---
 
 ### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-QA 必須在展開測試案例表格前，針對目標代碼獨立完成以下五大底層排查，並將發現附 4 要素記錄於報告【3.3.1】：
-* **0.1 【外部請求、路徑穿越與 URL 注入排查】**：
-  審查 `getGoogleDocRawUrl`、`getGoogleDocEditUrl`、`runExtractGeneralPromptPipeline` 與 `mirrorToGitHubRelay` 中之檔名過濾（`..` 與 `/` 前綴排除）、分支逐段編碼 `encodeBranchPath()` 及 Google Docs ID 正則提取是否嚴格防止惡意字元與任意網域 SSRF。
-* **0.2 【字串與正則邊界吞噬排查】**：
-  重點審查 `sanitizePromptDocText()`、`isHtmlResponse()`、`ensureGistUrlInPrompt()` 及既有 `classifyClipboardText()` 是否存在誤吞 `\n` 換行、將 ASCII `--`（如 `--depth 1`）轉換或破壞、或因 `.*` 與 `s` 旗標造成全文清空的風險。
-* **0.3 【事件監聽器洩漏、非同步競態與 DOM 重複掛載排查】**：
-  檢查 Turbo / PJAX 多次觸發 `init()` 時，`mountToolbar`、`mountGeneralBar`、`mountDockOrb`、`setupKeyboardDispatcher`、`setupMiddleClickDispatcher`、`openConfigModal` 之單例去重守衛與拖曳失焦清理是否完整。
-* **0.4 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：
-  獨立複查元數據宣告區、`DEFAULT_CONFIG_V2_1_2` 初始化、正則字面量合法性（確認 `\n` 屬 JS 合法轉義序列）、以及 `GM_registerMenuCommand` 與 `safeExec` 容錯包裝，確認任何異常狀態下設定入口與救援指令皆無條件存活。
-* **0.5 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：
-  核對 `saveConfig()` 於 `GM_setValue` 不可用或拋錯時是否確實切換至 `transientConfigCache` 並向設定面板回傳 `false`；確認雙層 Context 脫困情境（預設頁面 Context 降級 `localStorage` vs Tampermonkey 擴充套件沙盒 `GM_*` 優先）之讀寫相容性與無效寫入防護。
+QA 必須在展開 TC 表格前，針對目標代碼獨立完成以下五大靜態排查，凡發現異常必須附帶 4 要素登錄於【3.3.1】：
+* **0.1 【外部請求參數轉義與 URL 組裝排查】**：核查 `fetchFinMindDataset`、`postMopsFormHtml`、`startQuickModuleScrape`、`startRelayBatchScrape` 之參數編碼（`encodeURIComponent`）與股票代碼正則萃取，確認無參數路徑拼接污染或未編碼特殊字元漏洞。
+* **0.2 【字串清洗與正規表示式邊界吞噬排查】**：逐條複掃 `MODULE_REGISTRY['institutional-target']`、`trading-fee`、`parseMopsCashFlowHtml`、`parseMopsLeaseLiabHtml`、`parseTwsePenaltyList` 與 `flattenTableGrid` 內全部正規表示式，驗證無 `.*?` + `s` 旗標跨行吞噬、無空交替分支 `/(?:|A)/`、單行清洗均使用 `[^\S\r\n]*` 或顯式排除換行字元集；特別審查 `institutional-target` 中 `<br\s*[\/]?>` 與多行表格抽取 `[\s\n\r]*` 是否安全封閉於預期邊界。
+* **0.3 【計時器資源競爭、競態指紋與記憶體快取隔離排查】**：核查 `startQuickModuleScrape`、`startRelayBatchScrape`、`#cm-btn-finmind-single` 之 Run ID 指紋比對 (`activeBatchRunId`、`activeQuickKlineRunId`、`activeStandaloneFmRunId`)、`singleScrapePoller` 防重入清除、`watchdogTimer` (`28000ms`) 與 `poller` (`26500ms`) 時序關係，以及 `marketMetaCache` 是否嚴格隔離於記憶體而不落盤 `sessionStorage`。
+* **0.4 🚨 【全域頂層範圍語法防線與入口存活排查 (Zero-Meltdown Audit)】**：獨立複查 `setupNetworkInterceptor` 與 `initMainApp` 初始化前 50ms 執行路徑，確認 JS 正則字面量 `\n` 為合法轉義、無未捕獲例外拋出，且 `GM_registerMenuCommand`（重置位置、清除卡住任務）於任何情境皆可無條件註冊。
+* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：審查雙層容錯與 DevTools Context 切換相容性（確認 `initMainApp` 與第十三章應急操作未破壞 GM_* 沙盒與 `sessionStorage` / `localStorage` 邊界一致性）。
 
 ---
 
-### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
+### 1. 🛡️ 架構妥協與驗收豁免須知 (By-Design Exceptions)
 
-> **不可豁免鐵律與合法對稱面**：載入例外中止（Zero-Meltdown 違規）於任何環境皆不得列為 By-Design 豁免，救援入口存活為無條件底線；目標情境之資料實質損壞（靜默丟失、檔案樹殘缺、剪貼簿誤覆寫）恒為 P0 缺陷。對稱面：非目標頁面（非 Gist 永久頁或編輯態執行純提取）之預期性攔截與提示屬架構保護；非目標模式（如 `sheet` 模式下隱藏 Docs 子面板、`general_followup` 關閉複製開關時靜默推倉）屬合法設計邊界。
-
-1. **Google Docs 公開共用權限邊界**：`promptSourceMode === 'doc'` 仰賴 `/export?format=txt` 無登入擷取，若 Google Docs 未開啟「知道連結的任何人皆可檢視」並回傳登入 HTML，腳本偵測後強制拒收並降級至試算表 CSV 或離線保底，屬預期防護行為。
-   * *對稱面*：公開可讀之 Google Docs 必須正常擷取並淨化通過；非公開權限 Docs 回傳 HTML 時必須觸發拒收與降級，兩面均須符合預期。
-   * *不可豁免鐵律自查*：無衝突（未造成載入崩潰或資料損壞，降級鏈確保指令不空白）。
-2. **雙軌獨立提取按鈕與續審靜默隔離**：主動點擊實體 C 第 4 顆按鈕 `📋 提取通用提示詞` 固定組裝通用首輪（`general_init`）指令寫入剪貼簿；而觸發「🔄 通用續審投送」且 `generalFollowupCopyPrompt === false`（或續審 Docs 與關鍵字皆空）時，嚴禁觸碰剪貼簿。
-   * *對稱面*：僅於使用者主動點擊提取按鈕時授權複製，自動／續審靜默分支維持零污染。
-   * *不可豁免鐵律自查*：無衝突。
-3. **純提取管線唯讀契約**：`runExtractAndCopyPipeline` 與 `runExtractGeneralPromptPipeline` 僅允許以 `GET` 查詢中繼倉 `HEAD` SHA，嚴禁發起任何 `POST`、`PATCH` 或 Gist 表單提交動作。
-   * *對稱面*：不支援在未推倉前於中繼倉自動建立不存在的分支或倉庫（沿用妥協案 14 邊界）。
-   * *不可豁免鐵律自查*：無衝突。
-4. **未匹配中繼插槽之提取降級**：點擊 `📋 提取通用提示詞` 時若當前 Gist 擁有者未配置中繼插槽或 Token 為空，允許彈出黃字降級警示並使用不含空 `git checkout -f` 參數之降級提示詞寫入剪貼簿（而推倉動作 `mirrorToGitHubRelay` 仍維持嚴格 Fail-Fast 阻斷）。
-   * *對稱面*：有 Token 且查詢成功時必須帶入精準 7 碼 `shortSha`；無 Token 時提取降級保底、推倉維持阻斷。
-   * *不可豁免鐵律自查*：無衝突。
+1. **`start11Y` 股利查詢視窗上界限制**
+   * **說明**：`fetchAllFinMindData` 中 `TaiwanStockDividend` 僅查詢 `${currentYear - 11}-01-01` 起之 11～12 年區間；超過 12 年之更早期歷史股利（如部分金融股第 13～15 年紀錄）因未擴大請求起點而不納入本版計算上限。
+   * **合法對稱面**：目標 11 年窗格內（包含 `X=11` 之個股及突破 7 年頂格之長配息標的）必須精確計算不得截斷；超出 `start11Y` 起始日以前之年份缺漏視為 By-Design。
+   * **不可豁免鐵律自查**：無衝突（不導致載入異常或目標區間資料損壞）。
+2. **Q2 MOPS 累計現流回補口徑限制**
+   * **說明**：受 MOPS 最多 2 支 `ajax_t164sb05` 節流保護，當 `q1Params.qNum === 2` 且 FinMind Q2 漏列 `divPaid`／`debtNet` 時，直接以 Q2（H1 累計）MOPS 實測值回補 `q1`；對台灣市場絕大多數集中於 Q2/Q3 發放股利之企業精確有效，極少數於 Q1 即有現流發放股利且 Q2 漏列者將反映 H1 累計數。
+   * **合法對稱面**：若 Q2 FinMind 原生資料完整非 `null`，則維持原生單季拆算值不覆蓋。
+   * **不可豁免鐵律自查**：無衝突。
+3. **金融業監理 3 指標持續工程止損**
+   * **說明**：資本適足率、逾放比、備抵呆帳覆蓋率維持工程止損，不於本腳本擴充跨來源爬蟲。
+   * **合法對稱面**：`financial-ratio` 之流動/速動比率與 FinMind 資負表有息負債合計、現流表真實 Capex/FCF 在金融業態下必須正確套用遮罩；監理 3 指標缺失屬於 By-Design。
+   * **不可豁免鐵律自查**：無衝突。
+4. **非目標頁面／情境過濾與空表豁免對稱面**
+   * **說明**：ETF（`00` 開頭或 `catId === 2`）及 `/watchlist`、`/market` 非個股頁面對 `finmind_supp` 實作隔離不觸發 FinMind API；`institutional-target` 於無報告覆蓋標的時維持 `(該標的尚無法人券商目標價報告或覆蓋)` 優雅降級，而非回傳 `EMPTY_DATA_FAIL`；大盤首頁 `/forum/market` 本身不含即時點數報價爬蟲。
+   * **合法對稱面**：個股情境啟用 `finmind_supp` 時不得遺漏補件；目標表格存在卻全數空白時必須回傳 `EMPTY_DATA_FAIL`。
+   * **不可豁免鐵律自查**：無衝突。
+5. **非目標生態跨軌指標豁免 (`Profile-WebScript`)**
+   * **說明**：本專案為 Track 1 瀏覽器 Userscript，無 Python CLI / PyInstaller 封裝與 Windows Win32 桌面熱鍵 (`SendEvent`、`SetKeyDelay`、UAC、`CoordMode`) 之架構元件，對應跨軌驗證項目免予納入實測。
+   * **不可豁免鐵律自查**：無衝突。
 
 ---
 
 ### 2. 四大維度測試案例清單 (Test Cases)
 
-> **定位錨點規範**：本任務書全部採用「`{函式名/模組名} 內 緊鄰 {字面量或條件式} 處`」之語意錨點，不使用實體硬行號。
+#### 🌟 維度一：新功能驗收 (TC-NEW-xx)
 
-#### 🌟 維度一：新功能驗收 (TC-NEW-01 ~ TC-NEW-09)
+* **TC-NEW-01：頭部版本、快取版本與標題同步更新**
+  * **測試情境**：驗證腳本版本識別字串升級完整。
+  * **操作步驟**：檢查腳本前 10 行元數據宣告、常數 `FM_CACHE_VERSION` 及 UI 面板標題 DOM 字串。
+  * **預期結果**：元數據宣告精確為 `// @version      3.9.8`、`FM_CACHE_VERSION === '3.9.8'`、面板 `#cm-panel-head` 顯示 `數據助手 v3.9.8`。
+  * **代碼 AST 語意錨點**：檔案頂部元數據區塊；`initMainApp` 內緊鄰 `const FM_CACHE_TTL_MS` 處；`createUI` 內 `#cm-panel-head` 模板處。
 
-* **TC-NEW-01：v1.2.1 組態擴充與深層回退驗證**
-  * **測試情境**：檢查新版新增之 4 個組態欄位預設值、合法值保留、非法值清理與匯出／匯入閉環。
-  * **操作步驟**：
-    1. 檢視 `DEFAULT_CONFIG_V2_1_2` 與 `loadConfig()` 中對 `promptSourceMode`、`docPromptUrlQatp`、`docPromptUrlGeneral`、`docPromptUrlGeneralFollowup` 的解析分支。
-    2. 模擬傳入 `promptSourceMode: 'invalid'` 及無效 Docs 連結 `'https://evil.com/fake'` 進入 `loadConfig()` 與 `btnConfirmImport` 邏輯。
-    3. 檢視 `btnExportConfig` 序列化輸出欄位。
-  * **預期結果**：`promptSourceMode` 非 `'doc'`/`'sheet'` 時一律回退 `'sheet'`；未通過 `getGoogleDocRawUrl()` 驗證之 Docs 連結於 `loadConfig()`／`btnConfirmImport` 回退為 `''`；`btnExportConfig` 完整輸出 4 個即時表單欄位。
-  * **代碼 AST 語意錨點推演**：`DEFAULT_CONFIG_V2_1_2` 內 緊鄰 `promptSourceMode: 'sheet'` 處；`loadConfig` 內 緊鄰 `config.promptSourceMode =` 處；`openConfigModal` 內 緊鄰 `liveCfg.promptSourceMode =` 與 `merged.promptSourceMode =` 處。
+* **TC-NEW-02：`consecutiveYearsX` 配息中斷錨點與嚴格遞減判定 (`NEW-01`)**
+  * **測試情境**：模擬停配股（如 `6443` 最新正股利為 `2023`，`2024`/`2025` 缺列或 `0` 元）與中間跳年斷配股（如 `2025`, `2023`, `2022`）。
+  * **操作步驟**：於 `fetchAllFinMindData` 追蹤 `expectedLatestYear` 計算與 `consecutiveYearsX` 迴圈推演。
+  * **預期結果**：7 月後基準年 `expectedLatestYear = currentYear - 1`（7 月前 `currentYear - 2`）；當首筆年分小於基準年或配息總額 `<= 0` 時，`consecutiveYearsX` 必須輸出 `0`；回溯遇相鄰年份差不為 `1` 或配息 `<= 0` 時立即 `break` 停止累計。
+  * **代碼 AST 語意錨點**：`fetchAllFinMindData` 內緊鄰 `const expectedLatestYear = (curMonth >= 7)` 與 `let consecutiveYearsX = 0;` 處。
 
-* **TC-NEW-02：Docs 字元淨化引擎 (`sanitizePromptDocText`) 換行存活性與 `--` 連字號保真驗證**
-  * **測試情境**：輸入包含 UTF-8 BOM、CRLF (`\r\n`)、NBSP (`\u00A0`)、智慧引號（`\u201C`、`\u201D`、`\u2018`、`\u2019`）、En/Em 破折號（`\u2013`、`\u2014`）、超過 475 行換行文本，以及 CLI 參數 `git clone --depth 1` 之字串。
-  * **操作步驟**：
-    1. 追蹤 `sanitizePromptDocText(text)` 內每一道正則替換規則。
-    2. 驗證替換前後之 `\n` 換行總數及 `--depth 1` 子字串變化。
-  * **預期結果**：BOM 被移除、CRLF 統一為 `\n`、NBSP 轉為普通空白、智慧引號轉為直引號、`--depth 1` 維持雙 ASCII 連字號完全不變，且 475 行以上原有內部換行數 100% 保留無壓扁。
-  * **代碼 AST 語意錨點推演**：`sanitizePromptDocText` 內 緊鄰 `text.replace(/^\uFEFF/, '')` 至 `return out.trim();` 處。
+* **TC-NEW-03：FinMind 股利查詢視窗獨立擴至 11 年 (`NEW-02`)**
+  * **測試情境**：查詢連續配息超過 7 年之標的（如 `6294` 11 年、`2812` 長年配息）。
+  * **操作步驟**：追蹤 `fetchAllFinMindData` 平行發起 5 支 `fetchFinMindDataset` 請求之 `startDate` 引數。
+  * **預期結果**：僅 `"TaiwanStockDividend"` 傳入 `start11Y`（`${currentYear - 11}-01-01`）；損益與現流維持 `start6Y`、資負維持 `start3Y`、減資維持 `start5Y`。
+  * **代碼 AST 語意錨點**：`fetchAllFinMindData` 內緊鄰 `const start11Y =` 及 `Promise.all` 陣列處。
 
-* **TC-NEW-03：Docs 擷取與 HTML 隔離檢查 (`fetchDocPromptTemplate`)**
-  * **測試情境**：分別以 (a) 未公開權限回傳 HTML 登入頁、(b) 無效 Docs URL、(c) 空白內容、(d) 正常公開純文字 Docs 呼叫 `fetchDocPromptTemplate(docUrl)`。
-  * **操作步驟**：追蹤 `getGoogleDocRawUrl` ➔ `requestSingleUrl` ➔ `isHtmlResponse` ➔ `sanitizePromptDocText` 控制流。
-  * **預期結果**：(a) 命中 `isHtmlResponse(rawText)` 立即拋出權限提醒錯誤；(b) 格式無效直接拋錯不發請求；(c) 淨化後空字串拋錯；(d) 回傳淨化後完整純文字模板且未私自添加未知代理前綴。
-  * **代碼 AST 語意錨點推演**：`fetchDocPromptTemplate` 內 緊鄰 `if (isHtmlResponse(rawText))` 與 `const sanitized = sanitizePromptDocText(rawText);` 處。
+* **TC-NEW-04：有息負債交叉防呆放寬與顯著背離提示 (`NEW-03`)**
+  * **測試情境**：當季有微量借款增加（`hasBorrowIncrease === true`）或已完成 MOPS 補齊，但 `|debtNet| > max(|cff|, |deltaDebt|) * 1.5` 且 `|debtNet - deltaDebt| > 100000` 仟元（如 `2409` 26Q2 案例）。
+  * **操作步驟**：追蹤 `cashFlow.quarters.forEach` 內 `isCondA` 與 `isCondB` 判斷與 `q.debtNote` 組裝邏輯。
+  * **預期結果**：`isCondB` 成立時強制賦值 `q.debtNote = "(借款償還與CFF/資負變動顯著背離，資負表有息負債淨變動=...)"` 並輸出於現流表下方提示行。
+  * **代碼 AST 語意錨點**：`fetchAllFinMindData` 內緊鄰 `const isCondB = q.debtNet !== null` 處。
 
-* **TC-NEW-04：實體 A 第 5 顆按鈕文案正名與可見性相容**
-  * **測試情境**：檢查實體 A 工具列與設定面板 Tab 1 對第 5 顆按鈕之正名及 `buttonVisibility.extractOnly` 控制。
-  * **操作步驟**：檢視 `mountToolbar` 內 `btnExtract` 建構段落及 `openConfigModal` 內 `visExtract` 定義。
-  * **預期結果**：按鈕文字為 `📋 提取已統整提示詞`、Tooltip 為 `零更動倉庫，重新獲取 QATP 引導提示詞並複製`；設定面板核取方塊為 `顯示 📋 提取已統整提示詞`；維持由 `buttonVisibility.extractOnly` 控制顯隱。
-  * **代碼 AST 語意錨點推演**：`mountToolbar` 內 緊鄰 `btnExtract.textContent = '📋 提取已統整提示詞'` 處；`openConfigModal` 內 緊鄰 `const visExtract = makeVisCb` 處。
+* **TC-NEW-05：金融業有息負債與真實 Capex/FCF 不適用遮罩 (`NEW-04`)**
+  * **測試情境**：目標標的 `fmData.marketMeta.isFinancialIndustry === true`（如 `2812`）。
+  * **操作步驟**：追蹤 `formatFinMindSection` 輸出資負表與現流表之迴圈及 LTM 彙總組裝。
+  * **預期結果**：資負表 `有息負債合計(季變動)` 每列輸出 `"- (金融業不適用，含存款負債)"`；現流表 LTM 彙總列與單季明細列之 `真實Capex`、`真實FCF` 均輸出 `"- (金融業不適用)"`。
+  * **代碼 AST 語意錨點**：`formatFinMindSection` 內緊鄰 `const isFin = Boolean(fmData.marketMeta` 與 `const ltmCapexTxt =` 處。
 
-* **TC-NEW-05：實體 C 第 4 顆按鈕 (`#gist-qatp-btn-general-extract`) 渲染與佈局適配**
-  * **測試情境**：在 `showGeneralBar: true` 下掛載實體 C，檢查四顆按鈕結構與 `single` / `double` / `horizontal` 三種佈局。
-  * **操作步驟**：追蹤 `mountGeneralBar` 內 DOM 建置與 `#gist-qatp-injected-style` 佈局規則。
-  * **預期結果**：容器內依序掛載 `#gist-qatp-btn-open-repo`、`#gist-qatp-btn-general-init`、`#gist-qatp-btn-general-followup`、`#gist-qatp-btn-general-extract`（文案 `📋 提取通用提示詞`）；`double` 模式呈 2×2 網格、`horizontal` 具備 `flex-wrap: wrap` 與 `max-width: calc(100vw - 16px)`。
-  * **代碼 AST 語意錨點推演**：`mountGeneralBar` 內 緊鄰 `btnGeneralExtract.id = 'gist-qatp-btn-general-extract'` 處；`injectStyles` 內 緊鄰 `.gist-qatp-layout-double` 與 `.gist-qatp-layout-horizontal` 處。
+* **TC-NEW-06：5 年年度彙總簡表推算股利正名與偏高警註 (`NEW-05`)**
+  * **測試情境**：輸出 `[MOPS 近5年年度彙總簡表 (單位: 仟元)]`。
+  * **操作步驟**：檢查 `formatFinMindSection` 簡表表頭與表尾提示輸出邏輯。
+  * **預期結果**：最末欄表頭精確為 `發放現金股利總額(仟元，推算)`，且當有年度資料列輸出後緊接印出 `ℹ️ 提示：現金股利總額推算採當期配息×最新股本，若近年曾辦理現增或配股，往年推算總額略偏高。`。
+  * **代碼 AST 語意錨點**：`formatFinMindSection` 內緊鄰 `發放現金股利總額(仟元，推算)` 處。
 
-* **TC-NEW-06：`runExtractAndCopyPipeline()` 雙軌切換與階梯降級驗證**
-  * **測試情境**：驗證 `promptSourceMode === 'doc'` 與 `'sheet'` 下提取 QATP 統整提示詞之完整路徑與降級鏈。
-  * **操作步驟**：
-    1. 追蹤 `config.promptSourceMode === 'doc' && config.docPromptUrlQatp` 分支，分別測試：(a) Docs 含 `{target_repo_url}`/`{commit_sha}` 且 `shortSha` 成功取得；(b) Docs 含 Repo 占位符但查無 `shortSha`；(c) Docs 請求失敗；(d) `promptSourceMode === 'sheet'`。
-  * **預期結果**：(a) 以 Docs 模板代入全部變數寫入剪貼簿並彈綠字 Toast；(b) 絕不殘留 `{target_repo_url}` 或 `{commit_sha}`，改降級 `'gist & grep'` 或 `buildOfflineFallbackPrompt('qatp_gist', ...)`；(c) 自動切入 Sheet CSV 再失敗則退至離線保底；(d) 走 Sheet ➔ `assemblePrompt` ➔ 離線保底，全程不發任何 `POST`/`PATCH` 請求。
-  * **代碼 AST 語意錨點推演**：`runExtractAndCopyPipeline` 內 緊鄰 `if (config.promptSourceMode === 'doc' && config.docPromptUrlQatp)` 與 `if (!finalText)` 處。
+* **TC-NEW-07：重大訊息近 4 月查詢與固定 90 天回溯 (`NEW-07`)**
+  * **測試情境**：於月初（如 12/02）執行重訊查詢，檢驗 9 月上中旬重訊（如 9/11）是否被遺漏。
+  * **操作步驟**：追蹤 `fetchRecentMajorEvents` 之 `months` 陣列與 `cutoffYmd` 計算及 MOPS/TWSE/TPEx 過濾條件。
+  * **預期結果**：`months` 包含 `[0, -1, -2, -3]` 並平行發起 4 個月 MOPS POST；`cutoffDate` 以 `cstNow.getTime() - (90 * 86400000)` 精確換算為 `YYYY/MM/DD` 並統一篩選 `date >= cutoffYmd`（裁罰缺日期 `"-"` 除外）。
+  * **代碼 AST 語意錨點**：`fetchRecentMajorEvents` 內緊鄰 `const months = [0, -1, -2, -3]` 與 `const cutoffDate =` 處。
 
-* **TC-NEW-07：`runExtractGeneralPromptPipeline()` 免重投唯讀提取與無壞指令保證**
-  * **測試情境**：於 Gist 永久檢視頁觸發 `#gist-qatp-btn-general-extract`，檢驗檔案萃取、純 `GET` 查倉與無 Token 時之降級行為。
-  * **操作步驟**：
-    1. 追蹤 `getCanonicalGistUrl()`、檢視卡片檔名過濾、`fetchLatestRelayHeadSha` 調用及無 `hasValidRepoHead` 分支。
-    2. 檢查是否存在任何 `POST`、`PATCH` 或 `triggerSaveAction` 調用。
-  * **預期結果**：排除空檔名、`..` 及 `/` 開頭路徑後組裝 `{file_list}`；僅發起 `GET` 查詢 `HEAD` 7 碼 `shortSha`；取得成功且模板可用時輸出綠字 Toast 並寫入完整指令；無 Token 或查詢失敗時不輸出 `git checkout -f ` 空參數壞指令，改以安全降級文本寫入剪貼簿並彈黃字警示。
-  * **代碼 AST 語意錨點推演**：`runExtractGeneralPromptPipeline` 內 緊鄰 `const targetGistUrl = getCanonicalGistUrl();` 至 `await writeToClipboard(finalPromptText);` 處。
+* **TC-NEW-08：MOPS Q2 實測現金流回寫補齊 `q1` (`NEW-08`)**
+  * **測試情境**：最新季 `q0` 為 Q3、次新季 `q1` 為 Q2，且 FinMind Q2 缺列 `divPaid`（`q1.divPaid === null`）或 `debtNet === null`（如 `4173`、`6294`）。
+  * **操作步驟**：追蹤 `fetchAllFinMindData` 中 `mopsCf1` 回傳後對 `q1` 之回寫邏輯。
+  * **預期結果**：當 `q1Params.qNum === 2` 且 `mopsCf1.ok && mopsCf1.data` 時，將 Q2 MOPS 實測 `divPaid`（確保為負流出或 0）與借款淨額回填至 `q1` 對應欄位並設 `q1.mopsSupplemented = true`。
+  * **代碼 AST 語意錨點**：`fetchAllFinMindData` 內緊鄰 `if (q1 && q1Params && q1Params.qNum === 2` 處。
 
-* **TC-NEW-08：`mirrorToGitHubRelay()` 四態投送中對 Docs 雙軌與防污染整合驗證**
-  * **測試情境**：於 `'1'`、`general_init`、`general_followup`（開／關複製）與 `handoff` 四種模式下執行推倉後提示詞分流。
-  * **操作步驟**：檢視 `mirrorToGitHubRelay` 步驟 5 各模式條件分支。
-  * **預期結果**：`'handoff'` 推倉後直接 `return`，絕對不碰剪貼簿；`'1'` 與 `'general_init'` 在 `doc` 模式下優先拉取對應 `docPromptUrlQatp` / `docPromptUrlGeneral` 並降級 Sheet ➔ 離線保底；`'general_followup'` 僅在 `generalFollowupCopyPrompt === true` 且 (`followupDocUrl` 非空 或 `followupKw` 非空) 時優先拉取 `docPromptUrlGeneralFollowup` 並複製，否則保持靜默不碰剪貼簿。
-  * **代碼 AST 語意錨點推演**：`mirrorToGitHubRelay` 內 緊鄰 `if (mode === 'handoff')`、`if (mode === 'general_init')`、`if (mode === 'general_followup')` 及 `const hasFollowupSource =` 處。
+* **TC-NEW-09：單頁財務比率非同步冷啟動兜底 (`NEW-09`)**
+  * **測試情境**：在記憶體 `marketMetaCache` 為空時直達 `2812?s=financial-ratio` 執行單頁抓取。
+  * **操作步驟**：追蹤 `MODULE_REGISTRY['financial-ratio'].domParserFn` 簽名、正則 `FINANCIAL_INDUSTRY_REGEX` 及 OpenAPI 兜底請求與呼叫端 `await`。
+  * **預期結果**：`domParserFn` 為 `async (doc, limit)`；`FINANCIAL_INDUSTRY_REGEX` 包含 `台中銀`；冷啟動未命中時 `await fetchCompanyMarketMeta(curCode)` 並以 `industryCode === '17'` 或 `isFinancialIndustry` 啟動流動／速動比率遮罩；且 `executeSinglePageScrape` 與 `checkAndExecuteWorkerTask` 皆正確 `await mod.domParserFn(...)`。
+  * **代碼 AST 語意錨點**：`MODULE_REGISTRY['financial-ratio'].domParserFn` 內緊鄰 `await fetchCompanyMarketMeta(curCode)` 處。
 
-* **TC-NEW-09：設定面板 Tab 4 雙軌介面、測試拉取與儲存攔截驗證**
-  * **測試情境**：檢查 `#pane-cloud` 新增之單選群組、`#gist-qatp-doc-source-panel` 顯隱連動、`🔍 測試拉取` 與 `💾 儲存設定` 驗證邏輯。
-  * **操作步驟**：檢視 `openConfigModal` 內 `secPromptSource`、`createDocPromptRow`、`toggleDocPanel` 與 `btnSave.addEventListener('click', ...)`。
-  * **預期結果**：切換 `'sheet'`/`'doc'` Radio 即時透過行內 `style.display` 切換子面板；`🔍 測試拉取` 成功顯示精確行數與字元數、失敗顯示紅字原因；儲存時若任一非空 Docs 連結無效則紅字阻斷儲存。
-  * **代碼 AST 語意錨點推演**：`openConfigModal` 內 緊鄰 `const secPromptSource = document.createElement('div');`、`const toggleDocPanel =` 與 `const nextDocQatp = rowDocQatp.inputEl.value.trim();` 處。
+* **TC-NEW-10：大盤首頁單頁按鈕自動改道背景快抓 (`NEW-10`)**
+  * **測試情境**：在 `/forum/market` 無 `?s=technical-analysis` 頁面點擊單頁抓取鈕。
+  * **操作步驟**：追蹤 `getCurrentPageModule()` 與 `executeSinglePageScrape('market_kline')` 執行路徑。
+  * **預期結果**：立即彈出 Toast `"⏳ 大盤首頁自動改走背景快抓..."` 並委派 `startQuickModuleScrape('market_kline')` 直接 `return`，不進入原地 20 秒 `singleScrapePoller` 等待。
+  * **代碼 AST 語意錨點**：`executeSinglePageScrape` 內緊鄰 `if (moduleKey === 'market_kline' && location.pathname.includes('/forum/market')` 處。
 
-#### 🔄 維度二：關鍵防禦機制實體存活審查 (TC-REG-01 ~ TC-REG-06)
+* **TC-NEW-11：三顆 `[⚡單抓]` 泛化背景 Worker 與即時五檔子頁籤解鎖 (`NEW-11`)**
+  * **測試情境**：於個股子頁籤（如 `?s=dividend`）點擊頂部 `#cm-btn-realtime-single`；於主頁籤點擊 `#cm-btn-realtime-single`；點擊 `#cm-btn-kline-single` 與 `#cm-btn-market-kline-single`。
+  * **操作步驟**：追蹤 `startQuickModuleScrape(targetModKey)` 與 `#cm-btn-realtime-single.onclick` 分流邏輯及互斥按鈕鎖定狀態。
+  * **預期結果**：無 `sParam` 時原地執行 `executeSinglePageScrape('realtime')`；有 `sParam` 時改呼 `startQuickModuleScrape('realtime')` 開啟 `CMScrapeWorker` 跳至 `/stock/${stockId}` 抓完複製關閉，結束時 `cm_last_scraped_stock_id` 對 `market_kline` 寫 `"TAIEX"`，其餘寫 `task.stockId`；任務進行期間所有快捷單抓與批次按鈕同步 `disabled`。
+  * **代碼 AST 語意錨點**：`startQuickModuleScrape` 函式體及 `createUI` 內 `#cm-btn-realtime-single` 點擊處理處。
 
-* **TC-REG-01：CSS Specificity Guard（動態外觀樣式不被反向鎖死）**
-  * **測試情境**：審查 `#gist-qatp-injected-style` 全體 CSS 規則，確認使用者動態自訂或程式行內切換之屬性未被 `!important` 或高權重前綴壓制。
-  * **操作步驟**：掃描 `injectStyles()` 樣式表字串中所有 `!important` 出現位置。
-  * **預期結果**：僅 `.gist-qatp-spotlight` 之 `box-shadow` 與 `transition` 使用 `!important`；`display`、`font-size`、`line-height`、`max-width`、`left`、`top`、`right`、`bottom` 均無 `!important`，確保 `#gist-qatp-doc-source-panel`、實體顯隱與字體縮放行內樣式即時生效。
-  * **代碼 AST 語意錨點推演**：`injectStyles` 內 緊鄰 `styleEl.textContent =` 與 `.gist-qatp-spotlight` 處。
+* **TC-NEW-12：FinMind 異常降級結尾識別行保全 (`Dola P3-a`)**
+  * **測試情境**：模擬 FinMind API 逾時失敗（`fmRes.ok === false`）或 `formatFinMindSection` 發生拋錯進入 `catch (fmFmtErr)`，涵蓋獨立背景模式、雙引擎平行模式與 `#cm-btn-finmind-single`。
+  * **操作步驟**：比對三處組裝分支在失敗與例外路徑之輸出尾行與 Toast/狀態列回饋。
+  * **預期結果**：全數調用 `buildFinMindDegradedEndLine` 輸出 `【${stockId}${resolvedName ? " " + resolvedName : ""} | ⚠️ FinMind 異常降級，以上為結尾】`，且 `catch (fmFmtErr)` 設 `hasFinMindFormatErr = true` 並輸出警告 Toast。
+  * **代碼 AST 語意錨點**：`buildFinMindDegradedEndLine` 定義處、`startRelayBatchScrape` 與 `createUI` 內 `fmSingleBtn.onclick` 之降級/例外分支。
 
-* **TC-REG-02：正則換行吞噬防禦與雙連字號安全審查**
-  * **測試情境**：檢查代碼內全部正規表示式是否違反換行邊界門禁（禁用 `.*`/`.*?` 與 `s` 旗標共構、禁用空交替分支）。
-  * **操作步驟**：複查 `sanitizePromptDocText`、`ensureGistUrlInPrompt`、`classifyClipboardText`、`isViewCardTruncated`、`isHtmlResponse`、`BRANCH_NAME_REGEX`、`safeFileRegex` 之正則定義。
-  * **預期結果**：所有清洗與匹配正則均具明確非空錨點或單字元邊界，無任何 `dotAll` 跨行吞噬或空交替全位置命中缺陷。
-  * **代碼 AST 語意錨點推演**：`sanitizePromptDocText` 內 緊鄰 `out.replace` 處；`classifyClipboardText` 內 緊鄰 `const isStandaloneCodeHeader =` 處。
+* **TC-NEW-13：MOPS 財報 HTML 鎖定首張有效主表 (`MV-05`)**
+  * **測試情境**：模擬 MOPS 回傳多張 `<table>`，首張為主表（含目標科目），尾端另有附註附表。
+  * **操作步驟**：追蹤 `parseMopsCashFlowHtml` 與 `parseMopsLeaseLiabHtml` 表格遍歷控制流。
+  * **預期結果**：`parseMopsCashFlowHtml` 跳過無效短表（`trs.length <= 5 && !hasCfKw`），於首張命中有效科目（`matchedCount > 0`）後立即 `break`；`parseMopsLeaseLiabHtml` 於首張命中租賃負債列（`hasAnyLeaseRow === true`）後立即 `break`，不受尾表雜訊污染。
+  * **代碼 AST 語意錨點**：`parseMopsCashFlowHtml` 與 `parseMopsLeaseLiabHtml` 內 `for (let tIdx = 0; tIdx < tables.length; tIdx++)` 迴圈尾部 `break` 處。
 
-* **TC-REG-03：Git Trees 無 `base_tree` 清場、`HF-01`／`HF-05` 大檔 Raw 備援與 HTML 豁免存活**
-  * **測試情境**：確認檢視態推倉流程未因 v1.2.1 修改遭到破壞。
-  * **操作步驟**：追蹤 `mirrorToGitHubRelay` 步驟 3 與步驟 4、及 `isViewCardTruncated`、`isHtmlResponse` 實作。
-  * **預期結果**：`POST .../git/trees` 維持不帶 `base_tree`；`isViewCardTruncated` 維持剝除 `.markdown-body`、隱藏節點與檔名節點；非標記檔 Raw 回傳 HTML 或顯式截斷抓取失敗時維持 Fail-Fast 中止；無橫幅 Markdown 卡片 Raw 失敗維持渲染文字降級。
-  * **代碼 AST 語意錨點推演**：`mirrorToGitHubRelay` 內 緊鄰 `const viewState = isViewCardTruncated(container, lineNodes);` 與 `{ tree: treeItems }` 處。
+* **TC-NEW-14：現流單季拆算連續性校驗與 LTM 覆蓋季數標記 (`3rd OBS-05`)**
+  * **測試情境**：模擬同年度跳季缺期資料（如僅有 Q1 與 Q3 累計現流，缺 Q2）或 LTM 僅含 3 季有效 `ocf`。
+  * **操作步驟**：追蹤 `normalizeCashFlow` 中 `isContinuousPrev` 判斷及 `ltmQuartersCount` 輸出格式。
+  * **預期結果**：當 `curQ - prevQ !== 1`（非首期且不連續）時，`calcDelta` 強制回傳 `null` 不盲目相減；LTM 表頭依實際有效季數輸出 `(4季完整)` 或 `(覆蓋 ${validLtmQ} 季)`。
+  * **代碼 AST 語意錨點**：`normalizeCashFlow` 內緊鄰 `const isContinuousPrev =` 與 `formatFinMindSection` 內緊鄰 `const ltmCovTag =` 處。
 
-* **TC-REG-04：三熱鍵撞鍵阻斷、中鍵排除實體 C 與拖曳失焦清理存活**
-  * **測試情境**：確認熱鍵 `F8`/`F4`/`+F4` 撞鍵防護、中鍵點擊實體 C 排除及 `bindElementDrag` 失焦監聽移除存活。
-  * **操作步驟**：檢查 `findHotkeyConflicts`、`setupMiddleClickDispatcher`、`bindElementDrag` 內 `onMouseUp` 與 `mountDockOrb`。
-  * **預期結果**：三熱鍵重複於儲存時紅字阻斷、於啟動／匯入時黃字警示；中鍵調度器 `closest(...)` 包含 `#gist-qatp-general-bar`；`bindElementDrag` 與 `mountDockOrb` 於 `onMouseUp` 移除 `blur` 與 `mouseleave` 監聽。
-  * **代碼 AST 語意錨點推演**：`setupMiddleClickDispatcher` 內 緊鄰 `#gist-qatp-general-bar` 處；`bindElementDrag` 內 緊鄰 `window.removeEventListener('blur', onMouseUp);` 處。
+* **TC-NEW-15：Watchdog 預算對齊與 `applyJsonData` 兩階段原子提交 (`3rd OBS-06/07`)**
+  * **測試情境**：(a) Worker K 線輪詢達 50 次上限；(b) `applyJsonData` 匯入包含有效 `finmind_token` 但 `categories` 結構損毀之 JSON。
+  * **操作步驟**：檢查 `watchdogTimer` 毫秒常數；追蹤 `applyJsonData` 預檢失敗分支是否先寫入 `GM_setValue`。
+  * **預期結果**：`watchdogTimer` 為 `28000` ms（大於 `1500 + 25000 = 26500` ms）；`applyJsonData` 先檢驗 `isValidCategoriesStructure` 不過即回傳 `{ ok: false, errorHandled: true }`，對既有 `GM_setValue`、`CONFIG` 與 DOM 執行零寫入。
+  * **代碼 AST 語意錨點**：`checkAndExecuteWorkerTask` 內 `watchdogTimer = setTimeout(..., 28000)` 及 `createUI` 內 `applyJsonData` 函式體。
 
-* **TC-REG-05：模板 `$` 特殊符號免展開保護 (`applyTemplateVariables`)**
-  * **測試情境**：當 Gist 檔案清單或網址含 `$$`、`$1`、`$&`、`$'` 時，透過 Docs 或 Sheet 模板置換不得觸發 `String.prototype.replace` 特殊展開。
-  * **操作步驟**：檢查 `applyTemplateVariables` 與 `ensureGistUrlInPrompt` 實作。
-  * **預期結果**：全量使用 `() => safeVal(...)` 箭頭函式替換，`$` 字元原樣保留。
-  * **代碼 AST 語意錨點推演**：`applyTemplateVariables` 內 緊鄰 `const safeVal =` 處。
+* **TC-NEW-16：法人總評 HTML 實體解碼與換行存活性驗證 (`DOM-01`)**
+  * **測試情境**：輸入包含多段落 `<p>第一段&nbsp;&quot;引號&quot;</p><p>第二段&lt;5%&gt;<br>第三行&amp;結尾</p>※免責聲明` 之總評 HTML。
+  * **操作步驟**：追蹤 `institutional-target` 標籤剝除、HTML 實體替換鏈（`&nbsp;`、`&quot;`、`&lt;`、`&gt;`、`&#39;`、`&amp;`）、警語去除、水平空白壓縮 `[^\S\r\n]+` 與多餘空行收斂 `\n{3,}`。
+  * **預期結果**：輸出完整保留段落間換行結構（`第一段 "引號"\n\n第二段<5%>\n第三行&結尾`），無殘留 HTML 實體，無跨行壓扁成單行現象。
+  * **代碼 AST 語意錨點**：`MODULE_REGISTRY['institutional-target'].domParserFn` 內緊鄰 `if (keyText.includes("總評"))` 處。
 
-* **TC-REG-06：雙層 Context 災難復原與儲存降級相容性 (`QP-Track1-DualLayer-Rescue`)**
-  * **測試情境**：驗證 `saveConfig` 於 `GM_setValue` 失效時切換至 `transientConfigCache` 不導致面板例外崩潰，且保留對頁面 Context / Tampermonkey 沙盒雙層救援鍵名之相容性。
-  * **操作步驟**：追蹤 `loadConfig`、`saveConfig` 及 `openConfigModal` 內 `savedOk` / `importedSavedOk` 判斷分支。
-  * **預期結果**：寫入失敗時維持記憶體暫態套用並彈出黃字提示，不偽報儲存成功；所有持久化鍵名（`gist_qatp_config_v2`、4 組位置鍵）保持不變。
-  * **代碼 AST 語意錨點推演**：`saveConfig` 內 緊鄰 `transientConfigCache = JSON.parse(JSON.stringify(newConfig));` 處；`openConfigModal` 內 緊鄰 `if (savedOk)` 處。
+* **TC-NEW-17：孤兒任務自動清理、手動解鎖選單與 Fetch 效能清潔 (`8th RISK-01` & Hygiene)**
+  * **測試情境**：(a) 殘留 `startedAt` 超過 180 秒（或無 `startedAt`）且 `active: true` 之 `cm_batch_task` 時重新載入主頁面；(b) 觸發選單 `"🔓 清除卡住的批次任務"`；(c) 頁面發起非 K 線目標網址之 `fetch` 請求。
+  * **操作步驟**：檢查 `initMainApp` 冷啟動 `orphanTask` 檢查、手動解鎖回呼重置範圍與 `setupNetworkInterceptor` `fetch` 分支。
+  * **預期結果**：冷啟動自動清除逾期孤兒 `cm_batch_task`；手動解鎖選單重置所有旗標並恢復按鈕可用態；非 K 線目標 URL 之 `fetch` 不執行 `response.clone()`。
+  * **代碼 AST 語意錨點**：`initMainApp` 內緊鄰 `const orphanTask = GM_getValue` 處、`GM_registerMenuCommand("🔓 清除卡住的批次任務"` 處，以及 `setupNetworkInterceptor` 內 `if (isTargetUrl)` 處。
 
-#### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-01 ~ TC-RISK-04)
+#### 🔄 維度二：關鍵防禦機制實體存活審查 (TC-REG-xx)
 
-* **TC-RISK-01：Turbo / PJAX 重複進入與實體 C 座標縮放邊界夾取**
-  * **測試情境**：GitHub Gist SPA 切換頁面觸發 `turbo:load` 或 `pjax:end`，以及變更字型或縮放視窗後，實體 C（擴充為 4 顆按鈕）是否重複掛載或溢出視窗底部／右側。
-  * **操作步驟**：追蹤 `mountGeneralBar()` 去重守衛 `if (!bar)`、`applyGeneralBarPosition()` 雙維度 Clamp 及 `bindElementDrag` 內 `window.resize` 監聽器。
-  * **預期結果**：ID `#gist-qatp-general-bar` 防止重複掛載；新增第 4 顆按鈕後高度增加，`applyPosition` 依實際 `offsetHeight` 將 `targetTop` 夾取於 `[8, innerHeight - elHeight - 8]` 內不溢出。
-  * **代碼 AST 語意錨點推演**：`mountGeneralBar` 內 緊鄰 `if (!bar)` 處；`applyPosition` 內 緊鄰 `targetTop = Math.max(margin` 處。
+* **TC-REG-01：雙軌網路攔截與副圖表表頭守衛存活**
+  * **檢查目標**：確認 `isValidKlineHeaders` 仍同時驗證 `"日期"` 與 (`"收盤"` 或 `"開盤"`)，`JsonCsv` 降級保留 7/8 碼日期格式化。
+  * **代碼 AST 語意錨點**：`setupNetworkInterceptor` 內 `isValidKlineHeaders` 與 `processInterceptedData`。
+* **TC-REG-02：CSS Specificity Guard 動態外觀權重防呆**
+  * **檢查目標**：核對 `injectStyles()` 內 `GM_addStyle` 規則，確認動態座標 (`#cm-main-panel` `top`/`left`)、動態遮罩 (`#acc-etf`/`#acc-finance`/`.cm-stock-only-cb` `display`)、`--cm-fs`/`--cm-hfs`、`centerW`/`drawerW`、`selectMaxW`、`.cm-conf-input` 寬度及按鈕背景色均未被 `!important` 或高權重選擇器壓制。
+  * **代碼 AST 語意錨點**：`injectStyles` 內 `GM_addStyle` 模板字串。
+* **TC-REG-03：Self-XSS 與選擇器注入防禦存活**
+  * **檢查目標**：`escapeHtml`、`MODULE_KEY_REGEX` 白名單過濾及 `#cm-btn-save-profile` 使用 `.find(el => el.value === modKey)` 與 `isContextHidden(cb)` 完整存活，無字串拼接進 CSS 選擇器。
+  * **代碼 AST 語意錨點**：`sanitizeCategoryModules` 及 `#cm-btn-save-profile.onclick`。
+* **TC-REG-04：`flattenTableGrid` 與 `dividend` 佔位子列過濾存活**
+  * **檢查目標**：`flattenTableGrid` 仍以 `maxBodyLen > 0` 為優先欄寬基準；`dividend` 佔位子列仍綁定 `subRows.has(idx)` 與 `(iCash >= 0 || iStk >= 0)` 前置守衛。
+  * **代碼 AST 語意錨點**：`flattenTableGrid` 及 `MODULE_REGISTRY['dividend'].domParserFn`。
+* **TC-REG-05：`balance-sheet` 13 欄、600ms 輪切與 `!t.includes("一年內")` 存活**
+  * **檢查目標**：三表 600ms 切換復原、末層表頭無 `.filter(Boolean)` 及 `dLongIdx` 排除 `"一年內"` 完整存活。
+  * **代碼 AST 語意錨點**：`MODULE_REGISTRY['balance-sheet'].domParserFn`。
+* **TC-REG-06：雙抽屜職責隔離與 K 線按鈕無 `wheel` 契約存活**
+  * **檢查目標**：右抽屜 `#cm-cfg-save` 絕不讀寫 `cm_finmind_token`；`#cfg-prof-stock-ktype` 與 `#cfg-prof-market-ktype` 僅綁定 `click` 與 `contextmenu` (`e.preventDefault()`)，無 `wheel` 監聽器。
+  * **代碼 AST 語意錨點**：`createUI` 內 `#cm-cfg-save.onclick` 與 K 線週期按鈕監聽綁定區。
+* **TC-REG-07：銀行業損益校驗降噪與合約負債忠實呈現存活**
+  * **檢查目標**：`normalizeFinStatements` 不將 `'淨收益'` 加回製造業營收；`runDualSourceValidation` 對 `isFinancialFormat` 僅核對稅後淨利；`normalizeBalanceSheet` 不納 `OtherCurrentLiabilities` 入合約負債。
+  * **代碼 AST 語意錨點**：`normalizeFinStatements`、`normalizeBalanceSheet` 及 `runDualSourceValidation` 錨點 1。
+* **TC-REG-08：清理正則換行安全複掃**
+  * **檢查目標**：全碼無 `.*?` + `s` 旗標跨行吞噬、無空交替分支 `/(?:|A)/`、單行文字清洗皆鎖定 `[^\S\r\n]*` 或顯式排除 `\n`/`\r`。
+  * **代碼 AST 語意錨點**：全檔案所有 `.replace(` 與 `.match(` 正則字面量。
 
-* **TC-RISK-02：Docs 模式切換後 `assemblePrompt` 與 `runExtractAndCopyPipeline` 一致性風險**
-  * **測試情境**：檢查是否存在其他直接呼叫 `assemblePrompt()` 的入口（如 `checkSessionGuards` 哨兵 3 觸發儲存後自動複製 QATP）在 `promptSourceMode === 'doc'` 下行為是否一致。
-  * **操作步驟**：追蹤 `checkSessionGuards` 哨兵 3 (`pendingQatp === '1'`) 呼叫 `runExtractAndCopyPipeline()` 的路徑。
-  * **預期結果**：哨兵 3 係調用 `runExtractAndCopyPipeline()`，因此儲存並複製 QATP 跳轉後亦同步享有 Docs 雙軌模式與降級保護，無路徑分歧漏洞。
-  * **代碼 AST 語意錨點推演**：`checkSessionGuards` 內 緊鄰 `if (pendingQatp === '1'` 與 `runExtractAndCopyPipeline();` 處。
+#### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
-* **TC-RISK-03：Docs 模板含未預期佔位符或連點提取按鈕之非同步競態**
-  * **測試情境**：當用戶輸入自訂 Google Docs 模板內含 `{target_repo_url}` 但當前帳號無 Token 時，或連續快速點擊提取按鈕，檢查是否發生剪貼簿錯亂或未替換佔位符外洩。
-  * **操作步驟**：檢查 `runExtractAndCopyPipeline` 內 `/\{target_repo_url\}|\{commit_sha\}/` 安全護欄，及 `runExtractGeneralPromptPipeline` 內 `hasValidRepoHead === false` 分支。
-  * **預期結果**：`runExtractAndCopyPipeline` 強制以安全護欄擋下殘留佔位符；`runExtractGeneralPromptPipeline` 遇 `rawTemplate` 含 `{commit_sha}` 且無 SHA 時強制轉用 `buildOfflineFallbackPrompt('general_init', degradedCtx)`，杜絕殘缺佔位符寫入剪貼簿。
-  * **代碼 AST 語意錨點推演**：`runExtractAndCopyPipeline` 內 緊鄰 `if (/\{target_repo_url\}|\{commit_sha\}/.test(finalText))` 處；`runExtractGeneralPromptPipeline` 內 緊鄰 `if (rawTemplate && !/\{commit_sha\}/.test(rawTemplate))` 處。
+* **TC-RISK-01：多按鈕併發互搶 `CMScrapeWorker` 防踩踏推演**
+  * **推演情境**：批次進行中時點擊 `#cm-btn-realtime-single`、`#cm-btn-kline-single` 或 `#cm-btn-market-kline-single`；或快捷快抓進行中時觸發批次熱鍵 (`F8`)。
+  * **預期結果**：全域互斥鎖（`cm_batch_task.active || isStandaloneFinMindRunning || isQuickKlineRunning`）攔截並提示錯誤 Toast，按鈕維持 `disabled`，且不與獨立 `#cm-btn-finmind-single`（`isFinMindSingleBtnRunning`）相互死鎖。
+* **TC-RISK-02：主分頁輪詢無競態寫回與 `15000ms` FinMind 等待閘門**
+  * **推演情境**：Worker 提前 2 秒完賽而 FinMind/MOPS 仍在背景請求中（未滿 `15000ms` vs 超過 `15000ms`）。
+  * **預期結果**：正常輪詢期間主分頁絕不回寫 `cm_batch_task`；未滿 `15000ms` 時繼續等待，超過 `15000ms` 時強制標記 `fmState.done = true` 降級產出含標準結尾識別行之結果，不阻斷 CMoney 複製。
+* **TC-RISK-03：`CMScrapeWorker` 隔離與 `taskSnapshot` 透傳**
+  * **推演情境**：使用者在非預設 Profile 下發起快速 K 線抓取或批次抓取開啟 `CMScrapeWorker` 分頁。
+  * **預期結果**：Worker 分頁 `initMainApp` 於 `injectStyles()` 與 `checkAndExecuteWorkerTask()` 後立即 `return`，不建置面板亦不執行 `applyAutoRoute()`，K 線週期與筆數完全讀取 `task.kline_cfg` 快照。
+* **TC-RISK-04：全市場 OpenAPI 記憶體隔離與併發去重**
+  * **推演情境**：冷啟動於 `financial-ratio` 與 `finmind_supp` 同時或連續呼叫 `fetchCompanyMarketMeta`。
+  * **預期結果**：`marketMetaInFlight` 合併重複請求並透過 `.finally()` 釋放；回應僅寫入 `marketMetaCache` (`Map`)，絕不寫入 `sessionStorage` 撐爆配額。
+* **TC-RISK-05：Worker 28000ms Watchdog 熔斷與單次原子寫回**
+  * **推演情境**：Worker 分頁卡死超過 `28000ms` 或末模組完成後觸發 `watchdogTimer`。
+  * **預期結果**：`isWatchdogFired = true` 阻斷延遲回呼，標記 `【抓取失敗】`，末模組設定 `active = false` 後僅執行單一次 `GM_setValue` 並 `window.close()`。
+* **TC-RISK-06：單頁 K 線輪詢 20s 內快速切換模組防覆寫**
+  * **推演情境**：執行 K 線單頁抓取進入 500ms `singleScrapePoller` 等待期間，使用者切換頁面再次觸發非 K 線單頁抓取。
+  * **預期結果**：`executeSinglePageScrape` 入口無條件清除前次 `singleScrapePoller`，杜絕舊輪詢回呼覆寫新頁面結果。
 
-* **TC-RISK-04：三檔全域字型（12px / 15px / 20px）對實體 A/B/C 與 Modal 之佈局擠壓**
-  * **測試情境**：設定 `buttonFontSize` 為極小 `12px`、預設 `15px` 與極大 `20px`，檢驗實體 C 4 顆按鈕在 `single`、`double`、`horizontal` 佈局下之盒模型與折行表現。
-  * **操作步驟**：檢查 `injectStyles()` 中 `.gist-qatp-btn`、`white-space: nowrap`、`flex-shrink: 0`、`box-sizing: border-box` 與 `.gist-qatp-layout-horizontal` 之 `flex-wrap: wrap`。
-  * **預期結果**：無固定像素高度鎖死容器，按鈕隨字體自然撐開，窄視窗下橫向排版自動折行不裁切。
-  * **代碼 AST 語意錨點推演**：`injectStyles` 內 緊鄰 `.gist-qatp-layout-horizontal` 與 `.gist-qatp-btn` 處。
+#### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (TC-DEBT-xx)
 
-#### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (TC-DEBT-01 ~ TC-DEBT-03)
-
-* **TC-DEBT-01：極端殘缺組態與舊版 v1/v1.2.0 升級自癒推演**
-  * **測試情境**：傳入缺少 `promptSourceMode`、`docPromptUrlQatp`、`docPromptUrlGeneral`、`docPromptUrlGeneralFollowup` 的舊版 v1.2.0 JSON 或 `{}` 殘缺物件至 `loadConfig()`。
-  * **操作步驟**：追蹤 `loadConfig()` 逐鍵回退賦值邏輯。
-  * **預期結果**：0 例外拋出；`promptSourceMode` 回退 `'sheet'`，3 個 Docs URL 回退 `''`，所有既有 36 項鍵值皆回退 `DEFAULT_CONFIG_V2_1_2` 基準。
-  * **代碼 AST 語意錨點推演**：`loadConfig` 內 緊鄰 `if (!raw || typeof raw !== 'object')` 至 `return config;` 處。
-
-* **TC-DEBT-02：全新安裝零狀態初始化推演**
-  * **測試情境**：GM Storage 與 Session Storage 完全空白時於 Gist 檢視頁與編輯頁執行 `init()`。
-  * **操作步驟**：追蹤 `init()` 內 8 個 `safeExec` 模組呼叫對空狀態之處理。
-  * **預期結果**：正常掛載實體 A、B、C（4 顆按鈕）與側邊手柄，看板正確顯示檔案數，無熱鍵衝突誤報。
-  * **代碼 AST 語意錨點推演**：`init` 內 緊鄰 `safeExec(mountGeneralBar, 'mountGeneralBar');` 處。
-
-* **TC-DEBT-03：變數讀寫活性與 Write-Only 殭屍變數核驗**
-  * **測試情境**：盤點本次新增與既有全部頂層常數／狀態變數／Config 欄位之讀取與寫入路徑。
-  * **操作步驟**：對比 `promptSourceMode`、`docPromptUrlQatp`、`docPromptUrlGeneral`、`docPromptUrlGeneralFollowup`、`transientConfigCache` 及 `qatpRegex`（歷史保留鍵）之讀寫引用。
-  * **預期結果**：4 項新增欄位皆同時具備寫入（`openConfigModal` 儲存／匯入）與讀取（`runExtractAndCopyPipeline`、`runExtractGeneralPromptPipeline`、`mirrorToGitHubRelay`、`openConfigModal` 渲染／匯出）路徑，無 Write-Only 殭屍變數；僅 `qatpRegex` 屬交接檔已聲明之歷史相容保留鍵（隨 `loadConfig`／`btnExportConfig` 讀取保留）。
-  * **代碼 AST 語意錨點推演**：`DEFAULT_CONFIG_V2_1_2` 內 緊鄰 `docPromptUrlGeneralFollowup` 處；`runExtractGeneralPromptPipeline` 與 `mirrorToGitHubRelay` 內讀取 `config.docPromptUrl*` 處。
+* **TC-DEBT-01：變數讀寫計數雙向核驗（Write-Only 殭屍變數排查）**
+  * **推演步驟**：盤點本版新增與保留之全域／物件欄位讀寫活性：`FM_CACHE_VERSION`、`cm_batch_task.startedAt`、`isQuickKlineRunning`、`activeQuickKlineRunId`、`cashFlow.ltmQuartersCount`、`q.debtNote`、`q1.mopsSupplemented`、`marketMeta` 回傳欄位。
+  * **預期結果**：全數欄位皆有明確寫入點與至少 1 處消費讀取點，無 Write-Only 殭屍變數（亦驗證 `cm_batch_task` 仍不含已廢除之 `lastProgressTime`）。
+* **TC-DEBT-02：損毀 Storage（`panel_pos` / `cm_acc_state` / `cm_scrape_categories` / `cm_hk_*`）冷啟動自癒**
+  * **推演步驟**：模擬 `panel_pos = { top: NaN, left: null }`、`cm_acc_state = []`、`cm_scrape_categories = []`、`cm_hk_single = 123`。
+  * **預期結果**：不拋出任何 `TypeError`；`panel_pos` 回退 `{ top: 150, left: 200 }`、`ACC_STATE` 回退獨立淺拷貝預設值、`CATEGORIES` 以深拷貝 `DEFAULT_CATEGORIES` 覆寫自癒、`matchHotkey` 以 `typeof hkString !== 'string'` 安全返回 `false`。
+* **TC-DEBT-03：全新安裝 0 狀態與 `applyJsonData` 非法輸入防護**
+  * **推演步驟**：模擬首次安裝無任何 `GM_*` 鍵值，以及向 `applyJsonData` 傳入 `null`、`[]`、`"bad"` 與損毀 `categories`。
+  * **預期結果**：首次安裝正常初始化 UI 與 `DEFAULT_CATEGORIES`；非法 JSON 輸入被拒絕且對既有設定 0 污染。
+* **TC-DEBT-04：雙層環境救援可行性驗證 (`QP-Track1-DualLayer-Rescue`)**
+  * **推演步驟**：對照《v3.9.7 技術交接檔》第十三章雙 Context 救援規範與 `v3.9.8` 持久化鍵，檢驗雙環境（預設頁面 Context 降級檢查 vs Tampermonkey 沙盒 Context 執行）覆蓋鍵名是否與 `v3.9.8` 完全一致（含 `cm_batch_task`、`cm_fm_cache_*`、`cm_finmind_token`）。
+  * **預期結果**：鍵名 100% 一致，雙環境執行救援指令可正確清理或重置狀態。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
-QA 執行完畢後，必須嚴格按以下結構回傳報告：
+QA 回傳報告必須嚴格依以下結構輸出：
 
 #### 3.1 測試環境與涵蓋範圍總覽
-* 確認規格四項定錨：`目標版本 1.2.1` ｜ `繁體中文 (zh-TW) / Userscript JavaScript` ｜ `By-Design 豁免清單第 1~4 項` ｜ `Profile-WebScript`。
-* 列出本次靜態白箱審查範圍與工具確認。
+* 明確核對並回報四項定錨：`目標版本號: 3.9.8`、`目標語系: JavaScript (Tampermonkey Userscript)`、`By-Design 豁免清單: 已載入 5 項對稱宣告`、`Profile: Profile-WebScript`。
 
 #### 3.2 四大維度逐項檢驗表格
-* 逐條列出 Phase 0（0.1~0.5）與 `TC-NEW-01`~`TC-NEW-09`、`TC-REG-01`~`TC-REG-06`、`TC-RISK-01`~`TC-RISK-04`、`TC-DEBT-01`~`TC-DEBT-03`。
-* 每列必須包含：`項目編號`、`驗收核心結論`、`語意錨點佐證`、`終審狀態標籤`（僅限 `[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]` ｜ `[🟡 未決待處置]`）。
+| 案例編號 | 檢驗項目摘要 | 實體代碼語意錨點 | 推演結果與證據 | 終審標籤 |
+| :--- | :--- | :--- | :--- | :--- |
+| `TC-NEW-01` ~ `TC-DEBT-04` | (逐項展開，嚴禁省略) | `{函式名} 內緊鄰 {字面量} 處` | (具體邏輯推演) | `[PASS]` / `[PASS (By-Design)]` / `[PASS (Retired)]` / `[FAIL]` / `[🟡 未決待處置]` |
 
 #### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
+*(凡涉及瀏覽器真實 SPA DOM、跨分頁切換、外部 API 實時回應、字體縮放渲染與雙 Context DevTools 測試之項目，統一納入本專區實機核對)*
 
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | **Docs 475+ 行與 `--depth 1` 剪貼簿保真測試** | `sanitizePromptDocText` 內 緊鄰 `out.replace` 處 與 `openConfigModal` 內 `btnTestFetch` 處 | 於設定面板切至 `📄 Google Docs` 並貼入含 475+ 行與 `--depth 1` 之公開 Docs 連結，點擊 `🔍 測試拉取` 及實體 A/C 提取按鈕，貼回 Toast 行數提示與剪貼簿實測行數及 `--depth 1` 保留截圖 | 待回填 |
-| **MV-02** | **未公開權限 Docs HTML 隔離與階梯降級測試** | `fetchDocPromptTemplate` 內 緊鄰 `isHtmlResponse(rawText)` 處 與 `runExtractAndCopyPipeline` 降級鏈處 | 填入未開放權限之 Google Docs 連結，點擊 `🔍 測試拉取` 確認出現紅字失敗 Toast；再點擊 `📋 提取已統整提示詞` 確認平滑降級至試算表或離線保底且剪貼簿產出完整指令 | 待回填 |
-| **MV-03** | **實體 C 第 4 顆按鈕零寫入免重投實測** | `mountGeneralBar` 內 `btnGeneralExtract` 與 `runExtractGeneralPromptPipeline` 處 | 於 Gist 永久檢視頁開啟 DevTools Network 面板，點擊實體 C `📋 提取通用提示詞`，驗證無任何 `POST`/`PATCH` 請求且剪貼簿成功取得含 `{file_list}` 與最新 7 碼 `shortSha` 之提示詞 | 待回填 |
-| **MV-04** | **動態外觀覆寫權重 (CSS Specificity) 與三檔字型實測** | `injectStyles` 內樣式規則 與 `openConfigModal` 內 `toggleDocPanel` 處 | 依序設定 `buttonFontSize` 為 `12`、`15`、`20`，切換 `single` / `double` / `horizontal` 佈局及切換 `promptSourceMode` Radio，確認無須重整頁面即時生效，且實體 A/B/C（4 顆按鈕）無截斷或重疊 | 待回填 |
-| **MV-05** | **Userscript 雙層 Context 脫困驗證 (`QP-Track1-DualLayer-Rescue`)** | `saveConfig` 內 `transientConfigCache` 與 座標鍵定義 `STORAGE_*_KEY` 處 | 分別於 (a) DevTools 預設頁面 Context 驗證降級清理 `localStorage` 與黃字沙盒提醒；(b) Tampermonkey 擴充套件沙盒 Context 驗證 `GM_deleteValue` 清理與重載復位成功 | 待回填 |
-
-*專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
+| **MV-01** | `6443 元晶` 配息中斷實測 | `fetchAllFinMindData` 內緊鄰 `expectedLatestYear` 處 | 單抓或批次執行 `6443`，貼回股利摘要行，確認顯示 `X＝0 年`（不得為 2 年） | 待回填 |
+| **MV-02** | `6294 智基` / `2812 台中銀` 長年配息上限實測 | `fetchAllFinMindData` 內緊鄰 `start11Y` 處 | 執行 `6294` 確認 `X＝11 年`；執行 `2812` 確認突破 7 年頂格達 11～12 年查詢窗上限 | 待回填 |
+| **MV-03** | `2409 友達` 有息負債背離 & `4173` / `6294` Q2 現流實測 | `fetchAllFinMindData` 內緊鄰 `isCondB` 與 `q1Params.qNum === 2` 處 | 貼回 `2409` 2026/Q2 `ℹ️` 警示與 `4173`/`6294` Q2 `(MOPS實測)` 股利值 | 待回填 |
+| **MV-04** | `2812` 冷啟動金融遮罩實測 | `MODULE_REGISTRY['financial-ratio'].domParserFn` 內緊鄰 `fetchCompanyMarketMeta` 與 `formatFinMindSection` 內 `isFin` 處 | 清除快取直達 `2812?s=financial-ratio` 按單頁抓取，確認流動/速動比為 `- (金融業不適用)`；確認 FinMind 資負有息負債與 Capex/FCF 遮罩 | 待回填 |
+| **MV-05** | 大盤首頁與子頁籤即時五檔 `[⚡單抓]` 實測 | `executeSinglePageScrape` 內 `market_kline` 委派與 `#cm-btn-realtime-single.onclick` | (1) 於 `/forum/market` 按黃色單頁鈕確認自動改道快抓並於 3～5 秒成功複製；(2) 於 `?s=dividend` 按即時五檔 `[⚡單抓]` 確認無紅字阻斷並於背景自動抓完關閉 | 待回填 |
+| **MV-06** | 三檔字體渲染 & CSS Specificity 動態屬性即時生效實測 | `getDynamicUIParams`、`injectStyles` 與 `createUI` 佈局 | 分別設定 `font_offset` 為 `0`、`4`、`8`，確認無截字折行；於設定與拖曳操作變更面板座標、情境遮罩與 Token 明碼切換，確認即時生效 | 待回填 |
+| **MV-07** | `QP-Track1-DualLayer-Rescue` 雙 DevTools Context 脫困實測 | `initMainApp` 持久化鍵與 `GM_registerMenuCommand` | 分別於 (a) 一般頁面 Console Context 與 (b) Tampermonkey 沙盒 Context 執行第十三章雙層救援指令，驗證降級警告與快取/任務清理無拋錯生效 | 待回填 |
 
 #### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-* 凡判定 `[FAIL]` 或異常者，附齊全 **缺陷復現 4 要素**（具體語意錨點、最小復現推演、實際 vs 預期、置信度標記與證據鏈）。
+*(若無則標註「無」。凡判定 `[FAIL]` 或發現異常，必須附帶：1. 具體語意錨點（零行號）；2. 最小復現邏輯推演；3. 實際行為 vs 預期行為；4. 置信度標記 🔴/🟡/⚪ 與證據鏈)*
 
 #### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-* 承接 Phase 0（0.1 至 0.5 項）獨立白箱發現；無發現時明文註記「Phase 0 五大項排查均未發現清單外缺陷」。
+*(承接 Phase 0.1～0.5 排查結果回報；若發現 `institutional-target` 中 `<br\s*[\/]?>` 等非阻斷細節微瑕，請依安全港原則列為 P3 衛生觀察項)*
 
-#### 3.4 最終 PASS / FAIL 簽核結論與發布建議
-* 依 6-A / 6-B 分階段簽核機制出具結論：若 3.2 表格靜態案例全數四態閉環通過且無未決 🟡，簽發 **【6-A 技術手冊封存核准】**（解除 ENG 交付責任），並將 `MV-01`～`MV-05` 列入 **【6-B 維運追蹤待辦】**；若存在 `[FAIL]` 或未決 🟡，依雙門禁 Fallback 退回修復。
+#### 3.4 最終簽核建議
+* **6-A 技術手冊封存條件**：當 3.2 表格全量靜態案例均達四態閉環（`[PASS]`／`[PASS (By-Design)]`／`[PASS (Retired)]`）、AST 變數無 Write-Only 殭屍且無未決之 `[🟡 未決待處置]` 項時，建議簽發 **【6-A 技術手冊封存核准】**，正式解除 ENG 交付責任並放行交接手冊生成；3.2.1 `MV-01`～`MV-07` 另入 **【6-B 現場實機維運追蹤待辦】** 獨立回填驗收。
+* **雙門禁 Fallback**：若 3.2 存在任何 `[FAIL]` 或 `[🟡 未決待處置]`，則暫緩 6-A 封存並啟動定向 Hotfix 修復流程。
 
 ---
 
-> *(PM 常駐說明：本對話維持【肆、 任務切換 Hook】監聽狀態；收到 QA 報告後將即刻啟動階段 4.5 仲裁，或於代碼簽核通過後進入階段 5 備忘錄收尾。)*
+*(本輪 QATP 已完成輸出，【肆、 任務切換 Hook】維持常駐監聽。後續當 QA 報告回傳進行仲裁，或接收到 `v3.9.8` 技術交接檔時，將立即切換進入階段 4.5 仲裁／階段 5 收尾／階段 6-A/6-B 簽核審查模式。)*
