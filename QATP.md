@@ -87,40 +87,40 @@
 
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
-> 🔒 **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`4.3.7` ｜ **2. 目標語系**：`JavaScript (Userscript / DOM / CodeMirror 6)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> **表頭規格預設值顯式定錨**：  
+> **1. 目標版本號**：`6.8.0` ｜ **2. 目標語系**：`繁體中文 (zh-TW / 相容簡繁轉換頁面)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
 
-> 🔒 **QATP 預判標籤總則與安全港閉環**：  
-> ① 預判 `[FAIL]` 嚴格限縮於 P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）。  
-> ② **非失真安全港**：輔助性讓步延遲（如微任務穩定讓步 `setTimeout`）未列入主矩陣者（惟欠缺必要讓步導致死循環或競態者除外）、合理豁免之 `[N/A]` 項目（非門禁最後依據者）、非實質縮寫或排版微瑕，一律列為 P3 工單衛生觀察項，嚴禁預判為 `[FAIL]`。
+> **QATP 預判標籤總則與安全港閉環**：  
+> ① 預判 `[FAIL]`（阻斷簽核）之允許集合嚴格限縮於：P0 嚴重工安缺陷、P1 架構安全級缺陷、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）。  
+> ② **非失真安全港**：輔助性讓步延遲未列入主矩陣（代碼無死循環/CPU 飆高前提下）、反向驗證清單中附合理豁免之 `[N/A]` 項（非不可豁免門禁之最後依據者）、非實質參數命名差異或排版微瑕，均嚴禁預判為 `[FAIL]`，統一列為 P3 工單衛生觀察項。
 
 ---
 
 ### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將發現記錄於【3.3.1】：
-* **0.1 【Shell / CLI / 外部進程與路徑轉義漏洞排查】**：核查全檔是否存在動態構造字串執行之 `eval`、`Function`、`innerHTML` 或未受 `getSafeDocLinkUrl` 協議白名單過濾之外部超連結。
-* **0.2 【字串與正則邊界吞噬排查】**：複掃 `DEFAULT_CONFIG.noiseSettings.customNoiseRegexes`、`sanitizeMarkdownArtifacts`、`executeSingleMatchSlice`、`sanitizeAffixText` 與 `getDolaDomFallbackText` 之 `\n` 接合邏輯，確認無 `.*?` 與 `s` (dotAll) 共構、無空交替分支 `(?:|...)`、無壓扁多行換行風險。
-* **0.3 【系統資源競爭、死鎖、洩漏與跨執行緒 GUI 讀寫排查】**：核查 `isDolaPreviewRunning` 併發互斥鎖於所有提早返回路徑是否均有 `finally` 解鎖；核查 `extractDolaCm6ViaBridge` 之 `timer`、`window.addEventListener` 與 `<script>` 標籤在成功與 `1500ms` 超時路徑是否雙向清除；核查 `ensureDolaPreviewOpen` 在 `10000ms` 輪詢上限內是否有死循環風險。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查頂層 IIFE 範圍、`GM_registerMenuCommand` 入口、`Storage` 與 `getQaQueue` 異常捕獲、`mountUI` 與 `init` 掛載鏈，確認不存在載入前 50ms 未防護之屬性存取或拋錯崩潰（注意 JS 正則字面量中 `\n` 屬合法轉義序列）。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：核查油猴雙層儲存實作（`GM_getValue` / `GM_setValue` 優先、異常時降級 `localStorage`）與 `setupMenuCommands` 選單救援指令，確認於擴充套件沙盒 Context 與頁面預設 Context 皆無未捕獲 `ReferenceError` 導致救援路徑斷裂。
+QA 必須於展開四維度表格前獨立完成下列五項底層白箱排查，任何風險須附 4 要素登錄於【3.3.1】：
+* **0.1 【輸入驗證與 XSS / Trusted Types 邊界排查】**：檢查書名 `document.title` / `h1.title` 與音軌 `item.title` 流入 `#hp_last_download_card` 時是否全數採用 `textContent` / `innerText`，排查有無任何新增 `innerHTML` 拼接污染。
+* **0.2 【字串與正則邊界吞噬排查】**：複掃 `extractBookName()` 內正則 `/^\s*([^\r\n]+?)(?=丨)/` 與 `h1Elem.textContent.replace(/<[^>]*>/g, '')` 是否符合單行邊界原則，驗證無 `s` (dotAll) 旗標、無 `.*?[\n]?` 跨行吞噬組合、無空交替分支。注意 JS 正則字面量內之 `\r`、`\n` 與 `\s` 屬合法轉義字元。
+* **0.3 【資源競爭、事件冒泡與 DOM 節點洩漏排查】**：排查 `#hp_btn_minimize` 之 `mousedown` 事件與 `#xmly_aux_header` 之 `makeDraggable` 是否存在拖拽搶佔衝突；檢查跨次重繪時 `#xmly_sidebar_min_tab` 是否具備單一節點去重 (`document.getElementById('xmly_sidebar_min_tab')`)，防止重複掛載。
+* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查頂層 IIFE 與前 10 行 `@version 6.8.0` 宣告；確認 `GM_registerMenuCommand` 在無宿主面板時亦能存活；確認 `GM_addStyle` 無任何 `!important` 逆向鎖死行內樣式。
+* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：審查油猴選單歸位指令及 DevTools Console 雙層救援設計：當面板因座標越界或處於收折隱藏狀態時，確認油猴選單可於擴充套件沙盒重置 `xmly_panel_minimized = false` 並恢復顯示；同時審查 `createStandalonePanel()` 內 `localStorage.getItem('xmly_aux_emergency_reset')` 同步機制在預設頁面 `top` Context 與擴充套件沙盒 Context 下之可行性與降級提示完整性。
 
 ---
 
 ### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
 
-1. **Dola 已開抽屜尊重手動選取策略【By-Design】**
-   * *說明*：`ensureDolaPreviewOpen` 內若 `isDolaPreviewActive()` 為真，或偵測到 `existingCopyBtn` 已存在（代表抽屜框體已開、正處換檔載入空窗期），刻意不點擊最後一張交付卡片，以保留使用者手動檢視歷史卡片或剛切換分頁的意圖。
-   * *合法對稱面*：目標為未開抽屜時自動開啟最後一張卡片；抽屜已開或換檔載入中時不自動跳轉末卡屬預期性防誤跳排除（非目標語系下之結構差異亦同屬 By-Design）。
-   * *不可豁免鐵律自查*：無衝突（不影響 Zero-Meltdown 與資料完整性）。
-2. **Dola 軌 2 DOM 降級之虛擬滾動邊界與軌 3 瀏覽器手勢限制【By-Design】**
-   * *說明*：僅當首選軌 `extractDolaCm6ViaBridge` 失效時才啟用軌 2 (`getDolaDomFallbackText`) 聚合可視 `.cm-line` 並標註 `(DOM 降級)`；若軌 1 與軌 2 皆空而進入軌 3 原生按鈕備援，當瀏覽器手勢過期拒絕寫入或封鎖 `navigator.clipboard.readText()` 時，系統刻意彈出 `4000ms` 警告 Toast 並阻斷 `F4` 入庫，嚴禁使用舊剪貼簿內容偽造成功。
-   * *合法對稱面*：目標成功情境須由軌 1 或軌 2 無損取得文本；在極端受限權限下誠實報警拒絕寫入髒資料屬預期性防禦排除。
-   * *不可豁免鐵律自查*：無衝突（完全落實資料完整性 P0 鐵律）。
-3. **既有雙軌降級、熱鍵讓渡、Trusted Types 零 `innerHTML` 與 SDK 透傳禁令【By-Design】**
-   * *說明*：延續 `v4.3.6` 既有聲明（Claude / Qwen / Z.AI 無預覽平滑降級、雙熱鍵同鍵阻斷、熱鍵留空讓渡 AHK、滾動更新同站覆蓋、全檔零 `innerHTML` 與無 `unsafeWindow`）。
-   * *合法對稱面*：上述站點在無右側抽屜時平滑降級至對話正文；非目標雙軌站點不顯示綠鍵屬預期架構分工。
-   * *不可豁免鐵律自查*：無衝突。
+1. **僅記錄最近 1 首音軌資訊**：
+   * **豁免內容**：`#hp_last_download_card` 僅顯示最近一次成功下載之單一音軌（書名、頁碼、名稱），不包含多首歷史清單（多筆歷史清單列為未來迭代需求）。
+   * **合法對稱面**：目標範圍為單一最新下載狀態追蹤；對非目標之多筆歷史瀏覽需求予以排除屬預期性規格邊界。
+   * **不可豁免鐵律自查**：無衝突（不影響冷啟動與資料完整性）。
+2. **側邊欄懸浮標籤固定縱向位置**：
+   * **豁免內容**：`#xmly_sidebar_min_tab` 固定定位於 `right: 0; top: 40%`，不支援滑鼠 Y 軸拖拽（列為未來評估項目）。
+   * **合法對稱面**：固定邊緣錨點可確保標籤永不出界，與主面板自由拖拽定位區隔為不同設計策略。
+   * **不可豁免鐵律自查**：無衝突（不影響救援入口與核心下載流程）。
+3. **非目標網域與宿主未就緒等待期**：
+   * **豁免內容**：非喜馬拉雅頁面或腳本 1 (`#priate_script_div`) 尚未掛載時，30 秒輪詢上限後安全退出不建立面板，屬預期行為；惟 `GM_registerMenuCommand` 仍應合法註冊不拋錯。
+   * **合法對稱面**：無主腳本依附時不主動渲染多餘 UI 面板；目標頁面載入主腳本後則必須正常建立面板。
+   * **不可豁免鐵律自查**：無衝突（載入期間零未捕獲異常）。
 
 ---
 
@@ -128,167 +128,129 @@ QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將�
 
 #### 🌟 維度一：新功能驗收 (TC-NEW-xx)
 
-* **TC-NEW-01：頭部版本宣告、Metadata 規則數與管理器標題對齊驗證**
-  * **測試情境**：驗證 `v4.3.7` 版本宣告、Dola 網域匹配規則及設定面板標題正確升級。
-  * **操作步驟**：檢查腳本頂部 Metadata 宣告區與 `openManager` 標題賦值；於瀏覽器開啟 `https://www.dola.com/` 並點擊齒輪按鈕 `⚙️`。
-  * **預期結果**：前 10 行精確宣告 `// @version      4.3.7`，總計 22 條 `@match` 規則（含 `https://www.dola.com/*` 與 `https://*.dola.com/*`），無 `unsafeWindow`；管理器標題顯示 `⚙️ AI 雙模式乾淨複製器 - 參數設定管理器 v4.3.7`。
-  * **代碼 AST 語意錨點推演**：頭部 Metadata 區塊內 `// @version      4.3.7` 及 `openManager` 函式內緊鄰 `title.textContent = '⚙️ AI 雙模式乾淨複製器 - 參數設定管理器 v4.3.7'` 處。
+* **TC-NEW-01：Userscript 頭部版本宣告與 Header 同步檢查**
+  * **測試情境**：驗證新版本 `6.8.0` 頭部宣告與 UI 標題一致性。
+  * **操作步驟**：檢查腳本檔前 10 行元數據 `@version` 欄位；檢查面板 Header 渲染字串。
+  * **預期結果**：元數據為 `// @version      6.8.0`，面板 Header 顯示 `🛠️ 全自動接力控制台 v6.8.0`。
+  * **代碼 AST 語意錨點推演**：頭部元數據區塊 `@version` 欄位與 `createStandalonePanel` 內緊鄰 `id="xmly_aux_header"` 處之 `<span>` 字面量對齊 `v6.8.0`。
 
-* **TC-NEW-02：`ensureDolaPreviewOpen` 實文本 `400ms` 連續穩定水合煞車驗證（禁止僅見按鈕早退）**
-  * **測試情境**：Dola 右側抽屜展開初期，`super-task-code-copy-button` 先於 CM6 文本掛載進 DOM，模擬首次點擊綠鍵開門場景。
-  * **操作步驟**：在右側抽屜未開啟且有交付卡片的 Dola 對話頁面，模擬按鈕出現後 CM6 內容延遲 `1200ms` 才載入並穩定；追蹤 `ensureDolaPreviewOpen` 輪詢退出時機。
-  * **預期結果**：輪詢不得於按鈕出現當下提前煞車，必須持續每 `200ms` 探測文本；直至橋接或可視 DOM 文本 `length > 0` 且與上一輪完全一致達連續 2 輪（`400ms`）後，再讓步 `150ms` 回傳 `true`；若耗滿 `10000ms` 仍未穩但 `lastObservedText.trim().length > 0` 則走逾時非空兜底，始終為空則回傳 `false`。
-  * **代碼 AST 語意錨點推演**：`ensureDolaPreviewOpen` 函式內緊鄰 `while (Date.now() - startTime < 10000)`、雙重探測 `extractDolaCm6ViaBridge()` / `getDolaDomFallbackText()` 與 `if (stableRounds >= 2)` 處。
-
-* **TC-NEW-03：抽屜框體已開之換檔載入空窗期防誤跳驗證**
-  * **測試情境**：使用者於多卡片對話中手動切換較早檔案卡片，此時右側 `aside` 頂部 `super-task-code-copy-button` 已存在，但新檔案 CM6 內容尚在加載（`isDolaPreviewActive()` 暫時為 `false`）。
-  * **操作步驟**：保持 `aside button[data-testid="super-task-code-copy-button"]` 存在於 DOM，設 `.cm-content` 暫為空，觸發 `ensureDolaPreviewOpen()`。
-  * **預期結果**：程式偵測到 `existingCopyBtn` 存在，**嚴禁執行**最後一張 `[data-testid="flow-product-card"]` 的點擊動作；直接彈出 `⏳ 正在等待 Dola 報告內容水合完成...` 並進入 `S4` 輪詢等待當前切換檔案水合完成。
-  * **代碼 AST 語意錨點推演**：`ensureDolaPreviewOpen` 函式內緊鄰 `const existingCopyBtn = document.querySelector('aside button[data-testid="super-task-code-copy-button"]')` 與 `if (!existingCopyBtn)` 分支處。
-
-* **TC-NEW-04：`extractDolaCm6ViaBridge` 可視性過濾與無損全文直取驗證**
-  * **測試情境**：頁面同時存在隱藏／過渡中的舊 `.cm-editor` 節點與目前顯示中的右側 `.cm-editor` 節點。
-  * **操作步驟**：檢視注入 Page-World 腳本對 `.cm-content` 的篩選條件，並輸入含 470 行以上（超過可視區虛擬滾動長度）之 Markdown 報告。
-  * **預期結果**：橋接腳本強制排除 `rect.left <= window.innerWidth * 0.35`、`rect.width <= 100`、`rect.height <= 50` 或 `getComputedStyle` 為 `display: none` / `visibility: hidden` / `opacity: 0` 之節點；精準命中可視右側編輯器 `view.state.doc.toString()` 並透過 `CustomEvent` 傳回 100% 完整全文，用畢即時移除 `<script>` 節點。
-  * **代碼 AST 語意錨點推演**：`extractDolaCm6ViaBridge` 函式內緊鄰 `const cs = window.getComputedStyle(cm)` 與 `view.state.doc.toString()` 處。
-
-* **TC-NEW-05：`handleDolaPreviewAction` 三級提取降級鏈與剪貼簿前後差量驗真驗證**
-  * **測試情境**：分別測試綠鍵命中軌 1（Bridge 成功）、軌 2（Bridge 失敗，DOM `.cm-line` 聚合成功）與軌 3（Bridge 與 DOM 皆空，剪貼簿預先存在舊字串 `"OLD_CLIP_GUARD"` 且原生按鈕寫入遭拒絕或無變化）。
+* **TC-NEW-02：書名單行正則提取、降級鏈與最後下載瞬時持久化**
+  * **測試情境**：驗證下載成功當下之書名提取、兩位數補零頁碼及 `xmly_last_download_info` 寫入。
   * **操作步驟**：
-    1. 軌 1 正常回傳非空字串：檢驗寫入函式與 Toast 文案。
-    2. 模擬軌 1 回傳 `null`、右側存在 `.cm-line`：檢驗是否透過 `copyToClipboard` 寫入 `\n` 接合文本並顯示 `(DOM 降級，共 N 字)`。
-    3. 模擬軌 1 與軌 2 皆返回空值，剪貼簿預置 `"OLD_CLIP_GUARD"`：點擊 `nativeCopyBtn` 後剪貼簿仍為 `"OLD_CLIP_GUARD"`（或 `readText` 拋出拒絕例外），檢驗最終 Toast 與返回值。
-  * **預期結果**：軌 1 與軌 2 皆以特權 `copyToClipboard` 成功寫入並顯示對應正確字數；軌 3 條件 `canReadBefore && canReadAfter && afterClip !== beforeClip` 為假，**嚴禁彈出任何成功 Toast**，改彈出 `4000ms` 警告 Toast：`⚠️ 未能提取報告內容且無法驗證原生剪貼簿寫入，請確認載入完成後手動點擊右側複製鈕！`。
-  * **代碼 AST 語意錨點推演**：`handleDolaPreviewAction` 函式內緊鄰 `const domText = getDolaDomFallbackText()` 與 `if (canReadBefore && canReadAfter && typeof afterClip === 'string' && afterClip.trim().length > 0 && afterClip !== beforeClip)` 處。
+    1. 模擬 `document.title` 為 `"成何體統丨爆笑穿越雙男主有聲劇_喜馬拉雅"`，觸發 `extractBookName()`。
+    2. 模擬 `document.title` 為 `"喜馬拉雅FM官網"`（無 `丨` 字元）且 DOM 存在 `<h1 class="title">測試專輯</h1>`，再次觸發。
+    3. 模擬上述兩者皆空時觸發保底回退。
+    4. 於 `startAutoRelayDownload` 下載成功分支確認鎖定 `currentLoopPage = 2` 時之持久化物件結構。
+  * **預期結果**：步驟 1 回傳 `"成何體統"`；步驟 2 回傳 `"測試專輯"`；步驟 3 回傳 `"未知名稱"`；步驟 4 寫入 `{ bookName: "成何體統", pageNum: "02", trackTitle: ..., timestamp: <number> }` 並即時更新卡片。
+  * **代碼 AST 語意錨點推演**：`extractBookName` 內緊鄰 `docTitle.match(/^\s*([^\r\n]+?)(?=丨)/)` 與 `document.querySelector('h1.title')` 處；`startAutoRelayDownload` 內緊鄰 `if (item.isDownloaded)` 下方 `GM_setValue('xmly_last_download_info', lastInfoObj)` 處。
 
-* **TC-NEW-06：`F4` 跨站採集 Dola 分支三級驗證與換行存活性驗證 (Newline Vitality Verification)**
-  * **測試情境**：於 Dola 按下 `F4`（`siteActions.dola === 'PREVIEW'`），輸入多段落真實報告樣本（包含多級標題、Markdown 表格 `|` 與獨立程式碼區塊，總換行數為已知值 `L`）。
+* **TC-NEW-03：換行存活性驗證 (Newline Vitality Verification) 與安全純文字渲染**
+  * **測試情境**：驗證 `#hp_last_download_card` 對多段換行字元（LF `\n` 與 CRLF `\r\n`）及特殊 HTML 字面量之渲染存活能力。
+  * **操作步驟**：準備測資 `trackTitle = "第01集\n副標題A\r\n副標題B\n<img src=x onerror=alert(1)>"`（含 3 個 LF `\n` 與 1 個 CRLF `\r\n`，連同三行前綴共計 6 處換行斷點，標題本體保留全部 4 行結構），傳入 `updateLastDownloadCard()` 並檢查 DOM 與樣式。
+  * **預期結果**：`#hp_last_download_card` 透過 `textContent` 寫入，原始換行數量 100% 保留於字串與 CSS `white-space: pre-wrap; word-break: break-all;` 排版中，不被壓扁為單行；`<img ...>` 僅以純文字顯示且不觸發任何腳本執行。
+  * **代碼 AST 語意錨點推演**：`updateLastDownloadCard` 內緊鄰 `card.textContent =` 處與 `createStandalonePanel` 內 `GM_addStyle` 緊鄰 `#hp_last_download_card` CSS 規則處。
+
+* **TC-NEW-04：側邊欄收納懸浮標籤雙向切換、持久化與事件冒泡隔離**
+  * **測試情境**：驗證面板與右側懸浮標籤互斥切換、`xmly_panel_minimized` 持久化及按下收折鈕不誤觸發拖拽。
   * **操作步驟**：
-    1. 驗證 `extractSiteTextByAction` 內 `adapter.id === 'dola'` 依序走完 `ensureDolaPreviewOpen()` ➔ 軌 1 Bridge ➔ 軌 2 `getDolaDomFallbackText()` ➔ 軌 3 差量驗真 (`afterClip !== beforeClip`)。
-    2. 輸入多行樣本經過 `getDolaDomFallbackText()` 與 `extractSiteTextByAction` 拼接前後綴 (`'9th'` 與 `'\n\n'`) 後，統計輸出字串 `\n` 換行符總數。
-    3. 驗證軌 3 差量失敗或無卡片逾時是否嚴格返回 `null` 阻斷 `QA_QUEUE_KEY` 入庫。
-  * **預期結果**：正常路徑下輸出完整保留原始 `\n` 換行總數與段落結構（換行符總數落入預期區間 `[L, L+4]`，絕無全文壓扁單行）；軌 3 未通過差量驗真時回傳 `null` 並彈出 `4000ms` 紅警，不將舊剪貼簿內容寫入 `QA_QUEUE_KEY`。
-  * **代碼 AST 語意錨點推演**：`extractSiteTextByAction` 函式內緊鄰 `else if (adapter.id === 'dola')`、`getDolaDomFallbackText` 函式內 `lines.map(ln => ln.textContent || '').join('\n')` 與 `handleCaptureAction` 內雙重提示防重複守衛 `!(siteId === 'dola' && (action === 'PREVIEW' || action === 'PREVIEW_CLEAN'))` 處。
+    1. 初始化讀取 `xmly_panel_minimized = false`，檢查主面板與 `#xmly_sidebar_min_tab` 之 `display`。
+    2. 點擊 Header 內 `#hp_btn_minimize`（模擬含 `mousedown` 與 `click`）。
+    3. 模擬重新初始化（F5 重整後讀取 `xmly_panel_minimized = true`）。
+    4. 點擊右側 `#xmly_sidebar_min_tab`。
+  * **預期結果**：步驟 1 主面板 `block`、標籤 `none`；步驟 2 不觸發 `makeDraggable` 之 `document` `mousemove` 監聽，主面板轉為 `none`、標籤轉為 `block`（`z-index: 10001`），寫入 `xmly_panel_minimized = true`；步驟 3 初始化直接隱藏主面板並顯示標籤；步驟 4 展開主面板並隱藏標籤，寫入 `false`。
+  * **代碼 AST 語意錨點推演**：`setPanelMinimized` 函式體及 `createStandalonePanel` 內緊鄰 `minBtn.addEventListener('mousedown'` 與 `minTab.addEventListener('click'` 處。
 
----
+* **TC-NEW-05：油猴選單一鍵歸位與收折強制展開聯動**
+  * **測試情境**：驗證面板在被拖出視窗外且同時處於收折狀態時，透過油猴選單一鍵脫困復位。
+  * **操作步驟**：設定 `xmly_aux_left = 9999`、`xmly_panel_minimized = true`，觸發 `GM_registerMenuCommand` 註冊之「🎯 歸位控制面板位置」回呼。
+  * **預期結果**：`xmly_aux_left` 重置為 `380`、`xmly_aux_top` 重置為 `100`、`xmly_panel_minimized` 重置為 `false`；主面板即時切換為 `display: block` 並移至 `(380px, 100px)`，右側標籤設為 `display: none`，日誌印出歸位與展開確認訊息。
+  * **代碼 AST 語意錨點推演**：IIFE 頂部緊鄰 `GM_registerMenuCommand('🎯 歸位控制面板位置'` 回呼內部。
+
+* **TC-NEW-06 (`QP-Track1-DualLayer-Rescue`)：Userscript 雙層脫困與雙 Context 復位驗證**
+  * **測試情境**：驗證使用者於兩種不同 DevTools Console Context 下執行應急救援路徑之有效性。
+  * **操作步驟**：
+    1. **Context A（DevTools 預設頁面 `top` Context）**：執行應急救援腳本（嘗試 `GM_setValue` 失敗拋出 `ReferenceError` 後降級寫入 `localStorage.setItem('xmly_aux_emergency_reset', '1')` 並輸出警告），隨後觸發重整 / `createStandalonePanel()` 初始化。
+    2. **Context B（DevTools 擴充套件沙盒 Context 或油猴選單）**：直接呼叫 `GM_setValue` 復位座標與 `xmly_panel_minimized = false` 並重繪 DOM。
+  * **預期結果**：Context A 降級路徑寫入 `xmly_aux_emergency_reset = '1'` 後，腳本初始化時於 `createStandalonePanel` 偵測該標記並同步重設 `xmly_aux_left=380`、`xmly_aux_top=100`、`xmly_panel_minimized=false`，隨即移除標記使面板可見；Context B 直接透過 `GM_*` 完成復位。
+  * **代碼 AST 語意錨點推演**：`createStandalonePanel` 頂部緊鄰 `localStorage.getItem('xmly_aux_emergency_reset') === '1'` 區塊與 `GM_registerMenuCommand` 內 `localStorage.removeItem` 處。
+
+* **TC-NEW-07：動態外觀覆寫權重驗證 (CSS Specificity Guard)**
+  * **測試情境**：驗證 `GM_addStyle` 樣式表不會逆向鎖死腳本動態修改之行內座標與顯隱狀態。
+  * **操作步驟**：靜態掃描全部 `GM_addStyle(...)` 字串，檢查是否出現 `!important` 或覆蓋 `#xmly_standalone_helper` / `#xmly_sidebar_min_tab` 動態屬性之高權重選擇器；並驗證透過 JS 修改 `panel.style.left`、`panel.style.top`、`panel.style.display` 與 `minTab.style.display` 是否即時生效。
+  * **預期結果**：樣式表內無任何 `!important` 宣告；所有座標位移與顯隱切換行內樣式均擁有最高優先權，立即反映於頁面且不需重新載入。
+  * **代碼 AST 語意錨點推演**：`createStandalonePanel` 內緊鄰 `GM_addStyle(` 之樣式區塊與 `setPanelMinimized` / `makeDraggable` 行內 `style` 賦值處。
 
 #### 🔄 維度二：關鍵防禦機制實體存活審查 (AST Defense Invariant Audit) (TC-REG-xx)
 
-* **TC-REG-01：清洗管線正則單行邊界與換行存活性驗證**
-  * **測試情境**：驗證 `DEFAULT_CONFIG.noiseSettings.customNoiseRegexes` 與 `sanitizeMarkdownArtifacts` 在過濾各平台雜訊時不會誤吞全文換行。
-  * **操作步驟**：輸入包含 20 行多段落與尖峰時段提示文字之 Markdown 文本至 `sanitizeMarkdownArtifacts`，檢查輸出換行符保留數及 `sanitizeConfig` 內 `badRegexPattern` 自癒門禁。
-  * **預期結果**：全數預設正則皆具非空字面錨點且採用 `[^\n]*\n?` 單行鎖定，無 `.*?` 與 `s` 旗標共構；過濾雜訊行後其餘段落 `\n` 換行 100% 存活，絕不壓扁單行。
-  * **代碼 AST 語意錨點推演**：`DEFAULT_CONFIG.noiseSettings`、`sanitizeConfig` 內 `badRegexPattern` 與 `sanitizeMarkdownArtifacts` 處。
+* **TC-REG-01：跨頁接力共用模組 `postFlipSetup`、頁碼漂移守衛與看門狗存活審查**
+  * **測試情境**：確認 v6.8.0 新增功能未破壞 v6.7.2 核心跨頁翻頁與看門狗中斷鏈。
+  * **操作步驟**：檢視 `startAutoRelayDownload` 與 `postFlipSetup` 呼叫鏈、1200ms 漂移二次確認及 450 Ticks (90s) `cancelDownloadObj.abort()` 邏輯。
+  * **預期結果**：情境 B 與主循環統一呼叫 `postFlipSetup(nextPage)`；看門狗滿 450 Ticks 主動呼叫 `abort()` 並寫入 `isFailued` 與 `isFailed`；連續 3 次失敗觸發熔斷與 `playAlarmSound()`。
+  * **代碼 AST 語意錨點推演**：`postFlipSetup` 函式體及 `startAutoRelayDownload` 內緊鄰 `waitTicks >= 450` 與 `consecutiveFailures >= 3` 處。
 
-* **TC-REG-02：既有 11 站點與 5 站雙軌分裂陣容無迴歸審查**
-  * **測試情境**：確認新增 Dola 後，既有 11 站適配器、雙軌提取及 UI 雙軌按鈕邏輯未受破壞。
-  * **操作步驟**：逐一盤點 `Adapters`（ChatGPT、Claude、DeepSeek、Qwen、Kimi、Zhipu、AiStudio、Mistral、Perplexity、Zai、MiniMax、Dola）、`focusZaiRightmostTab`、`getZaiPreviewText`、`getQwenDeliverableText`、`getClaudeDeliverableText`、`getMiniMaxDeliverableText` 與 `createUIElement`。
-  * **預期結果**：12 大站點 `isMatch` 互不碰撞；`createUIElement` 明確以 `isZai || isMiniMax || isClaude || isQwen || isDola` 分裂藍綠按鈕且綠鍵分流點擊事件 5 站完整對映；Z.AI 短文門檻（`> 0`）、Qwen Fiber 與 Agent 聚合、Claude 多檔 `[role="tablist"]` 預留皆完好存活。
-  * **代碼 AST 語意錨點推演**：`Adapters` 字典物件、`getCurrentAdapter` 及 `createUIElement` 內緊鄰 `if (isZai || isMiniMax || isClaude || isQwen || isDola)` 處。
-
-* **TC-REG-03：Trusted Types 零 `innerHTML` 與 Page-World 橋接腳本清潔防禦審查**
-  * **測試情境**：驗證全腳本於嚴格 CSP / Trusted Types 環境下無安全違規，且橋接注入後不殘留垃圾節點。
-  * **操作步驟**：全域檢索 `.innerHTML`、`outerHTML`、`insertAdjacentHTML`、`eval(`、`unsafeWindow`；追蹤 `extractDolaCm6ViaBridge` 執行與超時路徑。
-  * **預期結果**：全檔 `.innerHTML` 出現次數為 `0`；橋接 `<script>` 採 `.textContent` 寫入並於派發後立即執行 `script.remove()`，超時或回應路徑亦補行移除清理。
-  * **代碼 AST 語意錨點推演**：全檔 DOM 操作及 `extractDolaCm6ViaBridge` 內緊鄰 `script.textContent =` 與 `if (script.parentNode) script.remove()` 處。
-
-* **TC-REG-04：雙層儲存本機座標隔離與雙熱鍵同鍵阻斷防禦審查**
-  * **測試情境**：驗證雲端同步／匯入 JSON 不覆蓋本機座標與個人熱鍵，且採集／總結熱鍵設為相同鍵值時遭到阻斷。
-  * **操作步驟**：追蹤 `syncFromJsonDoc`、`renderPaneCloud` 匯入分支、`applyLocalOnlyOverrides` 及 `renderPaneUI:validateAndSaveHotkeys`。
-  * **預期結果**：`uiPosition`、`orbPosition`、`toastPosition`、`isCollapsed` 及 `sliceLayout`、`purplePosition`、`activeModuleId` 100% 隔離保全；個人熱鍵以 `typeof !== 'undefined'` 還原；`capVal.toUpperCase() === sumVal.toUpperCase()` 時邊框標紅、彈出錯誤 Toast 並拒絕儲存。
-  * **代碼 AST 語意錨點推演**：`applyLocalOnlyOverrides`、`syncFromJsonDoc` 內 `preservedHotkeys` 區塊及 `renderPaneUI` 內 `validateAndSaveHotkeys` 處。
-
-* **TC-REG-05：動態外觀樣式表級聯防呆 (CSS Specificity Guard) 與排版檢查**
-  * **測試情境**：驗證使用者在介面設定中動態變更 Toast 背景色與字級（含 18px 預設值及上下調整）時能即時覆寫顯示，不被全域樣式鎖死。
-  * **操作步驟**：檢查 `injectStyles` 內 `.ai-copy-toast-node` CSS 規則對 `background` 與 `font-size` 的權重宣告；檢查 `showToast` 與 `toggleToastPositioningMode` 之行內樣式賦值方式；檢查 12 站點標籤列在 `renderPanePrefix` / `renderPaneSuffix` 之折行設定。
-  * **預期結果**：`.ai-copy-toast-node` 對 `background` 與 `font-size` 均**未使用** `!important`；`showToast` 透過 `toast.style.setProperty('background', ..., 'important')` 與 `toast.style.fontSize` 保持最高權威；站點頁籤採用 `flex-wrap: wrap` 與 `min-width: 68px` 自適應 12 站折行不截斷。
-  * **代碼 AST 語意錨點推演**：`injectStyles` 內 `.ai-copy-toast-node`、`showToast` 內 `toast.style.setProperty` 及 `renderPanePrefix` / `renderPaneSuffix` 內 `tabsRow.style.cssText` 處。
-
-* **TC-REG-06 (`QP-Track1-DualLayer-Rescue`)：Userscript 災難脫困雙層儲存可行性與 Context 邊界審查**
-  * **測試情境**：驗證在擴充套件沙盒 Context（`GM_*` 可用）與頁面預設 Context（`GM_*` 為 `undefined` 降級 `localStorage`）雙環境下，儲存與清空機制均能穩定運行不崩潰。
-  * **操作步驟**：審查 `Storage.get`、`Storage.set`、`getQaQueue`、`setQaQueue` 內對 `typeof GM_getValue !== 'undefined'` 與 `typeof GM_setValue !== 'undefined'` 的判斷及 `localStorage` 降級路徑；對應手冊救援語句檢驗雙環境執行結果。
-  * **預期結果**：`GM_*` 存在時優先讀寫擴充套件沙盒儲存區；於 `localStorage` 降級路徑讀寫與異常 `catch` Toast 報警閉環完整，無未捕獲 `ReferenceError`。
-  * **代碼 AST 語意錨點推演**：`Storage` 物件及 `getQaQueue` / `setQaQueue` 函式內緊鄰 `typeof GM_getValue !== 'undefined'` 與 `localStorage` 降級分支處。
-
----
+* **TC-REG-02：日誌 500 行硬鎖定、全輯落點上限收斂與 DOM 安全索引防護審查**
+  * **測試情境**：確認新增窗口未污染 `logList`，且 v6.7.2 邊界保護邏輯完好。
+  * **操作步驟**：檢視 `addLog`、`applyLogFoldState`、`updateTodayDashboard` 及 `getCompletedLatestTrackNum`。
+  * **預期結果**：`logList` 維持 500 條截斷與 `join('\n')` 覆寫（`#hp_last_download_card` 完全獨立）；`applyLogFoldState('peek')` 保留 `maxHeight: '38px'` + `overflowY: 'auto'`；`updateTodayDashboard` 維持 `Math.min(T, rawP1)` 收斂；`getCompletedLatestTrackNum` 保留 `if (spans && spans[i])` 安全檢查。
+  * **代碼 AST 語意錨點推演**：`addLog` 內 `logList.length > 500`、`applyLogFoldState` 內 `state === 'peek'`、`updateTodayDashboard` 內 `Math.min(T, rawP1)` 及 `getCompletedLatestTrackNum` 內 `if (spans && spans[i])` 處。
 
 #### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
-* **TC-RISK-01：`handleDolaPreviewAction` 連點互斥鎖異常路徑釋放驗證**
-  * **測試情境**：使用者在 Dola 首次冷啟轉圈 `1.3s` 期間連續快速點擊綠鍵多次，或提取過程拋出未預期例外。
-  * **操作步驟**：追蹤 `isDolaPreviewRunning` 旗標於 `handleDolaPreviewAction` 入口守衛與所有提早 `return` 分支之狀態變化。
-  * **預期結果**：執行期間第二次點擊立即被 `if (isDolaPreviewRunning) return;` 攔截；函式全體邏輯完整包覆於 `try { ... } finally { isDolaPreviewRunning = false; }`，任何成功、失敗或異常跳出均保證釋放互斥鎖，不會永久鎖死綠鍵。
-  * **代碼 AST 語意錨點推演**：`handleDolaPreviewAction` 函式內緊鄰 `if (isDolaPreviewRunning) return;` 與 `finally { isDolaPreviewRunning = false; }` 處。
+* **TC-RISK-01：SPA 翻頁超時熔斷時之頁碼防污染推演**
+  * **測試情境**：推演第 2 頁下載完成後嘗試翻往第 3 頁，期間分頁 UI 數字高亮已變為 `3` 但數據載入超時最終熔斷終止。
+  * **操作步驟**：追蹤第 2 頁最後一首下載成功時之 `currentLoopPage` 數值，與後續 `executeFlipWithVerify(3)` 失敗或 `postFlipSetup(3)` 超時路徑。
+  * **預期結果**：最後一次寫入 `xmly_last_download_info` 僅發生在成功下載當刻，鎖定 `currentLoopPage` 為 `"02"`；後續翻頁失敗或超時中止路徑完全不觸發 `xmly_last_download_info` 寫入，絕不會污染成 `"03"`。
+  * **代碼 AST 語意錨點推演**：`startAutoRelayDownload` 內緊鄰 `const currentLoopPage = getCurrentPageNum();`、成功區塊 `if (item.isDownloaded)` 及跨頁失敗 `if (flipSuccess)` 處。
 
-* **TC-RISK-02：換檔載入與抽屜關閉後 `existingCopyBtn` 隱藏殘留競態推演**
-  * **測試情境**：若 Dola 前端框架於關閉抽屜後採 `display: none` 隱藏 `aside` 而非卸載 DOM，則 `document.querySelector('aside button[data-testid="super-task-code-copy-button"]')` 可能檢索到不可見的殘留按鈕。
-  * **操作步驟**：靜態推演當 `existingCopyBtn` 存在於 DOM 但處於隱藏狀態時，`ensureDolaPreviewOpen` 是否會誤判為「換檔載入空窗期」而跳過點擊交付卡片，並耗滿 `10000ms` 後才回傳 `false`。
-  * **預期結果**：此風險屬頁面 DOM 框架渲染機制依賴，須透過 `MV-04` 於 Dola 實機手動關閉抽屜後再按綠鍵／`F4` 實測驗證 `existingCopyBtn` 是否真實卸載或隱藏（若實機發現為 `display: none` 殘留，須升格 3.3 缺陷加固 `isDolaElementVisible(existingCopyBtn)` 過濾）。
-  * **代碼 AST 語意錨點推演**：`ensureDolaPreviewOpen` 函式內緊鄰 `const existingCopyBtn = document.querySelector('aside button[data-testid="super-task-code-copy-button"]')` 處。
-
-* **TC-RISK-03：`extractDolaCm6ViaBridge` 超時競爭與多輪詢呼叫 `<script>` 清潔推演**
-  * **測試情境**：`ensureDolaPreviewOpen` 的 `10000ms` 輪詢每 `200ms` 呼叫一次 `extractDolaCm6ViaBridge()`（最多可達 50 次），且若頁面阻斷或無回應時會觸發 `1500ms` 超時。
-  * **操作步驟**：追蹤 `extractDolaCm6ViaBridge` 內 `settled` 布林鎖、`timer` 清理、`window.removeEventListener` 與 `scriptId` 唯一性。
-  * **預期結果**：每次呼叫產生唯一 `requestId` 與 `scriptId` 不互相干擾；因 Page-World 事件監聽器於同一事件迴圈內同步執行並回傳 `__DOLA_CM6_EXTRACT_RESPONSE__`，正常耗時 `< 2ms` 並立即執行 `clearTimeout(timer)` 與 `removeEventListener`；即便超時亦由 `settled` 防止雙重 `resolve` 並清潔回收監聽器與節點。
-  * **代碼 AST 語意錨點推演**：`extractDolaCm6ViaBridge` 函式內緊鄰 `let settled = false`、`clearTimeout(timer)` 與 `window.removeEventListener('__DOLA_CM6_EXTRACT_RESPONSE__', onResponse)` 處。
-
-* **TC-RISK-04：`F4` 採集滿額滾動總結 (`targetCount = 6`) 與 Dola 紅警不重複覆蓋驗證**
-  * **測試情境**：Dola 於 `F4` (`PREVIEW`) 無卡片／逾時失敗時，`extractSiteTextByAction` 已顯示 `4000ms` 紅警並返回 `null`，驗證上層 `handleCaptureAction` 不得以普通 `⚠️ Dola 提取內容為空！` 覆蓋沖刷該紅警。
-  * **操作步驟**：追蹤 `handleCaptureAction` 對 `!extractedText` 分支之條件判斷，以及滿額達標後排序與 `keepQueueOnAutoSummary` 雙分流。
-  * **預期結果**：`handleCaptureAction` 內以 `if (!(siteId === 'dola' && (action === 'PREVIEW' || action === 'PREVIEW_CLEAN')))` 明確保護 Dola `4000ms` 紅警不被沖刷；佇列滿額時依 `siteTabOrder`（含 `dola`）排序並以 `\n\n===\n\n` 合併輸出。
-  * **代碼 AST 語意錨點推演**：`handleCaptureAction` 函式內緊鄰 `if (!(siteId === 'dola' && (action === 'PREVIEW' || action === 'PREVIEW_CLEAN')))` 處。
-
----
+* **TC-RISK-02：Header 收折按鈕與視窗拖拽競爭及原生側欄層級遮蔽推演**
+  * **測試情境**：推演使用者點擊 `#hp_btn_minimize` 時之事件傳遞，與收折後右側標籤之層級遮擋風險。
+  * **操作步驟**：追蹤 `mousedown` 與 `click` 從 `#hp_btn_minimize` 冒泡至 `#xmly_aux_header` (`handle.onmousedown`) 之路徑；比對 `#xmly_sidebar_min_tab` (`z-index: 10001`) 與原生側欄 `div.float-bar._ix` (`z-index: 4`)。
+  * **預期結果**：`minBtn` 之 `mousedown` 與 `click` 皆呼叫 `e.stopPropagation()`，徹底阻斷 `dragMouseDown` 掛載 `document` `mousemove`；標籤 `z-index: 10001` 高於面板 (`10000`) 與原生側欄 (`4`)。
+  * **代碼 AST 語意錨點推演**：`createStandalonePanel` 內緊鄰 `minBtn.addEventListener('mousedown'` 與 `GM_addStyle` 內 `#xmly_sidebar_min_tab` 處。
 
 #### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (Static Mock Data-Flow Trace) (TC-DEBT-xx)
 
-* **TC-DEBT-01：舊版 `v4.3.5` 組態升級載入 `v4.3.7` 之深層自癒推演**
-  * **測試情境**：輸入一份缺少 `'dola'`、`exportScope`、殘留幽靈欄位 `toastSettings.anchor` 且 `siteActions` 僅含 11 站之 `v4.3.5` 舊版組態至 `sanitizeConfig`。
-  * **操作步驟**：逐行推演 `sanitizeConfig(legacyData)` 對 `siteTabOrder`、`toastSettings`、`qaQueueSettings.siteActions`、`profiles.*.prefixes` 與 `profiles.*.suffixes` 的補齊與清洗。
-  * **預期結果**：`siteTabOrder` 自動追加 `'dola'` 至 12 站；`delete ts.anchor` 物理清除幽靈欄位；`siteActions.dola` 自動補齊為 `'PREVIEW'`；`profile_1.prefixes.dola` 補齊為 `'9th'`，`profile_2`/`profile_3` 補齊為 `''`；全部 Profile 的 `suffixes.dola` 補齊為 `'\n\n'`；0 拋出 `TypeError`。
-  * **代碼 AST 語意錨點推演**：`sanitizeConfig` 函式內緊鄰 `defaultSites`、`delete ts.anchor`、`qaQueueSettings` 與 `profiles` 遍歷補齊處。
-
-* **TC-DEBT-02：全新安裝零本地儲存冷啟動推演**
-  * **測試情境**：瀏覽器從未安裝過本腳本，`GM_getValue` 與 `localStorage` 均返回 `null`。
-  * **操作步驟**：推演 `Storage.get()`、`getQaQueue()`、`mountUI()` 與 `updateGearIndicator()` 之執行鏈。
-  * **預期結果**：`Storage.get()` 回傳 `DEFAULT_CONFIG` 深拷貝（12 站點完整就緒）；`getQaQueue()` 回傳 `{ lastUpdated, items: {} }`；UI 以展開態預設座標掛載並正確呈現 12 站與 Dola 雙軌藍綠按鈕。
-  * **代碼 AST 語意錨點推演**：`Storage.get`、`getQaQueue` 與 `mountUI` 處。
-
-* **TC-DEBT-03：變數讀寫活性雙向核驗（確認無 Write-Only 殭屍變數）**
-  * **測試情境**：核驗全腳本特別是 `v4.3.7` 新增與改動變數之讀取與寫入成對性。
-  * **操作步驟**：盤點 `isDolaPreviewRunning`、`existingCopyBtn`、`lastObservedText`、`stableRounds`、`settled`、`beforeClip`、`canReadBefore`、`afterClip`、`canReadAfter` 及既有模組變數之寫入點與讀取點。
-  * **預期結果**：全部變數均同時具備寫入賦值與實質邏輯讀取消費（`lastObservedText` 與 `stableRounds` 參與 2 輪煞車與逾時兜底判定；`beforeClip` / `afterClip` / `canReadBefore` / `canReadAfter` 參與差量驗真分支），不存在 Write-Only 殭屍變數。
-  * **代碼 AST 語意錨點推演**：`ensureDolaPreviewOpen`、`extractDolaCm6ViaBridge`、`handleDolaPreviewAction` 及 `extractSiteTextByAction` 處。
+* **TC-DEBT-01：持久化資料殘缺／異常型別自癒與變數讀寫活性確認**
+  * **測試情境**：驗證儲存資料毀損或全新安裝無資料時，系統 0 崩潰啟動且無 Write-Only 殭屍變數。
+  * **操作步驟**：
+    1. 模擬 `GM_getValue('xmly_last_download_info')` 分別回傳 `null`、`"corrupted{json"`、`[]`（陣列）、`{ bookName: "測試書" }`（缺 `pageNum` 與 `trackTitle`）。
+    2. 模擬 `GM_getValue('xmly_panel_minimized')` 回傳字串 `'false'` 與 `undefined`。
+    3. 全量盤點本版新增變數與 GM Keys（`xmly_last_download_info`、`xmly_panel_minimized`、`xmly_aux_emergency_reset`）之讀寫雙向配對。
+  * **預期結果**：步驟 1 均安全回退預設字串且無 `TypeError`；步驟 2 嚴格判定 `(rawMinimized === true || rawMinimized === 'true')` 回傳 `false`（面板正常顯示）；步驟 3 全部新增儲存鍵皆有明確寫入與讀取消費路徑，無 Write-Only 殭屍變數。
+  * **代碼 AST 語意錨點推演**：`updateLastDownloadCard` 內 `JSON.parse` 防護與 `hasCoreData` 欄位檢核處、`setPanelMinimized` 與 `createStandalonePanel` 內 `rawMinimized` 判斷處。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
 #### 3.1 測試環境與涵蓋範圍總覽
-*(QA 回報時須確認四項定錨：目標版本號 `4.3.7`、目標語系 `JavaScript`、By-Design 豁免清單、Profile `Profile-WebScript`)*
+* 需明確對齊並核對本任務書表頭之四項定錨：`TARGET_VERSION = 6.8.0`、`TARGET_LANGUAGE = 繁體中文`、`By-Design 豁免清單 = 第 1 小節 3 項`、`PROFILE_TYPE = Profile-WebScript`。
 
 #### 3.2 四大維度逐項檢驗表格
-*(QA 須對上述 `TC-NEW-01`~`06`、`TC-REG-01`~`06`、`TC-RISK-01`~`04`、`TC-DEBT-01`~`03` 全數 19 項靜態項目逐項給出四態終審標籤：`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`，或於爭議／補證處標註 `[🟡 未決待處置]`)*
+* 針對 `TC-NEW-01` ~ `TC-NEW-07`、`TC-REG-01` ~ `TC-REG-02`、`TC-RISK-01` ~ `TC-RISK-02`、`TC-DEBT-01`，逐一以白箱推演填寫四態終審標籤：`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`（若存在越界或待補證仲裁項則填 `[🟡 未決待處置]`）。
 
 #### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
+
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | Dola 首次冷啟一次點擊綠鍵成功開門與提取 | `ensureDolaPreviewOpen` 內 `stableRounds >= 2` 與 `handleDolaPreviewAction` 軌 1 | 關閉右側抽屜後刷新頁面，點擊一次綠鍵，回填 Toast 文案、字數及實際貼回純文字編輯器之完整度 | 待回填 |
-| **MV-02** | Dola 已開抽屜切換檔案後點擊綠鍵與按 `F4`（含換檔載入中與換檔完成後） | `ensureDolaPreviewOpen` 內 `existingCopyBtn` 檢查與 `extractDolaCm6ViaBridge` 可視性過濾 | 開啟檔案 A 後切換至檔案 B，分別在剛切換及完成載入後點擊綠鍵與按 `F4`，確認取得檔案 B 最新內容且無假性成功 | 待回填 |
-| **MV-03** | Dola 萬字長文（>470 行 Markdown）換行存活性與零行號驗證 | `extractDolaCm6ViaBridge` 內 `view.state.doc.toString()` | 於長文交付物執行綠鍵與 `F4`（+ `F7` 匯出），貼回 Notepad++ 驗證總行數 100% 保留且無 `.cm-gutters` 行號污染 | 待回填 |
-| **MV-04** | Dola 手動關閉抽屜後再按綠鍵／`F4`（驗證 `existingCopyBtn` 關閉後是否卸載或隱藏殘留） | `ensureDolaPreviewOpen` 內 `existingCopyBtn` 與 `!existingCopyBtn` 分支 | 先打開抽屜再手動按 `✕` 關閉抽屜，接著按綠鍵／`F4`，驗證是否正常自動重新點開最後一張卡片而非卡滿 `10000ms` 逾時 | 待回填 |
-| **MV-05** | 動態外觀覆寫權重與雙層 Context 脫困實測 | `showToast` 行內 `setProperty` 與 `Storage` / `getQaQueue` 雙層降級 | 於管理器更改 Toast 背景色與字級驗證即時生效；分別於擴充套件沙盒 Context 與頁面預設 Context 執行救援測試驗證無異常 | 待回填 |
-| **MV-06** | 既有雙軌站點（Z.AI / Qwen / Claude / MiniMax）與 AI Studio 切片無迴歸實測 | `createUIElement` 5 站雙軌與 `handleSliceCopyAction` | 抽測 Z.AI / Qwen / Claude 綠鍵與 AI Studio 3 模組切片複製正常運作 | 待回填 |
+| **MV-01** | 斷行存活性與多行渲染實機確認 | `updateLastDownloadCard` 內 `card.textContent =` 處 | 貼回含多行標題之 `#hp_last_download_card` 畫面截圖，確認換行保留無壓扁與溢位 | 待回填 |
+| **MV-02** | 跨頁超時熔斷頁碼防污染實機確認 | `startAutoRelayDownload` 內 `if (item.isDownloaded)` 與 `currentLoopPage` 鎖定處 | 貼回模擬/實機翻頁超時 Log 與卡片截圖，確認頁碼停留在前一次成功頁碼且未被目標頁污染 | 待回填 |
+| **MV-03** | 側邊欄懸浮標籤收折、層級與歸位選單實測 | `createStandalonePanel` 內 `#xmly_sidebar_min_tab` 及 `GM_registerMenuCommand` 處 | 確認右側 `📻 接力面板` 不被原生 `div.float-bar._ix` 遮擋、F5 維持收折，點擊油猴「🎯 歸位控制面板位置」即時展開 | 待回填 |
+| **MV-04** | `QP-Track1-DualLayer-Rescue` 雙 Context 應急重置實測 | `createStandalonePanel` 內 `localStorage.getItem('xmly_aux_emergency_reset')` 處 | 分別於 DevTools 預設 `top` Context（寫入 `localStorage` 重置標記後 F5 刷新）與擴充套件沙盒 Context 驗證面板脫困展開成功 | 待回填 |
+
+*專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
 
 #### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-*(凡 `[FAIL]` 或 `MV-xx` 實機異常升格者，須附帶 4 要素：具體語意錨點、最小復現步驟、實際 vs 預期、置信度標記)*
+* 凡判定 `[FAIL]` 或異常者，必須附帶完整 4 要素（語意錨點零行號、最小復現推演、實際行為 vs 預期行為、置信度標記與證據鏈）。
 
 #### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-*(承接 Phase 0.1 至 0.5 獨立排查結果回報；若無新風險請明確宣告「Phase 0.1~0.5 獨立排查通過，無清單外白箱缺陷」)*
+* 承接 Phase 0（0.1 至 0.5 項）獨立白箱排查結果，如有發現於此專屬回報；若全數乾淨則明確宣告無清單外白箱缺陷。
 
 #### 3.4 最終 PASS / FAIL 簽核結論與發布建議
-*(嚴格依 QP-13🚀 6-A / 6-B 分階段簽核執行：若 3.2 表格全量靜態 TC 皆完成四態閉環且無未決 🟡 與未解決 `[FAIL]`，即刻簽發【6-A 技術手冊封存核准】解除 ENG 交付責任，同時將 `MV-01 ~ MV-06` 轉入【6-B 維運與動態追蹤待辦】；若存在未決 🟡 或 `[FAIL]`，則強制退回雙門禁 Fallback 處置)*
+* **6-A 技術手冊封存（解耦交付責任）**：當 3.2 表格內全部靜態測試案例均為 `[PASS]` / `[PASS (By-Design)]` / `[PASS (Retired)]`、AST 閉環無誤且無未處置之 `🟡` 標記時，簽發 **【6-A 技術手冊封存核准】**，正式解除 ENG 交付責任並允許合併與撰寫交接檔。
+* **6-B 維運追蹤管理（解耦動態實機）**：3.2.1 專區之 `MV-01` ~ `MV-04` 獨立列入【6-B 維運與動態追蹤待辦】，不得反向阻礙 6-A 封存。
+* **雙門禁 Fallback 回退**：若 3.2 表格仍存在 `[FAIL]` 或未處置之 `[🟡 未決待處置]`，強制退回原雙門禁機制，暫緩最終簽核。
 
 ---
 
-*(【肆、 跨輪次任務切換解除鎖定協定】已常駐待機：待 QA 回傳驗收報告並完成簽核，且由您貼入《v4.3.7 技術交接檔》後，將即刻啟動交接檔結構、AST 計數閉環與安全港審核。)*
+*(註：【肆、 跨輪次任務切換解除鎖定協定】Hook 已常駐就緒，後續接收到 QA 驗收報告或技術交接檔時，將依對應流程啟動仲裁、階段 5 備忘錄輸出或階段 6 分階簽核。)*
