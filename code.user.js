@@ -77,13 +77,37 @@
     let materialTrailingNewlines = GM_getValue('fb_material_trailing_newlines', 2);
 
 
-    // 容錯檢查與自癒 (v2.8.2: 補齊空陣列自癒缺口)
-    if (!Array.isArray(prompts) || prompts.length === 0) {
+    // 容錯檢查與自癒 (v2.9.1 Hotfix: 元素級陣列過濾與 posConfig 葉節點自癒)
+    if (!Array.isArray(prompts)) {
         prompts = DEFAULT_PROMPTS;
+    } else {
+        prompts = prompts.filter(item =>
+            item !== null &&
+            typeof item === 'object' &&
+            !Array.isArray(item) &&
+            typeof item.title === 'string' &&
+            item.title.trim() !== '' &&
+            typeof item.prompt === 'string'
+        );
+        if (prompts.length === 0) {
+            prompts = DEFAULT_PROMPTS;
+        }
     }
     // v2.8.4: 修復 TC-DEBT-01，索引負數、非整數與越界全面自癒
     if (!Number.isInteger(selectedPromptIdx) || selectedPromptIdx < 0 || selectedPromptIdx >= prompts.length) {
         selectedPromptIdx = 0;
+    }
+
+
+    // v2.9.1 Hotfix: fb_extractor_pos 葉節點自癒
+    if (!posConfig || typeof posConfig !== 'object' || Array.isArray(posConfig)) {
+        posConfig = { top: 200, side: 'left' };
+    }
+    if (typeof posConfig.top !== 'number' || !Number.isFinite(posConfig.top)) {
+        posConfig.top = 200;
+    }
+    if (posConfig.side !== 'left' && posConfig.side !== 'right') {
+        posConfig.side = 'left';
     }
 
 
@@ -1699,13 +1723,13 @@
                     alert('請輸入完整的範本名稱與提示詞內容！');
                     return;
                 }
-                if (editingIdx === -1) {
-                    prompts.push({ title: titleVal, prompt: promptVal });
-                } else {
+                if (editingIdx >= 0 && editingIdx < prompts.length) {
                     prompts[editingIdx] = { title: titleVal, prompt: promptVal };
-                    editingIdx = -1;
-                    btnSubmit.textContent = '新增範本';
+                } else {
+                    prompts.push({ title: titleVal, prompt: promptVal });
                 }
+                editingIdx = -1;
+                btnSubmit.textContent = '新增範本';
                 inputTitle.value = '';
                 inputPrompt.value = '';
                 savePrompts();
@@ -1798,6 +1822,14 @@
                     delBtn.onclick = () => {
                         if (confirm(`確定要刪除「${p.title}」範本嗎？`)) {
                             prompts.splice(index, 1);
+                            if (editingIdx === index) {
+                                editingIdx = -1;
+                                inputTitle.value = '';
+                                inputPrompt.value = '';
+                                btnSubmit.textContent = '新增範本';
+                            } else if (editingIdx > index) {
+                                editingIdx = editingIdx - 1;
+                            }
                             savePrompts();
                             renderList();
                         }
@@ -1837,6 +1869,10 @@
                     } else {
                         if (confirm(`您確定要用雲端的 ${fetched.length} 組範本「完全覆蓋」目前現有的範本嗎？`)) {
                             prompts = fetched;
+                            editingIdx = -1;
+                            inputTitle.value = '';
+                            inputPrompt.value = '';
+                            btnSubmit.textContent = '新增範本';
                             showToast(`覆蓋成功：已匯入 ${fetched.length} 組範本！`);
                         } else {
                             return;
