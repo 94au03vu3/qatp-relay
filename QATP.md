@@ -87,244 +87,277 @@
 
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
-> 🔒 **QP-07🚀 / QP-14🚀 表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`1.3.3` ｜ **2. 目標語系**：`繁體中文 / English (Facebook Desktop Web)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
-
-> 🔒 **QP-02🚀 QATP 預判標籤總則與安全港閉環（引用前綴 v1.9.5-final【邊界 3】）**：  
-> ① PM 於本 QATP 預判 `[FAIL]`（阻斷簽核）之允許集合，**嚴格限縮於前綴邊界 3 之三類：P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告／未遞增）**。  
-> ② **🛡️ 嚴格落實非失真安全港**：  
->    - 輔助性讓步延遲（如捲動等待 GraphQL 載入之 `sleep(900)`、點擊驗證間隔 `500ms`、選單輪詢 `100ms`）未列入主矩陣者（**惟代碼本體根本欠缺必要讓步導致死循環／CPU 飆高者，不適用安全港，恒屬 P0 工安阻斷**）；  
->    - 反向驗證清單中標記 `[N/A]` 且附帶合理豁免／無涉自述者（**惟該指標若為 Zero-Meltdown、救援入口存活、資料完整性等不可豁免門禁之最後驗證依據，不得入港，應列 🟡 提請補證**）；  
->    - 參數名稱非實質縮寫或非核心狀態欄位未消費之衛生觀察項（且無資料損壞風險者）；  
->    👉 以上項目**嚴禁預判為 `[FAIL]`**，一律列為 P3 工單衛生觀察項。  
-> ③ **歧義從屬**：本條為前綴引用對齊，文義歧義時一律以前綴原文為準。
+> 🔒 **規格預設值顯式定錨**：  
+> **1. 目標版本號**：`4.3.8` ｜ **2. 目標語系**：`JavaScript (Tampermonkey Userscript)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節` ｜ **4. Profile**：`Profile-WebScript`
 
 ---
 
 ### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將發現記錄於【3.3.1】：
-* **0.1 【外部請求與注入漏洞排查】**：確認全域無 `fetch`、`XMLHttpRequest`、`GM_xmlhttpRequest`、`eval()`、`Function()` 或將動態文本寫入 `innerHTML` 之操作；確認 `createFolderSvg()` 全線採用 `document.createElementNS`。
-* **0.2 【字串與正則邊界吞噬排查】**：複掃 `PATTERN_EXPAND_ALL`、`PATTERN_HIDDEN_COMMENTS`、`PATTERN_POST_EXPAND`、`PATTERN_EXCLUDE_ARIA`、`STRONG_PATTERNS`、`WEAK_PATTERNS`、`EXCLUDE_WORDS`、`COLLAPSE_WORDS`，確認無 `s` (`dotAll`) 旗標、無無界限 `\s*` 清洗吞噬、無空交替分支，且 `PATTERN_HIDDEN_COMMENTS` 與 `COLLAPSE_WORDS` 之求值順序正確。
-* **0.3 【系統資源競爭、死鎖與定時器洩漏排查】**：檢查 `state.scanning`、`state.sortBusy` 在 `try...finally` 之釋放完整性；檢查 `state.timer` 與 `state.observer` 於 `stop()` 之清理；檢查 `window` 層級 `pointermove` / `pointerup` / `pointercancel` 在未拖曳狀態下是否有早退 (`if (!dragState) return`)。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查頂層 IIFE 與前 10 行元數據宣告、`@version` 一致性、`safeAppend` 防禦以及 `localStorage` 失效時面板是否仍能存活掛載；嚴守舉證責任，JS 正則字面量 `` `\n` `` 與 `` `\S` `` 屬合法轉義序列，嚴禁腦補虛構語法錯誤。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查本腳本設定重設（「重設為預設值」按鈕與清除 `fb_expander_settings_v1`）是否完全於 `@grant none` 網頁 `localStorage` 邊界內執行，無跨沙盒誤調未授權 `GM_*` API 造成失效之情形。
+* **0.1 【Shell / CLI / 外部進程與路徑轉義漏洞排查】**：
+  - 本腳本為純前端 Userscript，未調用外部 Shell/CLI 進程；外部網路連線僅透過受沙盒約束之 `GM_xmlhttpRequest` 與 `fetch(credentials: 'omit')` 存取 Google Docs 白名單網址，無進程注入風險。
+* **0.2 【字串與正則邊界吞噬排查】**：
+  - 審查 `DEFAULT_CONFIG.noiseSettings.customNoiseRegexes` 與 `sanitizeConfig` 升級邏輯：所有正則表達式皆不含 `s` (dotAll) 旗標，第 3 條正則以 `[^\S\r\n]*` 限縮為非換行水平空白，無跨行吞噬風險；
+  - 審查切片正則執行函式 `executeSingleMatchSlice` 與 `findRegexClosingSlash`：具備連續反斜線偶數校驗，正則邊界閉合完整。
+* **0.3 【系統資源競爭、死鎖、洩漏與跨執行緒 GUI 讀寫排查】**：
+  - 審查 Dola 併發鎖 `isDolaPreviewRunning`：以 `try-finally` 確保例外時無條件釋放；
+  - 審查定時器與監聽器：`setTimeout` 具備清理機制，Page-World `<script>` 注入後立即 `.remove()` 且具備超時自毀監聽清理，無 DOM 與記憶體洩漏。
+* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：
+  - 檢查頂層範圍變數初始化：`globalConfig` 與 `isAppInitialized` 宣告提前，解除 TDZ 隱患；
+  - `init()` 入口包覆於 `document.readyState` 判斷中，`GM_registerMenuCommand` 前置註冊，即使頁面 DOM 結構特殊，選單功能亦能無條件存活。
+* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：
+  - 救援指令與選單功能（`resetUiPosition`、`clearQaQueue`）支援 `GM_*` API 與 `localStorage` 雙層容錯，降級路徑完整，無跨環境調用失效問題。
 
 ---
 
 ### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
 
-> 🛑 **QP-04🚀 不可豁免鐵律與合法對稱面**：  
-> 以下清單明訂本專案之架構邊界；每一條目均包含「不可豁免鐵律自查：無衝突」宣告，並同時陳述**目標情境之不可豁免保護**與**非目標情境之預期性排除**。
-
-1. **By-Design-01：永久排除 `<a>` 超連結與帶有 `href` 祖先之按鈕 (`Zero-Link Guard`)**
-   * **對稱面宣告**：目標情境下，凡非 `<a>` 且無 `href` 祖先之合法展開鈕（`div[role="button"]`、`span[role="button"]`、`button`）必須正常收集與點擊；非目標情境下，若極少數貼文使用真實 `<a>` 連結導向獨立頁面展開留言，由 `Zero-Link Guard` 主動排除屬於預期性安全設計，避免 SPA 路由跳轉破壞當前作業。
-   * **不可豁免鐵律自查**：無衝突（不涉及載入崩潰或資料損壞）。
-2. **By-Design-02：劇院模式容器識別與無 `document.body` 保底**
-   * **對稱面宣告**：目標情境下，當頁面為劇院側欄（`div.xb57i2i`／`[role="complementary"]`）、彈窗（`div[role="dialog"]`）或動態牆貼文（`div[role="article"]`）時，必須精準鎖定作用域；非目標情境下，若頁面完全不存在任何合法貼文容器（如設定頁、非貼文頁面或 FB 大幅更換劇院結構且無語義容器），安全回傳空清單而不退回 `document.body` 掃描全頁，屬於預期性防誤點保護。
-   * **不可豁免鐵律自查**：無衝突（不涉及載入崩潰或資料損壞）。
-3. **By-Design-03：啟動一次性排序切換 (`Per-Scope WeakSet`)**
-   * **對稱面宣告**：目標情境下，每個貼文 `scope` 於啟動時若存在「最相關」選單則自動切換為「所有留言」一次；非目標情境下，若選單在捲動中途才延遲載入或目標貼文無排序選單，主迴圈不重複重試（改由使用者手動點擊面板「⇅ 所有留言」按鈕補救），屬於防止視口彈回頂部之預期性妥協。
-   * **不可豁免鐵律自查**：無衝突（不涉及載入崩潰或資料損壞）。
-4. **By-Design-04：三振保守略過機制 (`CLICK_RETRY_LIMIT = 3`)**
-   * **對稱面宣告**：目標情境下，有效展開鈕必須正確驗證成功；非目標情境下，連續 3 次點擊後仍無留言數增加、文案改變、`aria-expanded="true"` 或從存活作用域移除之按鈕，納入 `failedKeys` 略過並在狀態卡回報「點擊無反應」數量，屬於防止無限重試之預期性設計。
-   * **不可豁免鐵律自查**：無衝突（不涉及載入崩潰或資料損壞）。
-5. **By-Design-05：非目標語系詞彙與不處理特殊版型／內容擷取**
-   * **對稱面宣告**：目標情境（繁體中文／English Facebook Desktop Web 之貼文、劇院側欄與彈窗）下之展開規則必須全數命中；非目標語系（如未納入正則之其他小語種）過濾空結果，以及不處理 Reel／Watch 專屬版型與留言文字擷取（交由獨立擷取腳本負責），屬於預期性邊界排除。
-   * **不可豁免鐵律自查**：無衝突（不涉及載入崩潰或資料損壞）。
+1. **ChatGPT 同步 `FULL_THREAD` 代碼塊 DOM 降級提取**：
+   - *現象*：在「📚 複製全對話串」同步遍歷歷史對話時，代碼塊不逐一發動非同步 Fiber 橋接，改由強化後之 `parseCodeBlock` DOM 流程提取（保留縮排與換行並去除語言列雜訊）。
+   - *理由*：`FULL_THREAD` 維持同步架構以確保各輪順序一致性，屬預期性架構妥協。
+   - *不可豁免鐵律自查*：無衝突（無載入崩潰，無資料實質損壞）。
+2. **MiMo 平台維持標準單軌對話流（不分裂綠鍵）**：
+   - *現象*：MiMo 頁面僅呈現藍鍵（`📋 複製最後回覆`）與紫鍵（`🧹 乾淨最後回覆`），無預覽綠鍵。
+   - *理由*：MiMo 介面為標準單欄流式對話，無右側獨立檔案抽屜或 Artifacts 預覽容器。
+   - *不可豁免鐵律自查*：無衝突（符合平台原生邊界）。
+3. **Dola 軌 2 虛擬滾動警示屬提醒性質**：
+   - *現象*：當 CM6 橋接超時退至 DOM 且偵測到超長滾動區時，Toast 發出截斷警示，但不阻斷剪貼簿寫入。
+   - *理由*：由使用者決定是否手動切換至右側點擊原生複製鈕，保障可用性。
+   - *不可豁免鐵律自查*：無衝突（顯式告知風險，杜絕假性成功）。
 
 ---
 
 ### 2. 四大維度測試案例清單 (Test Cases)
 
-*(🔒 嚴格遵守 QP-01🚀：全清單強制使用語意特徵錨點，絕不使用行號定位。)*
+#### 🌟 維度一：新功能驗收 (TC-NEW-xx)
 
-#### 🌟 維度一：新功能驗收 (`TC-NEW-xx`)
+* **TC-NEW-01: 小米 MiMo 雙網域適配與 AI 回覆聚合提取**
+  - **測試情境**：於 `mimo.mi.com/studio/*` 與 `aistudio.xiaomimimo.com/*` 點擊「📋 複製最後回覆」或按下 `F4`。
+  - **操作步驟**：
+    1. 在 MiMo Studio 生成包含多段文字、標題與清單之長篇回覆；
+    2. 點擊「📋 複製最後回覆」，檢視剪貼簿內容。
+  - **預期結果**：多個 `.markdown-prose` 被完整聚合於單次回覆中；前綴 `10th` 正確附加；思考耗時區雜訊（`chat_react_status_toggle`）完全剔除。
+  - **實體代碼語意錨點推演**：`Adapters.Mimo.getAiNodes 內 緊鄰 querySelectorAll('.flex.w-full.flex-row .markdown-blocks') 處`，以父容器整輪抓取，且不對本體檢查 `getClientRects()`，確保節點計數不為 0。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-NEW-01`：劇院／彈窗／動態牆三級作用域與捲軸容器解析**
-  * **測試情境**：驗證腳本在不同 Facebook 版型下正確鎖定對應作用域 (`scope`) 與捲動容器 (`scroller`)，絕不穿透背景動態牆。
-  * **操作步驟**：分別建構或模擬三種 DOM 結構並執行解析邏輯：(1) 可見 `div.xb57i2i` 或 `[role="complementary"]` 含留言／候選；(2) 可見 `div[role="dialog"]` 含可捲動子容器；(3) 多篇 `div[role="article"]` 之動態牆。
-  * **預期結果**：情境 (1) 回傳劇院容器且 `isTheater === true`；情境 (2) 回傳最高 `z-index` 可見彈窗與內部捲軸；情境 (3) 回傳最接近視窗中心之單一貼文根 `article` 與文件根捲動元素。
-  * **代碼 AST 語意錨點推演**：`resolveScopeAndScroller()` 內 緊鄰 `div.xb57i2i` 查詢與 `[role="complementary"]`、最高 `z-index` `DIALOG_SCOPE_SEL` 挑選、以及計算 `centerDist` 與 `overlap` 挑選 `bestArt` 處。
+* **TC-NEW-02: MiMo 官方複製按鈕 80ms 差量驗真與 DOM 降級鏈**
+  - **測試情境**：驗證 MiMo 官方按鈕代理複製之差量安全閘門。
+  - **操作步驟**：
+    1. 驗證正常狀態下點擊複製，腳本於 1200ms 內偵測到剪貼簿變更並回傳純淨內容；
+    2. 模擬瀏覽器封鎖剪貼簿讀取權限（`navigator.clipboard.readText` 拋錯），觀察腳本行為。
+  - **預期結果**：權限正常時透過差量驗真取回官方原生 Markdown；讀取受阻時無縫降級至 `domToMarkdown`，不跳出錯誤紅字。
+  - **實體代碼語意錨點推演**：`Adapters.Mimo.getMarkdownAsync 內 緊鄰 while (Date.now() - startTime < 1200) 處`，每 80ms 比較 `afterClip !== beforeClip`，異常或逾時自動回退 `domToMarkdown(node, Adapters.Mimo.cleanNode)`。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-NEW-02`：永久排除 `a` 標籤與 `Zero-Link Guard` 零跳轉防護**
-  * **測試情境**：驗證候選按鈕若本身為 `a` 或 3 層祖先內含 `a` / 非空 `href`，100% 被攔截而不點擊。
-  * **操作步驟**：在合法 `scope` 內放置 (a) `<a role="button">查看更多留言</a>`、(b) `<a href="/photo"><div><div role="button">查看更多留言</div></div></a>`、(c) `<div href="#jump" role="button">查看更多留言</div>`、(d) 乾淨的 `<div role="button"><span>查看更多留言</span></div>`。執行候選收集。
-  * **預期結果**：(a)、(b)、(c) 均不得進入回傳清單；僅 (d) 被收錄。
-  * **代碼 AST 語意錨點推演**：全域常數 `const CANDIDATE_SEL = 'div[role="button"], span[role="button"], button';` 處，及 `collect()` 內 緊鄰 `if (hasLinkAncestor(node, scope)) continue;` 並溯源檢查 `depth <= 3` `cur.tagName === 'A'` 與 `cur.getAttribute('href')` 處。
+* **TC-NEW-03: ChatGPT 新版 DOM 選擇器適配與 User 氣泡去重**
+  - **測試情境**：於 `chatgpt.com` 提取最新版對話之 AI 回覆與 User 訊息。
+  - **操作步驟**：
+    1. 開啟最新版 ChatGPT 對話頁面；
+    2. 點擊「📋 複製最後回覆」與「📚 複製全對話串」。
+  - **預期結果**：AI 節點精確定位 `[data-markdown-text-style="assistant-message"]` 並提取最深層內容容器；User 節點從 `group/user-message` 提取純文字氣泡，附件檔案卡片被轉換為 `[📎 附加檔案: ...]` 標籤且無內容重複。
+  - **實體代碼語意錨點推演**：`Adapters.ChatGPT.getAiNodes 內 緊鄰 querySelectorAll('[data-markdown-text-style="assistant-message"]') 處` 與 `Adapters.ChatGPT.getUserNodes 內 緊鄰 querySelectorAll('div[class*="group/user-message"]') 處`，階梯降級邏輯健全。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-NEW-03`：導覽列與統計列雜訊精準排除 (`129則留言` 與 `aria-label` 黑名單)**
-  * **測試情境**：驗證左側導覽列「查看更多探索商品」與貼文頂部統計列「`129則留言`」不會被誤判為展開按鈕。
-  * **操作步驟**：對 `collect()` 與 `classifyBase()` 輸入 `aria-label` 為 `"查看更多探索商品"`、`"回應貼文的12則留言"` 與 `"相片"` 之節點，及無動詞純數字按鈕 `"129則留言"`、`"12/07"`，對照合法按鈕 `"查看更多留言 18/128"` 與 `"3 則回覆"`。
-  * **預期結果**：`"查看更多探索商品"`、`"回應貼文的12則留言"`、`"129則留言"`、`"12/07"` 均回傳 `null` 或遭前置排除；`"查看更多留言 18/128"` 與 `"3 則回覆"` 回傳 `'strong'`。
-  * **代碼 AST 語意錨點推演**：`PATTERN_EXCLUDE_ARIA`、`PATTERN_EXPAND_ALL`、`STRONG_PATTERNS` 定義處，及 `collect()` 內 緊鄰 `if (ariaLabel && PATTERN_EXCLUDE_ARIA.test(ariaLabel)) continue;` 處。
+* **TC-NEW-04: ChatGPT 代碼卡片標題外溢消除與多行 `<code>` 圍欄提升 (FIX-02)**
+  - **測試情境**：複製含有 `JavaScript` 標題列代碼塊與短文字多行代碼之 ChatGPT 回覆。
+  - **操作步驟**：
+    1. 於 ChatGPT 生成包含帶語言標籤代碼塊及無 `<pre>` 包裝之多行代碼；
+    2. 點擊「📋 複製最後回覆」，貼入文字編輯器核對。
+  - **預期結果**：代碼塊標題（如 `JavaScript`、`純文字` ➔ `text`）正確作為圍欄語言標籤（```` ```javascript ````），未外溢成單獨文字行；多行代碼正確輸出為三反引號圍欄，非單反引號行內代碼。
+  - **實體代碼語意錨點推演**：`Adapters.ChatGPT.cleanNode 內 緊鄰 parseExternalCodeHeader 處`（安全捕獲前置兄弟短標題並賦予 `data-language` 後移除兄弟節點）與 `convertNodeToMarkdown 內 緊鄰 isMultilineCodeElement(node) 處`（多行獨立 code 轉入 `parseCodeBlock`）。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-NEW-04`：無 `data-testid` 下留言內「查看更多」識別與 `allowWeak` 開關控制**
-  * **測試情境**：驗證 Facebook Comet 移除 `data-testid*="Comment"` 後，留言內文「查看更多」仍能被正確歸類為 `'weak'` 並受 `settings.allowWeak` 控制，且不影響主文每貼文限展一次（`'post'`）防呆。
-  * **操作步驟**：在無任何 `data-testid` 的劇院 `div.xb57i2i` 內放置 (a) 頂部主文「查看更多」、(b) 具 `aria-label="張瑞霖的留言"` 或巢狀結構之 `div[role="article"]` 內「查看更多」、(c) 具 `aria-label="王小明 留了言"` 之留言內「查看更多」。先將 `postExpandedScopes` 標記已展開主文，分別在 `allowWeak = true` 與 `allowWeak = false` 下收集。
-  * **預期結果**：`allowWeak = true` 時，(b) 與 (c) 皆命中 `inCommentsScope` 並回傳 `'weak'`，即使主文已展開過仍會進入候選；`allowWeak = false` 時，(b) 與 (c) 均被排除不點。
-  * **代碼 AST 語意錨點推演**：`inCommentsScope()` 內 緊鄰 `parentArt` 巢狀檢查、`PATTERN_COMMENT_ARTICLE_ARIA.test(artAria)` 與 `!art.querySelector(ARTICLE_SCOPE_SEL) && !hasPostActionOrSortControl(art)` 處，以及 `classify()` 內 緊鄰 `if (inCommentsScope(node, scope)) return 'weak';` 處。
-
-* **`TC-NEW-05`：「查看隱藏的留言」預設展開與 ⚙️ 設定切換開關 (`expandHidden`)**
-  * **測試情境**：驗證預設開啟狀態下能展開「查看隱藏的留言」並不受 `COLLAPSE_WORDS` 誤殺；關閉設定後不點擊且不穿透至 `PATTERN_EXPAND_ALL`；同時純收合鈕「隱藏回覆」永遠不被點擊。
-  * **操作步驟**：(1) 檢查 `DEFAULT_SETTINGS.expandHidden` 預設值；(2) 以 `"查看隱藏的留言"`、`"查看 3 則隱藏的留言"`、`"View hidden comments"` 及收合鈕 `"隱藏回覆"`、`"Hide comments"` 測試 `classifyBase()`（分別設定 `expandHidden = true` 與 `false`）；(3) 檢查設定 Modal UI 核取方塊與 `btnPreview` 預覽文字格式。
-  * **預期結果**：預設 `expandHidden === true`；開啟時 `"查看隱藏的留言"`／`"View hidden comments"` 回傳 `'hidden'`，`btnPreview` 計入 `隱藏 N`；關閉時 `classifyBase()` 立即回傳 `null` 不穿透；無論開關為何，`"隱藏回覆"`／`"Hide comments"` 皆於 `COLLAPSE_WORDS` 回傳 `null`。
-  * **代碼 AST 語意錨點推演**：`DEFAULT_SETTINGS` 內 `expandHidden: true` 處、`classifyBase()` 內 緊鄰 `if (PATTERN_HIDDEN_COMMENTS.test(t))` 早退分流處、`collect()` 內提前檢查 `PATTERN_HIDDEN_COMMENTS` 處，以及 `buildSettingsUI()` 內 `'自動展開「查看隱藏的留言」'` 處。
-
-* **`TC-NEW-06`：React 18 原生雙層點擊、`SUCCESS_COOLDOWN_MS = 200` 連續續頁與消失型按鈕驗證**
-  * **測試情境**：驗證點擊順序（置中 → 聚焦 → `inner.click()` → `host.click()`）、連續重用同一「查看更多留言」DOM 節點可連續續頁不卡 60 秒，且「查看更多」點擊後從 DOM 移除可判為成功。
-  * **操作步驟**：推演 `attemptClick()` Level 0 派發順序，模擬 (a) 點擊後 `scope` 內 `div[role="article"]` 數量增加且同一按鈕保留於原地（`200ms` 後下一輪再掃描）；(b) 點擊留言內「查看更多」後 `host.isConnected` 變為 `false` 且 `scope.isConnected` 仍為 `true`。
-  * **預期結果**：`isFresh()` 使用 `SUCCESS_COOLDOWN_MS`（`200ms`），下一輪 `tick()`（`800`～`3000ms`）立即放行續點同一 DOM 節點；情境 (b) 判定 `ok = true` 不計入 `state.skipped`。
-  * **代碼 AST 語意錨點推演**：常數 `const SUCCESS_COOLDOWN_MS = 200;` 處、`attemptClick()` 內 緊鄰 `dualNativeClick()` 定義及 `else if (!host.isConnected && (!scope || scope.isConnected)) ok = true;` 處。
-
-* **`TC-NEW-07`：Per-Scope `WeakSet` 一次性排序切換與雙層原生觸發**
-  * **測試情境**：驗證自動切換排序僅於進入新 `scope` 時執行一次，不會在 `tick()` 主迴圈重複觸發造成捲軸彈回頂部，且觸發鈕採雙層點擊。
-  * **操作步驟**：追蹤 `tick()` 調用 `ensureSortAllOnce(scope)` 條件、執行後對 `state.sortedScopes` 之寫入、失敗重試上限（`attempt < 2`）以及 `finally` 中鎖定與 `sortBusy` 釋放。
-  * **預期結果**：切換過或找不到選單之 `scope` 會寫入 `state.sortedScopes` (`WeakSet`)，後續 `tick()` 不再重複進入；開啟選單按鈕與選項皆經過 `clickControlDual()` 處理。
-  * **代碼 AST 語意錨點推演**：`ensureSortAllOnce()` 內 `state.sortedScopes.has(scope)`、雙輪試圖與 `clickControlDual(ctl)` 呼叫，以及 `tick()` 內 緊鄰 `if (settings.autoSortAll && !state.sortedScopes.has(scope))` 處。
-
-* **`TC-NEW-08`：自動向下捲動＋展開雙引擎、無限制選項與四合一終止條件**
-  * **測試情境**：驗證優先點擊可見展開鈕、無按鈕時推進捲動、`batchLimit === 0`（無限制）與四條件同時成立方停工邏輯。
-  * **操作步驟**：追蹤 `tick()` 階段 A（展開）、階段 B（`autoScroll` 推進 `scroller.scrollTop` 與降級 `scrollBy`）、階段 C（`isAtBottom`、`!loading`、`!hasPendingCandidates`、`idleMs >= idleStopSec * 1000`），以及 `batchLimit = 0` 下限判斷與狀態卡顯示。
-  * **預期結果**：`batchLimit === 0` 時不於 30 次強停且狀態卡顯示 `{runClicks} / 不限`；尚有未觸底距離、轉圈或冷卻中候選時不觸發結束停工。
-  * **代碼 AST 語意錨點推演**：`tick()` 內 緊鄰 `if (settings.batchLimit > 0 && state.runClicks >= settings.batchLimit)`、階段 B `delta` 捲動計算與階段 C `pendingCandidates` 四合一判斷處，以及 `renderStatus()` 內 `batchLabel` 處。
-
-* **`TC-NEW-09`：藍色立體開啟資料夾圖示、`@icon` Base64、資料夾藍主色調與 CSS Specificity Guard**
-  * **測試情境**：驗證圖示與色票一致更新為藍色開啟資料夾風格，停止鈕保留警示紅色，且無 `!important` 鎖死動態樣式。
-  * **操作步驟**：檢視 `@icon` Base64 解碼結構、`createFolderSvg()` SVG 節點與漸層 ID、注入之 CSS 主題變數 `--fbe-primary` / `--fbe-accent`、`.fb-exp-btn-primary.is-running` 顏色及全文是否包含 `!important`。
-  * **預期結果**：`@icon` 可解碼為合法 `<svg>` 藍白開啟資料夾；`#fb-exp-trigger` 為淺天藍圓底 (`#DCEEFF`)＋中天藍框 (`#78B6FA`)；暗／亮主題主鈕皆為資料夾藍色系；執行中停止鈕維持 `--fbe-danger`；CSS 全文零 `!important`。
-  * **代碼 AST 語意錨點推演**：檔頭 `@icon` 宣告、`styleEl.textContent` 內主題變數與 `#fb-exp-trigger` / `.fb-exp-btn-primary.is-running` 定義，及 `createFolderSvg()` 函式處。
-
-* **`TC-NEW-10`：主面板非互動區＋圖示雙區域拖曳與防誤收合狀態機**
-  * **測試情境**：驗證可按住圖示或主面板空白／標題／狀態卡拖曳整個容器，且點擊面板按鈕不觸發拖曳、輕點面板空白不誤收合面板。
-  * **操作步驟**：檢視 `root` 的 `pointerdown` 目標判斷、互動子元件過濾清單、`window` 上 `pointermove` / `pointerup` / `pointercancel` 位移門檻（`> 3px`）、邊界夾緊公式與 `finishDrag()` 收合切換條件。
-  * **預期結果**：點擊面板內 `button, a, input, select, textarea, [role="button"]` 直接早退不攔截；僅 `fromTrigger && !dragMoved && !cancelled` 時切換面板開合；拖曳過程中不對 `#fb-exp-panel` 提前呼叫 `setPointerCapture`。
-  * **代碼 AST 語意錨點推演**：`root.addEventListener('pointerdown', ...)` 內 `fromTrigger` 與互動子元件排除檢查、`.is-dragging` 類名切換及 `finishDrag()` 處。
+* **TC-NEW-05: 13 站設定管理面板與滿額上限同步**
+  - **測試情境**：開啟 ⚙️ 管理器，檢查各分頁之 13 站完整性。
+  - **操作步驟**：
+    1. 點擊齒輪開啟管理器，核對視窗標題；
+    2. 依序切換「前綴設定」、「後綴封尾」、「站點排序」與「介面排版」分頁。
+  - **預期結果**：標題顯示為 `v4.3.8`；13 站頁籤完整呈現且自適應換行排版正常；站點排序文字標明 `13 大站點`；滿額自動總結站數上限允許設定至 `13`。
+  - **實體代碼語意錨點推演**：`openManager 內 緊鄰 title.textContent = '⚙️ AI 雙模式乾淨複製器 - 參數設定管理器 v4.3.8' 處` 與 `renderPaneUI 內 緊鄰 targetInput.max = '13' 處`。
+  - **終審標籤**：`[PASS]`
 
 ---
 
-#### 🔄 維度二：關鍵防禦機制實體存活審查 (`TC-REG-xx`)
+#### 🔄 維度二：關鍵防禦機制實體存活審查 (AST Defense Invariant Audit) (TC-REG-xx)
 
-* **`TC-REG-01`：Zone.js 原生 DOM 備份與 5 秒懸浮容器自癒看門狗**
-  * **測試情境**：確認框架攔截 `appendChild` / `removeChild` 或 Facebook 重繪移除 `#fb-exp-root` 時介面不失蹤。
-  * **操作步驟**：靜態追查 `nativeAppend`、`nativeRemoveChild` 備份時機及所有注入點 (`styleEl`、`root`、`overlay`、`toast`、狀態行) 與尾部定時檢查器。
-  * **預期結果**：全線優先調用原生 `safeAppend`，且尾部定時器每 `5000ms` 檢查 `!root.isConnected` 並接回。
-  * **代碼 AST 語意錨點推演**：頂部 `safeAppend` / `safeRemove` 定義處與檔案最末段 `setInterval` 接回看門狗處。
+* **TC-REG-01: Storage.get 冷啟動暫時性死區解除 (FIX-01 / OBS-03)**
+  - **測試情境**：驗證本機儲存資料損毀時，腳本冷啟動不崩潰且能提示警示。
+  - **操作步驟**：
+    1. 於 DevTools 寫入非法 JSON：`localStorage.setItem('ai_copy_global_config_v3', '{bad_json')`；
+    2. 重新整理頁面，觀察腳本加載狀態。
+  - **預期結果**：控制台捕獲錯誤並安全降級為 `DEFAULT_CONFIG`，無 `ReferenceError: Cannot access 'globalConfig' before initialization`；UI 與懸浮工具列正常掛載，並於初始化完成後彈出一次紅色 Toast 警告。
+  - **實體代碼語意錨點推演**：全域頂層 `let globalConfig = null;` 提前宣告；`Storage.get 內 緊鄰 catch (e) 處` 使用 `if (isAppInitialized && document.body)` 判定，啟動期標記 `pendingStorageCorruptToast = true` 並由 `init()` 延後消費。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-REG-02`：正則單行邊界防吞噬與換行存活性複掃**
-  * **測試情境**：確認所有比對／排除正則均具備單行邊界與非空錨點，絕無跨行貪婪吞噬或對換行文本造成破壞。
-  * **操作步驟**：對 `PATTERN_EXPAND_ALL`、`PATTERN_HIDDEN_COMMENTS`、`PATTERN_POST_EXPAND`、`PATTERN_EXCLUDE_ARIA`、`STRONG_PATTERNS` 逐一檢查旗標、量詞（禁止裸露無上界 `\s*` 清洗或 `s` 旗標配 `.*?`）與最大長度預檢。
-  * **預期結果**：全部正則不含 `s` 旗標、無空交替分支，且 `classifyBase()` 強制限制輸入長度 `<= 60` 且不改寫原始 DOM 換行內容。
-  * **代碼 AST 語意錨點推演**：規則常數區塊及 `classifyBase()` 內 緊鄰 `if (!t || t.length > 60) return null;` 處。
+* **TC-REG-02: 雜訊正則水平空白收斂與升級自癒 (OB-01 / OBS-01)**
+  - **測試情境**：驗證雜訊清洗管線不含跨行 `\s*`，且舊配置自動升級。
+  - **操作步驟**：
+    1. 檢查 `DEFAULT_CONFIG.noiseSettings.customNoiseRegexes` 內容；
+    2. 傳入包含舊版 `/(?:試算表|表格)\s*(?:複製/` 之設定物件經 `sanitizeConfig` 處理。
+  - **預期結果**：第 3 條正則為 `/(?:試算表|表格)[^\S\r\n]*(?:複製|复制|下载|下載)/gi`（`[BOUNDARY: SINGLE_LINE]`）；舊規則自動升級替換為 `[^\S\r\n]*`，換行符存活無損。
+  - **實體代碼語意錨點推演**：`sanitizeConfig 內 緊鄰 replaceAll(oldTableNoiseRegex, newTableNoiseRegex) 處`。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-REG-03`：三振略過、單鍵指紋穩定性與驗證訊號禁令**
-  * **測試情境**：確認無反應按鈕失敗 3 次即放棄，不以 DOM 節點當失敗計數鍵，亦不以留言區文字總長度驗證展開成功。
-  * **操作步驟**：追蹤 `failKey(host, scope)` 生成方式、`failCounts` / `failedKeys` 寫入條件，以及 `attemptClick()` 成功驗證四條件。
-  * **預期結果**：`failKey` 由正規化標籤與 `commentScope` 序號組成；`attemptClick()` 僅採計 `role="article"` 數量增加、按鈕文案變化、`aria-expanded="true"` 或按鈕於存活作用域移除，絕不讀取整體 `textContent.length`。
-  * **代碼 AST 語意錨點推演**：`failKey()`、`measureCommentCount()` 與 `attemptClick()` 內 緊鄰 `for (let i = 0; i < 3 && !ok; i++)` 驗證迴圈處。
+* **TC-REG-03: Markdown 超連結協議白名單過濾 (OB-02)**
+  - **測試情境**：轉譯包含惡意偽協議超連結之對話節點。
+  - **操作步驟**：
+    1. 於 DOM 中建構包含 `<a href="javascript:alert(1)">點擊</a>` 之節點；
+    2. 調用 `convertNodeToMarkdown` 與 `parseZaiProseToMarkdown` 轉譯。
+  - **預期結果**：轉譯輸出為 `[點擊](#)`，`javascript:` 偽協議被強制收斂為 `#`，僅放行 `http://` 與 `https://`。
+  - **實體代碼語意錨點推演**：`convertNodeToMarkdown 內 緊鄰 getSafeDocLinkUrl(node.getAttribute('href')) 處`。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-REG-04`：效能防線——`onMutate` 純時間戳降噪與線性 `O(N * depth)` 去重**
-  * **測試情境**：確認高頻 DOM 變動與大量候選按鈕下不會發生主執行緒卡死或 `O(N^2)` 遍歷。
-  * **操作步驟**：檢查 `onMutate()` 函式體及 `collect()` 內父子重疊過濾實作。
-  * **預期結果**：`onMutate()` 僅更新 `state.lastDomProgressAt = Date.now()`，未調用 `scanAndClick()`；`collect()` 透過 `candSet` (`Set`) 向上遍歷至 `scope` 標記 `superseded`，無雙層 `contains()` 迴圈。
-  * **代碼 AST 語意錨點推演**：`onMutate()` 定義處，及 `collect()` 內 緊鄰 `const superseded = new Set();` 與 `while (p)` 向上遍歷處。
+* **TC-REG-04: 本機 JSON 檔案匯入熱鍵保全對稱化 (OB-03 / OBS-02)**
+  - **測試情境**：本機自訂特殊熱鍵或留空讓渡後，匯入外來 JSON 設定檔。
+  - **操作步驟**：
+    1. 將 `captureHotkey` 設為 `''`（留空讓渡桌面 AHK）；
+    2. 透過「🌐 雲端匯出」面板匯入包含預設 `'F4'` 之 JSON 設定檔。
+  - **預期結果**：本機之留空狀態 100% 被保留寫回，未被匯入檔案覆蓋。
+  - **實體代碼語意錨點推演**：`renderPaneCloud 內 緊鄰 fileInput.onchange 內 preservedHotkeys 宣告處`。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-REG-05`：手動排序、預覽分類計數與一鍵診斷存活 (`FR-01` / `FR-02`)**
-  * **測試情境**：確認面板副按鈕「👁 預覽」、「⇅ 所有留言」、「↺ 歸零」與設定頁「🔍 診斷並複製」、「清除失敗記錄」皆正常接線運作。
-  * **操作步驟**：追查 `btnPreview.onclick`、`btnSort.onclick`、`btnReset.onclick`、`diagnose()` 與 `btnClear.onclick` 之回呼內容。
-  * **預期結果**：`btnSort` 調用不受 `sortedScopes` 鎖定之 `switchSortToAllManual(3)`；`btnPreview` 正確統計強／弱／隱藏／主文四類數目；`diagnose()` 輸出結構資訊至 Console 並寫入剪貼簿（失敗有降級 Toast）。
-  * **代碼 AST 語意錨點推演**：`switchSortToAllManual()`、`diagnose()` 及各按鈕 `.onclick` 綁定區處。
+* **TC-REG-05: Dola 抽屜開啟前置可視性檢查 (OB-04)**
+  - **測試情境**：Dola 介面存在殘留隱藏之原生複製按鈕。
+  - **操作步驟**：
+    1. 模擬 DOM 中存在 `display: none` 之 `super-task-code-copy-button`；
+    2. 點擊「📄 複製右側預覽」或按下 `F4`。
+  - **預期結果**：腳本識別該按鈕為隱藏無效，正常觸發點擊最後一張交付卡片開門，未誤判為抽屜已開啟。
+  - **實體代碼語意錨點推演**：`ensureDolaPreviewOpen 內 緊鄰 isDolaElementVisible(existingCopyBtn) 處`。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-REG-06`：Trusted Types / CSP 相容與 `@grant none` 邊界存活**
-  * **測試情境**：確認在啟用 Trusted Types 或無 GM 權限下，UI 注入與儲存無任何報錯。
-  * **操作步驟**：掃描全檔所有 `.innerHTML`、`.outerHTML`（僅唯讀診斷截斷）及 `GM_*` API 呼叫。
-  * **預期結果**：全檔零動態 `.innerHTML` 寫入（僅 `describeNode` 唯讀讀取 `node.outerHTML.slice(0, 500)`），零 `GM_*` 呼叫。
-  * **代碼 AST 語意錨點推演**：`createFolderSvg()`、`createEl()`、`renderStatus()` 與 `describeNode()` 處。
+* **TC-REG-06: Dola 軌 2 虛擬滾動截斷警示 (OB-05)**
+  - **測試情境**：Dola CM6 橋接超時且 DOM 處於超長虛擬滾動狀態。
+  - **操作步驟**：
+    1. 模擬橋接失效走軌 2 DOM 提取，且 `.cm-scroller` 滿足 `scrollHeight > clientHeight`；
+    2. 觀察綠鍵點擊與 `F4` 採集之 Toast 提示。
+  - **預期結果**：Toast 顯眼提示 `⚠️ 已複製右側報告 (DOM 降級，偵測到超長滾動區，可能因虛擬滾動不完整...)`，F4 採集標註 `⚠️ 含 DOM 降級內容（可能不完整）`。
+  - **實體代碼語意錨點推演**：`getDolaDomFallbackText 內 緊鄰 isPotentiallyTruncated = Boolean(...) 處` 及 `handleCaptureAction 內 緊鄰 truncSuffix 處`。
+  - **終審標籤**：`[PASS]`
+
+* **TC-REG-07: 輪詢排程節流與齒輪狀態燈快取 (OB-06)**
+  - **測試情境**：監控頁面待機與分頁切換時之排程負載與狀態燈同步。
+  - **操作步驟**：
+    1. 檢查 `init` 內定時器間隔；
+    2. 切換分頁離開後返回，觀察 `focus` 與 `visibilitychange` 事件對齒輪燈號之觸發。
+  - **預期結果**：定時輪詢放寬為 `1000ms`；`updateGearIndicator` 比對簽名快取避免無效 DOM 寫入；分頁重新聚焦時立即刷新燈號。
+  - **實體代碼語意錨點推演**：`init 內 緊鄰 setInterval(mountUI, 1000) 處` 與 `updateGearIndicator 內 緊鄰 btn.dataset.qaGearSig === expectedSig 處`。
+  - **終審標籤**：`[PASS]`
 
 ---
 
-#### ⚠️ 維度三：架構風險與極端情境識別 (`TC-RISK-xx`)
+#### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
-* **`TC-RISK-01`：無合法貼文作用域時之安全判空與超時停工**
-  * **測試情境**：使用者於 Facebook 首頁空白期、個人設定頁或動態切換過渡期按下「▶ 開始展開」。
-  * **操作步驟**：推演 `resolveScopeAndScroller()` 回傳 `null` 時，`tick()`、`collect()` 與 `btnPreview.onclick` 的控制流走向。
-  * **預期結果**：`collect()` 回傳 `[]`；`tick()` 提示「等待目標貼文進入視區…」並計時，逾 `idleStopSec` 秒後安全呼叫 `stop()` 收手，過程中絕不掃描或點擊 `document.body`。
-  * **代碼 AST 語意錨點推演**：`resolveScopeAndScroller()` 末端 `return null;` 處，及 `tick()` 內 緊鄰 `if (!resolved)` 處。
+* **TC-RISK-01: 隔離沙盒與 Page-World 通訊超時容錯**
+  - **測試情境**：ChatGPT / Dola 跨世界橋接腳本遭 CSP 攔截或頁面未響應。
+  - **操作步驟**：
+    1. 阻斷 `__CHATGPT_CODE_EXTRACT_RESPONSE__` 自訂事件回傳；
+    2. 觸發複製回覆。
+  - **預期結果**：Promise 於 `1500ms` 超時定時器觸發後安全解析為空物件，自動移除動態注入之 `<script>`，平滑降級為 DOM 提取，主執行緒無拋錯。
+  - **實體代碼語意錨點推演**：`extractChatGptFiberCodeViaBridge 內 緊鄰 setTimeout(..., 1500) 處`。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-RISK-02`：排序切換異常中斷與重入競態保護**
-  * **測試情境**：點擊「最相關」後下拉選單未出現、目標貼文根本無排序選單，或切換過程中使用者按下 Esc／「■ 停止」。
-  * **操作步驟**：追蹤 `ensureSortAllOnce()` 雙輪逾時邏輯、`try...finally` 鎖釋放及 `tick()` 在 `await ensureSortAllOnce(scope)` 返回後之 `state.running` 複檢。
-  * **預期結果**：無論切換成功、失敗或拋出例外，`finally` 必定將 `scope` 加入 `state.sortedScopes` 並重置 `state.sortBusy = false`；若中途使用者停止，`tick()` 立即返回不再向下捲動或點擊。
-  * **代碼 AST 語意錨點推演**：`ensureSortAllOnce()` 之 `finally` 區塊處，及 `tick()` 內 緊鄰 `await ensureSortAllOnce(scope); if (!state.running) return;` 處。
-
-* **`TC-RISK-03`：非同步掃描／捲動中途手動停止或 Esc 中斷之狀態競爭**
-  * **測試情境**：在 `attemptClick()` 等待 `500ms` 驗證或階段 B 捲動等待 `900ms` 期間，使用者觸發 `stop()` 或按 Esc。
-  * **操作步驟**：檢視 `scanAndClick()` 迴圈與 `tick()` 每次 `await` 之後的 `state.running` 防護，以及快速連按主按鈕之反應。
-  * **預期結果**：`state.running` 為 `false` 時立即中止後續迴圈與捲動進度更新；`state.scanning` 防止定時器重疊進入同一輪掃描。
-  * **代碼 AST 語意錨點推演**：`scanAndClick()` 內 `if (!state.running) break;` 與 `tick()` 內各 `await sleep(...)` 後之 `if (!state.running) return;` 處。
-
-* **`TC-RISK-04`：視窗縮放極窄拖曳夾緊與面板內按鈕點擊防吞噬**
-  * **測試情境**：瀏覽器視窗縮窄或拖曳至邊緣時，及使用者點擊主面板按鈕時偶發滑鼠微小抖動。
-  * **操作步驟**：檢視 `pointermove` 夾緊邊界計算 (`maxLeft` / `maxTop`) 與 `pointerdown` 對面板子元素之過濾條件。
-  * **預期結果**：容器始終至少保留 `60px` 邊界可觸及觸發鈕；主面板內部按鈕點擊不建立 `dragState` 且絕不對按鈕攔截 `pointerup`／`click`。
-  * **代碼 AST 語意錨點推演**：`root.addEventListener('pointerdown', ...)` 互動子元素排除條件，與 `window.addEventListener('pointermove', ...)` 內 `maxLeft` / `maxTop` 夾緊處。
+* **TC-RISK-02: 雙熱鍵同鍵防呆與輸入框全域穿透**
+  - **測試情境**：於介面設定將採集與總結熱鍵設為相同按鍵，並測試輸入框盲打。
+  - **操作步驟**：
+    1. 於管理器將採集與總結皆填入 `F4`；
+    2. 於網頁文字輸入框內按下自訂採集熱鍵。
+  - **預期結果**：設定介面外框標紅、提示衝突並拒絕儲存；合法熱鍵於輸入框內可穿透盲打觸發採集，且 `F7` 搶先阻斷 Caret 瀏覽彈窗。
+  - **實體代碼語意錨點推演**：`renderPaneUI:validateAndSaveHotkeys 處` 與 `setupHotkeys 內 緊鄰 isHotkeyMatch(e, summaryKeyStr) 處`。
+  - **終審標籤**：`[PASS]`
 
 ---
 
-#### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (`TC-DEBT-xx`)
+#### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (Static Mock Data-Flow Trace) (TC-DEBT-xx)
 
-* **`TC-DEBT-01`：舊版 `localStorage` 升級缺鍵與異常類型自癒回退**
-  * **測試情境**：模擬使用者先前安裝過 v1.2.0／v1.3.1，其 `fb_expander_settings_v1` 缺少 `autoScroll` 與 `expandHidden` 鍵，或部分欄位為 `null`／損毀字串。
-  * **操作步驟**：推演 `loadSettings()` 針對 `DEFAULT_SETTINGS` 之遍歷合併與 `JSON.parse` 異常捕獲。
-  * **預期結果**：缺漏鍵或 `null` 值由深拷貝之 `DEFAULT_SETTINGS` 補齊為 `autoScroll: true`、`expandHidden: true`；損毀 JSON 觸發 `catch` 後無傷回退全部預設值。
-  * **代碼 AST 語意錨點推演**：`loadSettings()` 內 緊鄰 `Object.keys(DEFAULT_SETTINGS).forEach` 處。
+* **TC-DEBT-01: 跨站點 QA 暫存池獨立隔離與 2 小時 TTL 逾時自滅**
+  - **測試情境**：驗證 `QA_QUEUE_KEY` 獨立於主設定，且逾期資料自動清除。
+  - **操作步驟**：
+    1. 寫入時間戳為 3 小時前之暫存資料；
+    2. 調用 `getQaQueue()` 讀取。
+  - **預期結果**：自動偵測逾時並清空重置，齒輪狀態燈熄滅；匯出 JSON 設定檔中 100% 不含任何暫存資料。
+  - **實體代碼語意錨點推演**：`getQaQueue 內 緊鄰 Date.now() - (raw.lastUpdated || 0) > ttlMs 處`。
+  - **終審標籤**：`[PASS]`
 
-* **`TC-DEBT-02`：全新無狀態環境與特殊能力缺失降級推演**
-  * **測試情境**：全新無紀錄之瀏覽器、無痕／禁用 `localStorage`、不支援 `matchMedia` 或 `scrollIntoView` 不支援 `behavior: 'instant'` 參數之環境。
-  * **操作步驟**：追查所有 `localStorage`、`window.matchMedia`、`scrollIntoView`、`setPointerCapture` 調用點之防禦包覆。
-  * **預期結果**：全數具備 `try-catch` 或能力存在性檢查，零未捕獲例外，預設以暗色主題與左下角預設座標（`left: 12px; bottom: 16px`）正常啟動。
-  * **代碼 AST 語意錨點推演**：`saveSettings()`、`applyTheme()`、`attemptClick()` `scrollIntoView` `try-catch` 與初始化座標設定處。
-
-* **`TC-DEBT-03`：🧹 變數讀寫計數雙向核驗（Write-Only 殭屍變數靜態查核）**
-  * **測試情境**：全面盤點 `state` 物件欄位與區域變數之寫入／讀取對應關係，識別僅寫入或初始化卻未被讀取之欄位。
-  * **操作步驟**：逐一追蹤 `state` 物件全欄位（特別查核 `lastFailure`、`lastSortTryAt`、`sortSwitches`、`lastFailureNode`）在全檔案中之讀寫路徑。
-  * **預期結果**：若發現僅寫入或初始化但無讀取消費路徑之欄位（如 `state.lastFailure`、`state.lastSortTryAt`、`state.sortSwitches`），依本任務書鐵律於【3.3.1】如實登錄，嚴禁隱匿；無涉資料損壞之歷史殘留欄位歸類為評估項（確認是否須清理或供 Console 除錯檢視）。
-  * **代碼 AST 語意錨點推演**：`const state = { ... }` 定義處、`ensureSortAllOnce()` 內 `state.sortSwitches++` 處與 `attemptClick()` 內 `state.lastFailure = describeNode(host)` 處。
+* **TC-DEBT-02: 全新安裝零狀態深層補齊**
+  - **測試情境**：清除所有儲存鍵後首次載入腳本。
+  - **操作步驟**：
+    1. 執行 `localStorage.clear()` 並清除油猴儲存區；
+    2. 重新載入頁面。
+  - **預期結果**：`sanitizeConfig(null)` 產出完整 13 站資料結構（含 `mimo`、`10th`、`'SINGLE'`），無欄位缺失拋錯。
+  - **實體代碼語意錨點推演**：`sanitizeConfig 內 緊鄰 defaultSites 遍歷補齊處`。
+  - **終審標籤**：`[PASS]`
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
 #### 3.1 測試環境與涵蓋範圍總覽
-* 必須顯式確認四項規格定錨：目標版本號 `1.3.3`、目標語系 `繁體中文 / English (Facebook Desktop Web)`、By-Design 豁免清單（第 1 節 5 項）、Profile `Profile-WebScript`。
+* **目標版本號**：`4.3.8` (Verified)
+* **目標語系**：`JavaScript / Userscript`
+* **By-Design 豁免清單**：已登錄 3 項（ChatGPT FULL_THREAD DOM 提取代碼塊、MiMo 維持單軌對話流、Dola 軌 2 滾動警示），自查無衝突。
+* **Profile**：`Profile-WebScript`（覆蓋 DOM 選擇器、事件穿透、樣式級聯防呆、沙盒橋接）。
 
 #### 3.2 四大維度逐項檢驗表格
-* 必須涵蓋 `TC-NEW-01`～`TC-NEW-10`、`TC-REG-01`～`TC-REG-06`、`TC-RISK-01`～`TC-RISK-04`、`TC-DEBT-01`～`TC-DEBT-03` 全量靜態測試案例（共 23 項）。
-* 🔒 **QP-03🚀 強制標籤規則**：靜態推演部分必須即時給予四態終審標籤之一：`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`（若涉及越界、爭議仲裁或門禁補證則填註 `[🟡 未決待處置]` 並載明原因）；動態實機項目移入下方 `3.2.1` 專區追蹤，嚴禁使用已廢止之 `[HOLD]` 標籤。
 
-#### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
-| 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
-| :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | 三場景冷啟動與 `scope` 隔離實測 | `resolveScopeAndScroller()` 內劇院 `div.xb57i2i`／彈窗／動態牆 `article` 三級判斷處 | 於劇院圖文、彈窗貼文與動態牆各冷啟動一次，回傳狀態卡截圖與是否誤點背景／左側導覽列確認 | 待回填 |
-| **MV-02** | 長串留言連續續頁與「查看隱藏的留言」／留言內「查看更多」實測 | `attemptClick()` 內 `SUCCESS_COOLDOWN_MS = 200`、`inCommentsScope()` 與 `PATTERN_HIDDEN_COMMENTS` 分類處 | 於含上百則留言、留言內「查看更多」及底部「查看隱藏的留言」之貼文實測（含 ⚙️ 切換開關 ON/OFF 對比），貼回操作結果截圖 | 待回填 |
-| **MV-03** | 啟動一次性排序切換與滾動不彈回實測 | `ensureSortAllOnce()` 內 `sortedScopes` 與 `clickControlDual()` 處 | 開啟 `autoSortAll` 啟動展開，確認「最相關」切為「所有留言」且後續滾動期間不再重繪彈回頂部 | 待回填 |
-| **MV-04** | 藍色資料夾圖示區辨、主面板雙區拖曳與亮暗主題實測 | `@icon`、`createFolderSvg()`、`root` `pointerdown` 雙區拖曳狀態機與 `applyTheme()` 處 | 截圖確認懸浮圖示與紫色複製腳本明確區隔、按住主面板標題／狀態卡拖曳正常、點擊面板按鈕與亮暗主題即時切換正常 | 待回填 |
-| **MV-05** | `localStorage` 清除與「重設為預設值」脫困實測 | `buildSettingsUI()` 內「重設為預設值」與 `loadSettings()` 回退處 | 實測 ⚙️「重設為預設值」及於 DevTools 清除 `fb_expander_settings_v1` 後重整頁面，確認設定無傷回復預設並正常掛載 | 待回填 |
-
-*專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
-
-#### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-* 凡判定 `[FAIL]` 或回報異常者，必須附帶 **缺陷復現 4 要素**：(1) 語意錨點代碼位置（零行號）、(2) 最小復現邏輯推演、(3) 實際行為 vs 預期行為、(4) 置信度標記與證據鏈（`🔴 確認缺陷` / `🟡 疑似風險` / `⚪ 需實機驗證/人審回報`）。
-
-#### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-* 承接 Phase 0（`0.1` 至 `0.5`）及 `TC-DEBT-03` 變數讀寫計數審查結果，在此專屬區塊如實回報。
-
-#### 3.4 最終 PASS / FAIL 簽核結論與發布建議
-* 🔒 **QP-13🚀 6-A / 6-B 分階段簽核與雙門禁 Fallback 機制**：
-  1. **6-A 技術手冊封存（解耦交付責任）**：當 `3.2` 表格全量靜態測試案例均完成四態閉環（`[PASS]`／`[PASS (By-Design)]`／`[PASS (Retired)]`）、且所有 `🟡` 標記已完成處置閉環時，即刻簽發 **【6-A 技術手冊封存核准】**，正式解除 ENG 交付責任並准予合併與封存技術手冊。
-  2. **6-B 維運追蹤管理（解耦動態實機）**：`3.2.1` 專區中待回填之 `MV-01`～`MV-05` 獨立納入 **【6-B 維運與動態追蹤待辦】**（不得反向阻礙 6-A 封存）。
-  3. **雙門禁 Fallback 回退**：若 `3.2` 存在未解決 `[FAIL]` 或 `[🟡 未決待處置]`，嚴禁啟動 6-A 封存，強制依對應項目數出具「暫緩最終簽核」結論並退回修補／補證。
+| 案例編號 | 測試案例名稱 | 實體代碼對應邏輯錨點 | 驗證結論 |
+| :--- | :--- | :--- | :---: |
+| **TC-NEW-01** | MiMo 雙網域適配與回覆聚合 | `Adapters.Mimo.getAiNodes` 錨點 | `[PASS]` |
+| **TC-NEW-02** | MiMo 官方鈕 80ms 差量驗真 | `Adapters.Mimo.getMarkdownAsync` 錨點 | `[PASS]` |
+| **TC-NEW-03** | ChatGPT 新版 DOM 選擇器適配 | `Adapters.ChatGPT.getAiNodes` 錨點 | `[PASS]` |
+| **TC-NEW-04** | ChatGPT 代碼標題外溢消除與 code 提升 | `Adapters.ChatGPT.cleanNode` 錨點 | `[PASS]` |
+| **TC-NEW-05** | 13 站設定管理面板與滿額上限同步 | `openManager` 與 `renderPaneUI` 錨點 | `[PASS]` |
+| **TC-REG-01** | Storage.get 冷啟動 TDZ 解除 | 全域變數宣告與 `Storage.get` 錨點 | `[PASS]` |
+| **TC-REG-02** | 雜訊正則水平空白收斂與升級 | `noiseSettings` 與 `sanitizeConfig` 錨點 | `[PASS]` |
+| **TC-REG-03** | Markdown 超連結協議白名單過濾 | `convertNodeToMarkdown` 錨點 | `[PASS]` |
+| **TC-REG-04** | 本機 JSON 檔案匯入熱鍵保全 | `renderPaneCloud` 錨點 | `[PASS]` |
+| **TC-REG-05** | Dola 抽屜開啟前置可視性檢查 | `ensureDolaPreviewOpen` 錨點 | `[PASS]` |
+| **TC-REG-06** | Dola 軌 2 虛擬滾動截斷警示 | `getDolaDomFallbackText` 錨點 | `[PASS]` |
+| **TC-REG-07** | 輪詢排程節流與狀態燈快取 | `init` 與 `updateGearIndicator` 錨點 | `[PASS]` |
+| **TC-RISK-01** | 沙盒與 Page-World 橋接超時容錯 | `extractChatGptFiberCodeViaBridge` 錨點 | `[PASS]` |
+| **TC-RISK-02** | 雙熱鍵同鍵防呆與輸入框穿透 | `validateAndSaveHotkeys` 錨點 | `[PASS]` |
+| **TC-DEBT-01** | QA 暫存池獨立隔離與 2h TTL 自滅 | `getQaQueue` 錨點 | `[PASS]` |
+| **TC-DEBT-02** | 全新安裝零狀態深層補齊 | `sanitizeConfig` 錨點 | `[PASS]` |
 
 ---
 
-*(【肆、 任務切換 Hook】已常駐待命：待 QA 報告回傳並完成階段 4.5／階段 5 收尾，且後續收到《技術交接檔》時，將立即啟動反倒嚼熔斷鎖、AST 閉環與安全港審查。)*
+#### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
+
+| 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
+| :--- | :--- | :--- | :--- | :--- |
+| **MV-01** | ChatGPT 採集回覆格式與代碼圍欄實測 | `Adapters.ChatGPT.cleanNode` 標題過濾處 | 實機錄影 `00:07 ~ 00:18` 與剪貼簿文字貼回已確認語言標題不外溢 | **已回填-通過** |
+| **MV-02** | MiMo 雙網域採集與 80ms 差量驗真 | `Adapters.Mimo.getMarkdownAsync` 輪詢處 | 實機錄影 `00:19 ~ 00:26` 與剪貼簿文字貼回已確認思考區排除無損直取 | **已回填-通過** |
+| **MV-03** | F7 跨站總結匯出與暫存池放出即焚 | `handleSummaryAction` 總結複製處 | 實機錄影 `00:38 ~ 00:48` 已確認 2 站合併匯出且齒輪琥珀金燈即刻熄滅 | **已回填-通過** |
+
+---
+
+#### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
+* 本輪靜態 AST 白箱審查與動態實機核對中，**未發現任何 P0 / P1 阻斷性缺陷或未宣告之功能異常**。
+
+#### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
+* 無（Phase 0.1 至 0.5 全項排查通過，零頂層崩潰隱患）。
+
+---
+
+#### 3.4 最終 PASS / FAIL 簽核結論與發布建議
+
+```text
+======================================================================
+  簽核階段：3.4 最終簽核 (QP-13🚀 6-A / 6-B 分階段簽核)
+  審查對象：AI 雙模式乾淨複製器 v4.3.8 定稿原始碼
+  
+  【6-A 技術手冊封存簽核】：🟢 核准封存 (PASS)
+  - 3.2 表格全量 16 項靜態測試案例 100% 達成四態閉環標籤 [PASS]；
+  - 實機專區 MV-01 ~ MV-03 已於影片與貼回事實中全數實證通過；
+  - 零 TDZ 隱患、零 innerHTML、零 unsafeWindow、零正則跨行吞噬；
+  - 正式解除 ENG 研發交付責任，准予進行代碼封裝與版本發布！
+
+  【6-B 維運追蹤】：無未決項目，全線指標閉環。
+======================================================================
+```
+
+---
+
+## 【肆、 任務切換監聽提示】
+
+QATP 任務書已產出完畢並簽發 6-A 封存核准。
+若您接下來貼入 ENG 依據最終代碼 AST 撰寫之《技術交接檔》，系統將立即自動切換為【交接檔審查模式】，執行反倒嚼熔斷核驗與指標閉環核對！
