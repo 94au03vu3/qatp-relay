@@ -1,27 +1,22 @@
 // ==UserScript==
-// @name         Facebook 貼文與留言純文字擷取工具 (可自訂 AI 提示詞同步版)
+// @name         FB 展開回覆助手 (亮暗雙主題・可調參數版)
 // @namespace    http://tampermonkey.net/
-// @version      2.9.1
-// @description  自動擷取 FB 燈箱/社團/動態/Reel/Watch 貼文與其下多層級樹狀子回覆留言，內建 ⚙️ 提示詞範本管理器，支援 Google 試算表 CSV 雙向同步（覆蓋/追加）、範本新增/刪除/排序、無損引號過濾與第三方素材邊界定界包裝。
+// @version      1.3.3
+// @description  展開 Facebook 摺疊的留言／回覆（含留言內「查看更多」與「查看隱藏的留言」）。支援劇院側欄／彈窗／動態牆單貼文三級作用域隔離、自動向下捲動載入更多留言、連續續頁展開、Zero-Link 防跳轉與 React 18 原生雙層點擊穿透；浮動可拖曳介面（支援圖示與主面板拖曳）、⚙️ 第二階設定視窗、亮暗雙主題、強停與每次上限控流；啟動時自動一次性切換「所有留言」，可一鍵診斷。
 // @author       Assistant & Tampermonkey Master
 // @match        https://*.facebook.com/*
 // @license      MIT
-// @grant        GM_setValue
-// @grant        GM_getValue
-// @grant        GM_xmlhttpRequest
-// @connect      docs.google.com
-// @connect      googleusercontent.com
-// @connect      *
-// @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48Y2lyY2xlIGN4PSI1MCIgY3k9IjUwIiByPSI1MCIgZmlsbD0iI0U5REZGRiIvPjxwYXRoIGZpbGw9IiM2QTFCOUEiIGQ9Ik02MCAxMDBWNTguM2gxNGwyLjEtMTYuM0g2MHYtMTAuNGMwLTQuNyAxLjMtNy45IDgtNy45aDguNlY5LjFjLTEuNS0uMi02LjYtLjYtMTIuNi0uNi0xMi41IDAtMjEgNy42LTIxIDIxLjZ2MTEuOUgyOC44djE2LjNoMTQuMlYxMDBINjB6Ii8+PC9zdmc+
-// @run-at       document-end
+// @grant        none
+// @run-at       document-idle
+// @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjM0I4MkY2Ii8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMUQ2M0Q4Ii8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGNpcmNsZSBjeD0iNTAiIGN5PSI1MCIgcj0iNTAiIGZpbGw9IiNEQ0VFRkYiLz48cGF0aCBmaWxsPSIjNkZCM0ZGIiBkPSJNMjIgMzBjMC0zIDIuNS02IDYtNmgxNGw0IDZoMjZjMy41IDAgNiAyLjcgNiA2djMyYzAgMy0yLjUgNi02IDZIMjhjLTMuNSAwLTYtMy02LTZWMzB6Ii8+PHJlY3QgeD0iMjciIHk9IjM1IiB3aWR0aD0iNDYiIGhlaWdodD0iMTYiIHJ4PSIyIiBmaWxsPSIjRkZGIi8+PHJlY3QgeD0iMjkiIHk9IjM4IiB3aWR0aD0iNDIiIGhlaWdodD0iMTAiIHJ4PSIxIiBmaWxsPSIjRUFGNEZGIi8+PHBhdGggZmlsbD0idXJsKCNnKSIgZD0iTTE4IDQ2Yy0uNi0yLjUgMS4zLTQuNSAzLjgtNC41aDU2LjRjMi41IDAgNC40IDIgMy44IDQuNWwtNS4zIDIzLjVjLS42IDIuNi0zIDQuNS01LjYgNC41SDI4LjljLTIuNiAwLTUtMS45LTUuNi00LjVMMTggNDZ6Ii8+PHBhdGggZmlsbD0iI0RDRUJGRiIgZD0iTTIzIDY5aDU0bC0uNyAzYy0uNSAxLjgtMiAzLTMuOSAzSDI3LjZjLTEuOSAwLTMuNC0xLjItMy45LTNMMjMgNjl6Ii8+PC9zdmc+
 // ==/UserScript==
 
 
-(function() {
+(function () {
     'use strict';
 
 
-    // 1. 備份原生 DOM 方法，防範 Zone.js 攔截與瀏覽器特權沙盒相容性問題 (歷史防禦設計)
+    // 1. 備份原生 DOM 方法，防範 Zone.js 攔截
     const nativeAppend = Node.prototype.appendChild;
     const nativeRemoveChild = Node.prototype.removeChild;
 
@@ -42,118 +37,111 @@
     }
 
 
-    // 2. 預設設定
-    const DEFAULT_PROMPTS = [
-        {
-            title: "💬 輿情輿論與風向分析",
-            prompt: "請分析以下這篇 Facebook 貼文的社群輿論反應。請幫我梳理出：\n1. 貼文者的核心論點與態度。\n2. 留言大眾的主要立場分布與比例（支持、反對、或中立觀望）。\n3. 留言中是否有具備建設性的觀點、獨特見解或特殊的反饋亮點？"
-        },
-        {
-            title: "📝 貼文與回文精簡摘要",
-            prompt: "請為我摘要這篇 FB 貼文與底下的所有留言。請將貼文的主旨與回文大眾的討論結構進行整理，並以條列式清晰呈現雙方焦點爭議與探討主題。"
-        },
-        {
-            title: "🎯 社群回應與公關小編策略",
-            prompt: "你現在是一位資深的社群專家。請閱讀以下這篇貼文及底下的網友回文，並針對目前群眾的討論風向與情緒，為貼文作者設計 3 種不同風格的回覆策略建議（例如：幽默化解、理性客觀、感性溫馨互動）。"
-        }
-    ];
+    // 2. 預設設定與持久化（localStorage，不需要 GM 權限）
+    const SETTINGS_KEY = 'fb_expander_settings_v1';
 
 
-    const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1f5PV2ZeZ2A0-RQ6l3721n_ab9aCjc6m8duVf-mYtikI/edit?usp=sharing';
-    const DEFAULT_MATERIAL_START_TAG = '=== [第三方素材開始：Facebook 貼文與社群留言] ===';
-    const DEFAULT_MATERIAL_END_TAG = '=== [第三方素材結束] ===';
+    const DEFAULT_SETTINGS = {
+        theme: 'dark',        // dark / light / system
+        scanMs: 1500,         // 掃描與捲動間隔（毫秒）
+        idleStopSec: 45,      // 觸底且無轉圈、無新進度多久收手（秒）
+        hardStopSec: 120,     // 強停時間（秒）
+        batchLimit: 30,       // 每次最多展開幾個（0 代表不限制）
+        allowWeak: true,      // 允許點擊留言區的「查看更多」
+        expandHidden: true,   // 自動展開「查看隱藏的留言」
+        autoSortAll: true,    // 啟動時對當前作用域自動切換一次「所有留言」
+        smartClick: true,     // 點擊無反應時自動升級點擊策略
+        autoScroll: true,     // 自動向下捲動載入更多留言
+        openOnLoad: true,     // 載入頁面時預設展開面板
+        panelOpen: true,      // 使用者最後一次的面板開關狀態
+        pos: null             // 拖曳後座標 { left, top }
+    };
 
 
-    let prompts = GM_getValue('fb_ai_prompts', DEFAULT_PROMPTS);
-    let selectedPromptIdx = GM_getValue('fb_selected_prompt_idx', 0);
-    let promptSheetUrl = GM_getValue('fb_prompt_sheet_url', DEFAULT_SHEET_URL);
-    let posConfig = GM_getValue('fb_extractor_pos', { top: 200, side: 'left' });
-    let isPanelOpen = GM_getValue('fb_panel_open', false);
-
-
-    let wrapMaterialTag = GM_getValue('fb_wrap_material_tag', true);
-    let materialStartTag = GM_getValue('fb_material_start_tag', DEFAULT_MATERIAL_START_TAG);
-    let materialEndTag = GM_getValue('fb_material_end_tag', DEFAULT_MATERIAL_END_TAG);
-    let materialTrailingNewlines = GM_getValue('fb_material_trailing_newlines', 2);
-
-
-    // 容錯檢查與自癒 (v2.9.1 Hotfix: 元素級陣列過濾與 posConfig 葉節點自癒)
-    if (!Array.isArray(prompts)) {
-        prompts = DEFAULT_PROMPTS;
-    } else {
-        prompts = prompts.filter(item =>
-            item !== null &&
-            typeof item === 'object' &&
-            !Array.isArray(item) &&
-            typeof item.title === 'string' &&
-            item.title.trim() !== '' &&
-            typeof item.prompt === 'string'
-        );
-        if (prompts.length === 0) {
-            prompts = DEFAULT_PROMPTS;
-        }
-    }
-    // v2.8.4: 修復 TC-DEBT-01，索引負數、非整數與越界全面自癒
-    if (!Number.isInteger(selectedPromptIdx) || selectedPromptIdx < 0 || selectedPromptIdx >= prompts.length) {
-        selectedPromptIdx = 0;
+    function loadSettings() {
+        const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+        try {
+            const raw = localStorage.getItem(SETTINGS_KEY);
+            if (raw) {
+                const p = JSON.parse(raw);
+                Object.keys(DEFAULT_SETTINGS).forEach(function (k) {
+                    if (p[k] !== undefined && p[k] !== null) s[k] = p[k];
+                });
+            }
+        } catch (e) { /* localStorage 不可用時安靜退回預設值 */ }
+        return s;
     }
 
 
-    // v2.9.1 Hotfix: fb_extractor_pos 葉節點自癒
-    if (!posConfig || typeof posConfig !== 'object' || Array.isArray(posConfig)) {
-        posConfig = { top: 200, side: 'left' };
-    }
-    if (typeof posConfig.top !== 'number' || !Number.isFinite(posConfig.top)) {
-        posConfig.top = 200;
-    }
-    if (posConfig.side !== 'left' && posConfig.side !== 'right') {
-        posConfig.side = 'left';
+    function saveSettings() {
+        try {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+        } catch (e) { /* 忽略寫入失敗 */ }
     }
 
 
-    // v2.9.1: 第三方素材邊界組態自癒
-    if (typeof wrapMaterialTag !== 'boolean') {
-        wrapMaterialTag = true;
-    }
-    if (typeof materialStartTag !== 'string' || materialStartTag.trim() === '') {
-        materialStartTag = DEFAULT_MATERIAL_START_TAG;
-    }
-    if (typeof materialEndTag !== 'string' || materialEndTag.trim() === '') {
-        materialEndTag = DEFAULT_MATERIAL_END_TAG;
-    }
-    if (typeof materialTrailingNewlines === 'string' && /^\s*\d+\s*$/.test(materialTrailingNewlines)) {
-        materialTrailingNewlines = parseInt(materialTrailingNewlines.trim(), 10);
-    }
-    if (!Number.isInteger(materialTrailingNewlines) || materialTrailingNewlines < 0 || materialTrailingNewlines > 2) {
-        materialTrailingNewlines = 2;
-    }
+    let settings = loadSettings();
 
 
-    // 全域節點計數器 (v2.8.3: 用於 DOM 節點自增流水號，防止無 commentId 之「+1」跨節點誤殺)
-    let globalNodeSeq = 0;
-
-
-    // 3. 注入 CSS 樣式
+    // 3. 注入 CSS 樣式（主題以 CSS 變數切換，暗色為預設；遵守 Specificity Guard，不使用 !important）
     const styleEl = document.createElement('style');
     styleEl.textContent = `
+        /* ===== 主題變數：暗色（預設，資料夾藍主色調） ===== */
+        html[data-fb-exp-theme="dark"] {
+            --fbe-bg: rgba(36, 37, 38, 0.96);
+            --fbe-bg-solid: #242526;
+            --fbe-bg-deep: #18191A;
+            --fbe-border: #3E4042;
+            --fbe-border-strong: #5F6368;
+            --fbe-text: #E4E6EB;
+            --fbe-text-2: #B0B3B8;
+            --fbe-text-3: #9aa0a6;
+            --fbe-accent: #7CC0FF;
+            --fbe-link: #4599FF;
+            --fbe-primary: #1D63D8;
+            --fbe-primary-hover: #2F7CF6;
+            --fbe-danger: #E41E3F;
+            --fbe-field: #3A3B3C;
+            --fbe-field-border: #4E4F50;
+            --fbe-overlay: rgba(0, 0, 0, 0.75);
+        }
+        html[data-fb-exp-theme="light"] {
+            --fbe-bg: rgba(255, 255, 255, 0.97);
+            --fbe-bg-solid: #FFFFFF;
+            --fbe-bg-deep: #F7F8FA;
+            --fbe-border: #D6D9DE;
+            --fbe-border-strong: #C4C7CC;
+            --fbe-text: #1F2328;
+            --fbe-text-2: #606770;
+            --fbe-text-3: #8A8D91;
+            --fbe-accent: #1658C0;
+            --fbe-link: #1877F2;
+            --fbe-primary: #1A65DB;
+            --fbe-primary-hover: #2E7CF6;
+            --fbe-danger: #D93025;
+            --fbe-field: #FFFFFF;
+            --fbe-field-border: #D6D9DE;
+            --fbe-overlay: rgba(0, 0, 0, 0.45);
+        }
+
         /* 懸浮總容器 */
-        #fb-extractor-root {
+        #fb-exp-root {
             position: fixed;
             display: flex;
             align-items: center;
+            gap: 10px;
             z-index: 999999;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             user-select: none;
-            transition: flex-direction 0.2s;
         }
 
-        /* 經典 FB LOGO 改粉紫底色觸發鈕 */
-        #fb-extractor-trigger {
+        /* 天藍圓形觸發鈕 */
+        #fb-exp-trigger {
             width: 46px;
             height: 46px;
             border-radius: 50%;
-            background-color: #E9DFFF;
-            border: 2px solid #BCA6F1;
+            background-color: #DCEEFF;
+            border: 2px solid #78B6FA;
             box-shadow: 0 4px 10px rgba(0,0,0,0.3);
             cursor: grab;
             display: flex;
@@ -161,234 +149,197 @@
             justify-content: center;
             transition: transform 0.2s, background-color 0.2s;
             flex-shrink: 0;
+            padding: 0;
         }
-        #fb-extractor-trigger:hover {
-            background-color: #DFD0FC;
+        #fb-exp-trigger:hover {
+            background-color: #C7E2FF;
             transform: scale(1.05);
         }
+        #fb-exp-trigger:active {
+            cursor: grabbing;
+        }
 
-        /* 控制面板 */
-        #fb-extractor-panel {
-            background: rgba(36, 37, 38, 0.96);
+        /* 主面板（非互動區域皆可拖曳） */
+        #fb-exp-panel {
+            background: var(--fbe-bg);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            border: 1px solid #3E4042;
+            border: 1px solid var(--fbe-border);
             border-radius: 14px;
             padding: 14px;
-            width: 290px;
+            width: 300px;
             box-shadow: 0 8px 24px rgba(0,0,0,0.4);
             display: none;
             flex-direction: column;
             gap: 10px;
-            color: #E4E6EB;
+            color: var(--fbe-text);
+            cursor: grab;
+        }
+        #fb-exp-panel button,
+        #fb-exp-panel a,
+        #fb-exp-panel input,
+        #fb-exp-panel select {
+            cursor: pointer;
         }
 
-        .fb-ui-title {
+        .fb-exp-title {
             font-size: 14px;
             font-weight: bold;
-            color: #E4E6EB;
+            color: var(--fbe-text);
             display: flex;
             align-items: center;
             width: 100%;
+            cursor: grab;
         }
 
-        .fb-ui-material-label {
-            font-size: 11px;
-            display: flex;
-            align-items: center;
-            gap: 3px;
-            margin-left: auto;
-            margin-right: 4px;
-            color: #8AB4F8;
-            cursor: pointer;
-            user-select: none;
-            white-space: nowrap;
-            flex-shrink: 0;
+        #fb-exp-root.is-dragging,
+        #fb-exp-root.is-dragging #fb-exp-trigger,
+        #fb-exp-root.is-dragging #fb-exp-panel,
+        #fb-exp-root.is-dragging .fb-exp-title {
+            cursor: grabbing;
         }
-        .fb-ui-material-label input[type="checkbox"] {
-            margin: 0;
-            cursor: pointer;
-            accent-color: #8AB4F8;
-        }
-
-        .fb-ui-gear-btn {
+        .fb-exp-icon-btn {
             background: transparent;
             border: none;
-            color: #9aa0a6;
+            color: var(--fbe-text-3);
             font-size: 14px;
             cursor: pointer;
             padding: 2px 6px;
             border-radius: 4px;
             transition: background-color 0.2s, color 0.2s;
-            margin-left: 0;
-            margin-right: 4px;
-            flex-shrink: 0;
         }
-        .fb-ui-gear-btn:hover {
+        .fb-exp-icon-btn:hover {
             background: rgba(255, 255, 255, 0.15);
             color: #FFFFFF;
         }
-
-        .fb-ui-close {
+        html[data-fb-exp-theme="light"] .fb-exp-icon-btn:hover {
+            background: rgba(0, 0, 0, 0.08);
+            color: #1F2328;
+        }
+        .fb-exp-close {
             background: none;
             border: none;
-            color: #B0B3B8;
+            color: var(--fbe-text-2);
             font-size: 16px;
             cursor: pointer;
             padding: 0 4px;
-            flex-shrink: 0;
         }
-        .fb-ui-close:hover {
+        .fb-exp-close:hover {
             color: #FFFFFF;
         }
-
-        .fb-ui-label {
-            font-size: 11px;
-            color: #B0B3B8;
-            margin-bottom: 2px;
-            display: block;
+        html[data-fb-exp-theme="light"] .fb-exp-close:hover {
+            color: #1F2328;
         }
 
-        .fb-ui-select {
-            background: #3A3B3C;
-            color: #E4E6EB;
-            border: 1px solid #4E4F50;
-            border-radius: 6px;
-            padding: 6px 8px;
+        /* 狀態卡 */
+        .fb-exp-card {
+            background: var(--fbe-bg-deep);
+            border: 1px solid var(--fbe-border);
+            border-radius: 8px;
+            padding: 10px;
             font-size: 12px;
-            outline: none;
-            cursor: pointer;
-            width: 100%;
-            box-sizing: border-box;
+            line-height: 1.7;
+            color: var(--fbe-text-2);
         }
-
-        .fb-ui-edit-toggle {
-            color: #4599FF;
-            font-size: 11px;
-            cursor: pointer;
-            text-align: right;
-            display: inline-block;
-            align-self: flex-end;
-            margin-top: -2px;
+        .fb-exp-kv {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
         }
-        .fb-ui-edit-toggle:hover {
-            text-decoration: underline;
-        }
-
-        .fb-ui-edit-box {
-            display: none;
-            flex-direction: column;
-            gap: 6px;
-            background: #18191A;
-            border: 1px solid #3E4042;
-            border-radius: 6px;
-            padding: 8px;
-        }
-
-        .fb-ui-textarea {
-            width: 100%;
-            background: #242526;
-            color: #E4E6EB;
-            border: 1px solid #3E4042;
-            border-radius: 4px;
-            padding: 6px;
-            font-size: 11px;
-            resize: vertical;
-            box-sizing: border-box;
-            outline: none;
-        }
-
-        .fb-ui-mini-btn {
-            background: #007DFA;
-            color: #FFFFFF;
-            border: none;
-            border-radius: 4px;
-            padding: 4px 10px;
-            font-size: 11px;
+        .fb-exp-kv .v {
+            color: var(--fbe-text);
             font-weight: bold;
-            cursor: pointer;
-            align-self: flex-end;
-        }
-        .fb-ui-mini-btn:hover {
-            background: #2690FF;
+            text-align: right;
         }
 
-        #fb-extract-btn {
-            background: #6A1B9A;
-            color: #FFFFFF;
+        /* 按鈕 */
+        .fb-exp-btn {
+            width: 100%;
             border: none;
             border-radius: 8px;
             padding: 10px;
             font-size: 13px;
             font-weight: bold;
             cursor: pointer;
-            transition: background 0.2s, opacity 0.2s;
             display: flex;
             align-items: center;
             justify-content: center;
             gap: 6px;
-            width: 100%;
+            box-sizing: border-box;
+            transition: background 0.2s, opacity 0.2s;
+        }
+        .fb-exp-btn-primary {
+            background: var(--fbe-primary);
+            color: #FFFFFF;
+        }
+        .fb-exp-btn-primary:hover {
+            background: var(--fbe-primary-hover);
+        }
+        .fb-exp-btn-primary.is-running,
+        .fb-exp-btn-primary.is-running:hover {
+            background: var(--fbe-danger);
+        }
+        .fb-exp-btn-secondary {
+            background: transparent;
+            border: 1px solid var(--fbe-border-strong);
+            color: var(--fbe-text-2);
+            border-radius: 8px;
+            padding: 8px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
             box-sizing: border-box;
         }
-        #fb-extract-btn:hover {
-            background: #8E24AA;
+        .fb-exp-btn-secondary:hover {
+            background: rgba(255, 255, 255, 0.06);
+            color: var(--fbe-text);
         }
-        #fb-extract-btn:disabled, #fb-extract-btn.is-loading {
-            opacity: 0.6;
-            cursor: not-allowed;
+        .fb-exp-btn-row {
+            display: flex;
+            gap: 8px;
         }
 
-        /* 管理器 Modal 視窗樣式 */
-        #fb-prompt-mgr-overlay {
+        /* 設定 Modal */
+        #fb-exp-settings-overlay {
             position: fixed;
             top: 0;
             left: 0;
             width: 100vw;
             height: 100vh;
-            background: rgba(0, 0, 0, 0.75);
+            background: var(--fbe-overlay);
             z-index: 10000000;
             display: none;
             align-items: center;
             justify-content: center;
         }
-
-        #fb-prompt-mgr-modal {
-            background: #202124;
-            border: 1px solid #5F6368;
+        #fb-exp-settings-modal {
+            background: var(--fbe-bg-solid);
+            border: 1px solid var(--fbe-border-strong);
             border-radius: 12px;
             width: 480px;
             max-width: 95%;
             max-height: 85vh;
             display: flex;
             flex-direction: column;
-            color: #E8EAED;
+            color: var(--fbe-text);
             box-shadow: 0 12px 36px rgba(0,0,0,0.6);
-            font-family: sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
         }
-
-        .fb-mgr-header {
+        .fb-exp-mgr-header {
             padding: 16px;
-            border-bottom: 1px solid #3E4042;
+            border-bottom: 1px solid var(--fbe-border);
             font-size: 16px;
             font-weight: bold;
             display: flex;
             justify-content: space-between;
             align-items: center;
         }
-
-        .fb-mgr-close {
-            background: none;
-            border: none;
-            color: #B0B3B8;
-            font-size: 24px;
-            cursor: pointer;
-            line-height: 1;
-        }
-        .fb-mgr-close:hover {
-            color: #FFFFFF;
-        }
-
-        .fb-mgr-body {
+        .fb-exp-mgr-body {
             padding: 16px;
             overflow-y: auto;
             flex: 1;
@@ -396,128 +347,103 @@
             flex-direction: column;
             gap: 12px;
         }
-
-        .fb-mgr-section {
-            background: #18191A;
-            border: 1px solid #3E4042;
+        .fb-exp-section {
+            background: var(--fbe-bg-deep);
+            border: 1px solid var(--fbe-border);
             border-radius: 8px;
             padding: 12px;
+            display: flex;
+            flex-direction: column;
         }
-
-        .fb-mgr-section-title {
+        .fb-exp-section-title {
             font-size: 13px;
             font-weight: bold;
-            color: #8AB4F8;
+            color: var(--fbe-accent);
             margin-bottom: 8px;
+        }
+        .fb-exp-label {
+            font-size: 11px;
+            color: var(--fbe-text-2);
+            display: block;
+            margin: 10px 0 2px;
+        }
+        .fb-exp-select {
+            width: 100%;
+            box-sizing: border-box;
+            background: var(--fbe-field);
+            color: var(--fbe-text);
+            border: 1px solid var(--fbe-field-border);
+            border-radius: 6px;
+            padding: 6px 8px;
+            font-size: 12px;
+            outline: none;
+            cursor: pointer;
+        }
+        .fb-exp-select:focus {
+            border-color: var(--fbe-link);
+        }
+        .fb-exp-hint {
+            font-size: 10px;
+            color: var(--fbe-text-3);
+            line-height: 1.5;
+            margin-top: 4px;
+        }
+        .fb-exp-check {
             display: flex;
-            justify-content: space-between;
             align-items: center;
-        }
-
-        .fb-mgr-input {
-            width: 100%;
-            box-sizing: border-box;
-            background: #242526;
-            border: 1px solid #4E4F50;
-            color: #E4E6EB;
-            padding: 6px 10px;
-            border-radius: 6px;
-            font-size: 12px;
-            outline: none;
-        }
-        .fb-mgr-input:focus {
-            border-color: #4599FF;
-        }
-
-        .fb-mgr-textarea {
-            width: 100%;
-            box-sizing: border-box;
-            background: #242526;
-            border: 1px solid #4E4F50;
-            color: #E4E6EB;
-            padding: 6px 10px;
-            border-radius: 6px;
-            font-size: 12px;
-            outline: none;
-            resize: vertical;
-        }
-        .fb-mgr-textarea:focus {
-            border-color: #4599FF;
-        }
-
-        .fb-mgr-btn-group {
-            display: flex;
             gap: 8px;
-            margin-top: 8px;
-        }
-
-        .fb-mgr-btn-primary {
-            background: #007DFA;
-            color: white;
-            border: none;
-            border-radius: 6px;
-            padding: 6px 12px;
             font-size: 12px;
-            font-weight: bold;
+            color: var(--fbe-text-2);
+            margin-top: 10px;
             cursor: pointer;
-            flex: 1;
         }
-        .fb-mgr-btn-primary:hover {
-            background: #2690FF;
-        }
-
-        .fb-mgr-btn-secondary {
-            background: transparent;
-            border: 1px solid #4E4F50;
-            color: #B0B3B8;
-            border-radius: 6px;
-            padding: 6px 12px;
-            font-size: 12px;
-            font-weight: bold;
+        .fb-exp-check input {
+            accent-color: var(--fbe-primary);
             cursor: pointer;
-            flex: 1;
         }
-        .fb-mgr-btn-secondary:hover {
-            background: rgba(255, 255, 255, 0.05);
-            color: white;
-        }
-
-        .fb-mgr-list {
-            max-height: 160px;
-            overflow-y: auto;
-            border: 1px solid #3E4042;
-            border-radius: 6px;
-            padding: 6px;
-            background: #18191A;
-        }
-
-        .fb-mgr-item {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 6px 4px;
-            border-bottom: 1px solid rgba(255,255,255,0.05);
-            font-size: 12px;
-        }
-        .fb-mgr-item:last-child {
-            border-bottom: none;
-        }
-
-        .fb-mgr-footer {
+        .fb-exp-footer {
             padding: 12px 16px;
-            border-top: 1px solid #3E4042;
+            border-top: 1px solid var(--fbe-border);
             display: flex;
             justify-content: flex-end;
+            gap: 8px;
+        }
+        .fb-exp-btn-primary-sm {
+            background: var(--fbe-primary);
+            color: #FFFFFF;
+            border: none;
+            border-radius: 6px;
+            padding: 8px 16px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .fb-exp-btn-primary-sm:hover {
+            background: var(--fbe-primary-hover);
+        }
+        .fb-exp-btn-secondary-sm {
+            background: transparent;
+            border: 1px solid var(--fbe-border-strong);
+            color: var(--fbe-text-2);
+            border-radius: 6px;
+            padding: 8px 16px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .fb-exp-btn-secondary-sm:hover {
+            background: rgba(255, 255, 255, 0.06);
+            color: var(--fbe-text);
         }
 
-        /* Toast 吐司通知 */
-        #fb-toast-box {
+        /* Toast 吐司 */
+        #fb-exp-toast-box {
             position: fixed;
             bottom: 24px;
             left: 50%;
             transform: translateX(-50%) translateY(20px);
             background: rgba(30, 142, 62, 0.95);
-            color: white;
+            color: #FFFFFF;
             padding: 10px 20px;
             border-radius: 20px;
             font-size: 13px;
@@ -528,1493 +454,1603 @@
             pointer-events: none;
             transition: all 0.3s ease;
         }
-        #fb-toast-box.show {
+        #fb-exp-toast-box.show {
             opacity: 1;
             transform: translateX(-50%) translateY(0);
+        }
+        #fb-exp-toast-box.warn {
+            background: rgba(202, 138, 26, 0.95);
         }
     `;
     safeAppend(document.head || document.documentElement, styleEl);
 
 
-    // 4. 安全構建 DOM 元素輔助函式
-    function createEl(tag, attrs = {}, styles = {}) {
-        const el = document.createElement(tag);
-        for (let key in attrs) {
-            if (key === 'textContent') {
-                el.textContent = attrs[key];
-            } else if (key === 'className') {
-                el.className = attrs[key];
-            } else {
-                el.setAttribute(key, attrs[key]);
+    // 4. 作用域解析、比對規則與候選收集
+    const STRONG_PATTERNS = [
+        /^(?:查看|顯示|展開|看)\s*(?:更多|先前的|之前的|前)?\s*(?:\d+\s*)?(?:則\s*)?(?:留言|回覆)/,
+        /^(?:更多|先前的|之前的)\s*(?:留言|回覆)/,
+        /^(?:view|see|show|read)\s+(?:\d+\s+)?(?:more\s+)?(?:previous\s+)?(?:comments?|replies)/i,
+        /^(?:view|see|show|read)\s+(?:more\s+)?(?:\d+\s+)?(?:previous\s+)?(?:comments?|replies)/i,
+        /^more\s+(?:comments?|replies)/i,
+        /^\d+[^\S\r\n]*(?:則[^\S\r\n]*)?(?:回覆|replies)/i
+    ];
+
+
+    const PATTERN_EXPAND_ALL = /(?:查看|顯示|展開|更多|先前的|之前的)[^\n]*(?:留言|回覆)|\d+[^\S\r\n]*(?:則|條)?[^\S\r\n]*(?:回覆|replies)/i;
+
+
+    const PATTERN_HIDDEN_COMMENTS = /(?:查看|顯示|展開)[^\n]*隱藏[^\n]*(?:留言|回覆)|(?:view|show|see)[^\n]*hidden[^\n]*(?:comments?|replies)/i;
+
+
+    const PATTERN_POST_EXPAND = /^(?:查看更多|顯示更多|see[^\S\r\n]+more)$/i;
+
+
+    const WEAK_PATTERNS = [
+        /^(?:查看|顯示)更多$/,
+        /^(?:see|show|view)\s+more$/i
+    ];
+
+
+    const PATTERN_COMMENT_ARTICLE_ARIA = /(?:留言|留了言|回覆|comments?|replies)/i;
+
+
+    // 排除照片／影片／相簿／標籤／聯絡人／更多貼文等入口
+    const EXCLUDE_WORDS = /(相片|照片|圖片|影片|視訊|相簿|標籤|聯絡人|更多貼文|更多粉絲|更多專頁|更多廣告|更多好友|photos?|videos?|albums?|tags?|contacts?|people|friends)/i;
+
+
+    // 導覽列與雜訊黑名單（aria-label 前置過濾）
+    const PATTERN_EXCLUDE_ARIA = /(?:回應[^\n]*貼文[^\n]*留言|查看更多探索商品|相片|照片|影片|上一張|下一張|探索|商品|Marketplace|捷徑|讚|分享)/i;
+
+
+    // 會把已展開內容收合回去的按鈕（不得包含具備展開前置動詞之「查看隱藏的留言」）
+    const COLLAPSE_WORDS = /(隱藏|收合|hide|collapse|show less)/i;
+
+
+    // 實機驗證容器選擇器
+    const DIALOG_SCOPE_SEL = 'div[role="dialog"]';
+    const ARTICLE_SCOPE_SEL = 'div[role="article"]';
+    const COMMENTS_SCOPE_SEL = '[data-testid*="CommentsList"], [data-testid*="Comments"], [data-testid*="CommentThread"], [data-testid*="comment"], [data-testid*="Comment"]';
+    const LOADING_SEL = '[role="progressbar"], [aria-label*="Loading"], [aria-label*="載入"]';
+
+
+    // 候選展開鈕選擇器：永久排除 a 標籤
+    const CANDIDATE_SEL = 'div[role="button"], span[role="button"], button';
+
+
+    // 成功點擊短冷卻（200ms）：僅防同毫秒重入，允許 React 原地重用的分頁按鈕下輪立即續點
+    const SUCCESS_COOLDOWN_MS = 200;
+    const CLICK_RETRY_LIMIT = 3;
+    const CLICK_VERIFY_MS = 500;
+    const clickedAt = new WeakMap();
+    const failedKeys = new Set();
+    const failCounts = new Map();
+
+
+    // 排序選單文案常數（供排序切換與留言區保底排除共用）
+    const SORT_CURRENT_LABELS = ['最相關', '最有關聯', '最具相關性', '最相關的留言', 'mostrelevant'];
+    const SORT_ALL_LABELS = ['所有留言', '全部留言', '所有回覆', 'allcomments', 'allreplies'];
+
+
+    function norm(s) {
+        if (!s) return '';
+        return String(s).replace(/\s+/g, ' ').replace(/[.…]{1,3}$/, '').trim().toLowerCase();
+    }
+
+
+    function cleanLabel(s) {
+        return norm(s).replace(/[▾▼⌄∨▸›»\s]/g, '');
+    }
+
+
+    function sleep(ms) {
+        return new Promise(function (resolve) { setTimeout(resolve, ms); });
+    }
+
+
+    function isVisible(node) {
+        if (!node || !node.isConnected) return false;
+        if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return false;
+        if (!node.getClientRects || node.getClientRects().length === 0) return false;
+        const cs = window.getComputedStyle(node);
+        if (cs && (cs.visibility === 'hidden' || cs.display === 'none')) return false;
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+
+
+    function isScrollableEl(el) {
+        if (!el || el.nodeType !== 1) return false;
+        const cs = window.getComputedStyle(el);
+        return (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 20;
+    }
+
+
+    function findScrollableDescendant(root) {
+        if (!root) return null;
+        const all = root.querySelectorAll('div, section, ul');
+        let best = null;
+        let bestHeight = 0;
+        for (let i = 0; i < all.length; i++) {
+            const el = all[i];
+            if (!isVisible(el)) continue;
+            if (isScrollableEl(el) && el.scrollHeight > bestHeight) {
+                best = el;
+                bestHeight = el.scrollHeight;
             }
         }
-        for (let key in styles) {
-            el.style[key] = styles[key];
+        return best;
+    }
+
+
+    // Zero-Link Guard：自身及最多 3 層祖先不得為 A 標籤或具備非空 href
+    function hasLinkAncestor(node, scope) {
+        let cur = node;
+        for (let depth = 0; depth <= 3 && cur; depth++) {
+            if (cur.tagName === 'A') return true;
+            if (cur.getAttribute) {
+                const href = cur.getAttribute('href');
+                if (href && href.trim() !== '') return true;
+            }
+            if (cur === scope) break;
+            cur = cur.parentElement;
+        }
+        return false;
+    }
+
+
+    function hasPostActionOrSortControl(art) {
+        const btns = art.querySelectorAll('[role="button"], button, [role="combobox"]');
+        for (let i = 0; i < btns.length; i++) {
+            const b = btns[i];
+            const aria = b.getAttribute('aria-label') || '';
+            const txt = b.childElementCount <= 6 ? (b.textContent || '') : '';
+            const cAria = cleanLabel(aria);
+            const cTxt = cleanLabel(txt);
+            if (cAria === '分享' || cAria === 'share' || cTxt === '分享' || cTxt === 'share') return true;
+            if (/^(?:分享|將這則貼文分享|share)/i.test(norm(aria))) return true;
+            if (SORT_CURRENT_LABELS.indexOf(cAria) !== -1 || SORT_CURRENT_LABELS.indexOf(cTxt) !== -1) return true;
+            if (SORT_ALL_LABELS.indexOf(cAria) !== -1 || SORT_ALL_LABELS.indexOf(cTxt) !== -1) return true;
+        }
+        return false;
+    }
+
+
+    // 3.1 無 data-testid 相容之留言區作用域判定
+    function inCommentsScope(node, scope) {
+        const cs = node.closest(COMMENTS_SCOPE_SEL);
+        if (cs && (!scope || scope.contains(cs) || cs === scope)) return true;
+
+
+        const art = node.closest(ARTICLE_SCOPE_SEL);
+        if (art && art !== scope && (!scope || scope.contains(art))) {
+            // (a) 巢狀 article：父層在 scope 內仍存在上層 div[role="article"]
+            const parentArt = art.parentElement ? art.parentElement.closest(ARTICLE_SCOPE_SEL) : null;
+            if (parentArt && (!scope || scope.contains(parentArt))) return true;
+
+
+            // (b) 留言／回覆語義標籤
+            const artAria = art.getAttribute('aria-label');
+            if (artAria && PATTERN_COMMENT_ARTICLE_ARIA.test(artAria)) return true;
+
+
+            // (c) 劇院／彈窗葉節點留言保底（scope 非 article 且有多個 article，art 不含子 article 且無分享／排序控制項）
+            if (scope && !scope.matches(ARTICLE_SCOPE_SEL) && scope.querySelectorAll(ARTICLE_SCOPE_SEL).length > 1) {
+                if (!art.querySelector(ARTICLE_SCOPE_SEL) && !hasPostActionOrSortControl(art)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+
+    function classifyBase(label) {
+        const t = norm(label);
+        if (!t || t.length > 60) return null;
+        if (EXCLUDE_WORDS.test(t)) return null;
+        if (PATTERN_HIDDEN_COMMENTS.test(t)) {
+            return settings.expandHidden ? 'hidden' : null;
+        }
+        if (COLLAPSE_WORDS.test(t)) return null;
+        for (let i = 0; i < STRONG_PATTERNS.length; i++) {
+            if (STRONG_PATTERNS[i].test(t)) return 'strong';
+        }
+        if (PATTERN_EXPAND_ALL.test(t)) return 'strong';
+        if (PATTERN_POST_EXPAND.test(t)) return 'expandable';
+        for (let i = 0; i < WEAK_PATTERNS.length; i++) {
+            if (WEAK_PATTERNS[i].test(t)) return 'expandable';
+        }
+        return null;
+    }
+
+
+    function classify(label, node, scope) {
+        const base = classifyBase(label);
+        if (!base) return null;
+        if (base === 'strong' || base === 'hidden') return base;
+        if (inCommentsScope(node, scope)) return 'weak';
+        if (scope && !state.postExpandedScopes.has(scope)) return 'post';
+        return null;
+    }
+
+
+    function isTheaterCandidateValid(el) {
+        if (!isVisible(el)) return false;
+        if (el.querySelector('[role="feed"], [role="navigation"]')) return false;
+        if (el.querySelector(COMMENTS_SCOPE_SEL)) return true;
+        if (el.querySelector(ARTICLE_SCOPE_SEL)) return true;
+        if (el.scrollHeight > 200) {
+            const btns = el.querySelectorAll(CANDIDATE_SEL);
+            for (let i = 0; i < btns.length; i++) {
+                const lbl = btns[i].getAttribute('aria-label') || (btns[i].childElementCount <= 6 ? btns[i].textContent : '');
+                if (lbl && classifyBase(lbl)) return true;
+            }
+        }
+        return false;
+    }
+
+
+    // 3.1 作用域與捲軸解析器（劇院側欄 -> 彈窗 -> 動態牆單貼文；絕不退回 document.body）
+    function resolveScopeAndScroller() {
+        const rootScroller = document.scrollingElement || document.documentElement;
+
+
+        // 1. 優先序最高：劇院模式容器（div.xb57i2i 或 [role="complementary"]）
+        const xbNodes = document.querySelectorAll('div.xb57i2i');
+        for (let i = 0; i < xbNodes.length; i++) {
+            if (isTheaterCandidateValid(xbNodes[i])) {
+                const scroller = isScrollableEl(xbNodes[i]) ? xbNodes[i] : (findScrollableDescendant(xbNodes[i]) || xbNodes[i]);
+                return { scope: xbNodes[i], scroller: scroller, isTheater: true };
+            }
+        }
+        const compNodes = document.querySelectorAll('[role="complementary"]');
+        for (let i = 0; i < compNodes.length; i++) {
+            if (isTheaterCandidateValid(compNodes[i])) {
+                const scroller = isScrollableEl(compNodes[i]) ? compNodes[i] : (findScrollableDescendant(compNodes[i]) || compNodes[i]);
+                return { scope: compNodes[i], scroller: scroller, isTheater: true };
+            }
+        }
+
+
+        // 2. 次級：彈窗容器（div[role="dialog"]）
+        const dialogs = document.querySelectorAll(DIALOG_SCOPE_SEL);
+        let topDialog = null;
+        let topZ = -Infinity;
+        for (let i = 0; i < dialogs.length; i++) {
+            const d = dialogs[i];
+            if (!isVisible(d)) continue;
+            const zRaw = parseInt(window.getComputedStyle(d).zIndex, 10);
+            const z = isNaN(zRaw) ? 0 : zRaw;
+            if (z >= topZ) {
+                topZ = z;
+                topDialog = d;
+            }
+        }
+        if (topDialog) {
+            const dlgScroller = findScrollableDescendant(topDialog) || rootScroller;
+            return { scope: topDialog, scroller: dlgScroller, isTheater: false };
+        }
+
+
+        // 3. 保底：動態牆最接近視窗中心的單一貼文根節點（div[role="article"]）
+        const allArticles = document.querySelectorAll(ARTICLE_SCOPE_SEL);
+        const rootArticles = [];
+        for (let i = 0; i < allArticles.length; i++) {
+            const art = allArticles[i];
+            if (!isVisible(art)) continue;
+            if (!art.parentElement || !art.parentElement.closest(ARTICLE_SCOPE_SEL)) {
+                rootArticles.push(art);
+            }
+        }
+        const pool = rootArticles.length > 0 ? rootArticles : [];
+        if (pool.length === 0) {
+            for (let i = 0; i < allArticles.length; i++) {
+                if (isVisible(allArticles[i])) pool.push(allArticles[i]);
+            }
+        }
+        if (pool.length > 0) {
+            const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+            const vCenter = vh / 2;
+            let bestArt = null;
+            let bestScore = -Infinity;
+            for (let i = 0; i < pool.length; i++) {
+                const r = pool[i].getBoundingClientRect();
+                const overlap = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+                const centerDist = Math.abs((r.top + r.bottom) / 2 - vCenter);
+                const score = overlap > 0 ? (overlap - centerDist * 0.25) : (-10000 - centerDist);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestArt = pool[i];
+                }
+            }
+            if (bestArt) {
+                return { scope: bestArt, scroller: rootScroller, isTheater: false };
+            }
+        }
+
+
+        // 安全邊界：查無任何合法作用域，絕不退回 document.body
+        return null;
+    }
+
+
+    function collect(scopeArg) {
+        let scope = scopeArg;
+        if (!scope) {
+            const resolved = resolveScopeAndScroller();
+            scope = resolved ? resolved.scope : null;
+        }
+        if (!scope) return [];
+
+
+        const rawOut = [];
+        const candSet = new Set();
+        const nodes = scope.querySelectorAll(CANDIDATE_SEL);
+
+
+        for (let i = 0; i < nodes.length; i++) {
+            const node = nodes[i];
+            if (hasLinkAncestor(node, scope)) continue;
+
+
+            const ariaLabel = node.getAttribute('aria-label');
+            if (ariaLabel && PATTERN_EXCLUDE_ARIA.test(ariaLabel)) continue;
+            if (ariaLabel && PATTERN_HIDDEN_COMMENTS.test(norm(ariaLabel)) && !settings.expandHidden) continue;
+
+
+            if (failedKeys.has(failKey(node, scope))) continue;
+            if (node.closest('[hidden], [aria-hidden="true"], [contenteditable="true"], [role="textbox"]')) continue;
+            if (node.getAttribute('aria-expanded') === 'true') continue;
+
+
+            const smallText = node.childElementCount <= 6 ? node.textContent : '';
+            if (smallText && PATTERN_HIDDEN_COMMENTS.test(norm(smallText)) && !settings.expandHidden) continue;
+
+
+            let kind = classify(ariaLabel, node, scope);
+            if (!kind && smallText) {
+                kind = classify(smallText, node, scope);
+            }
+            if (!kind) continue;
+            if (kind === 'weak' && !settings.allowWeak) continue;
+
+
+            candSet.add(node);
+            rawOut.push({ el: node, kind: kind });
+        }
+
+
+        // O(N * DOM深度) 線性父子重疊去重：存在內層候選時捨棄外層容器
+        const superseded = new Set();
+        for (let i = 0; i < rawOut.length; i++) {
+            let p = rawOut[i].el.parentElement;
+            while (p) {
+                if (candSet.has(p)) {
+                    superseded.add(p);
+                }
+                if (p === scope) break;
+                p = p.parentElement;
+            }
+        }
+
+
+        const leaf = [];
+        for (let i = 0; i < rawOut.length; i++) {
+            if (!superseded.has(rawOut[i].el)) {
+                leaf.push(rawOut[i]);
+            }
+        }
+        return leaf;
+    }
+
+
+    function mark(node) {
+        clickedAt.set(node, Date.now());
+    }
+
+
+    function isFresh(item) {
+        const t = clickedAt.get(item.el);
+        if (t && Date.now() - t < SUCCESS_COOLDOWN_MS) return false;
+        return true;
+    }
+
+
+    function hasLoadingSpinner(scope) {
+        if (!scope) return false;
+        return !!scope.querySelector(LOADING_SEL);
+    }
+
+
+    // 4.5 留言排序切換（啟動一次性 Per-Scope Run-Once + 手動觸發按鈕）
+    function findSortControl(searchRoot) {
+        const root = searchRoot || document;
+        const nodes = root.querySelectorAll('[role="button"], button, [role="combobox"]');
+        for (let i = 0; i < nodes.length; i++) {
+            if (!isVisible(nodes[i])) continue;
+            const t = cleanLabel(nodes[i].getAttribute('aria-label') || nodes[i].textContent);
+            if (t && SORT_CURRENT_LABELS.indexOf(t) !== -1) return nodes[i];
+        }
+        return null;
+    }
+
+
+    function findAllCommentsItem() {
+        const menuScope = document.querySelector('[role="menu"], [role="listbox"]');
+        const root = menuScope || document.body;
+        const items = root.querySelectorAll('[role="menuitemradio"], [role="menuitem"]');
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            const directClean = cleanLabel(item.textContent);
+            if (directClean && SORT_ALL_LABELS.indexOf(directClean) !== -1) {
+                return item;
+            }
+            const subs = item.querySelectorAll('span, div');
+            for (let k = 0; k < subs.length; k++) {
+                const t = cleanLabel(subs[k].textContent);
+                if (!t || t.length > 14) continue;
+                if (SORT_ALL_LABELS.indexOf(t) !== -1) return item;
+            }
+        }
+        const fallbackNodes = root.querySelectorAll('span, div');
+        for (let i = 0; i < fallbackNodes.length; i++) {
+            const t = cleanLabel(fallbackNodes[i].textContent);
+            if (!t || t.length > 14) continue;
+            if (SORT_ALL_LABELS.indexOf(t) !== -1) return fallbackNodes[i];
+        }
+        return null;
+    }
+
+
+    function pokeCommentAreas(searchRoot) {
+        const root = searchRoot || document;
+        const areas = root.querySelectorAll('[data-testid*="CommentsList"], [role="article"]');
+        for (let i = 0; i < areas.length && i < 8; i++) {
+            try {
+                areas[i].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            } catch (e) { /* 忽略 */ }
+        }
+    }
+
+
+    function clickControlDual(ctl) {
+        if (!ctl) return;
+        const inner = deepestTextNode(ctl);
+        if (typeof ctl.focus === 'function') {
+            try { ctl.focus({ preventScroll: true }); } catch (e) {
+                try { ctl.focus(); } catch (err) { /* 忽略 */ }
+            }
+        }
+        if (inner && inner !== ctl && typeof inner.click === 'function') {
+            inner.click();
+        }
+        if (typeof ctl.click === 'function') {
+            ctl.click();
+        }
+    }
+
+
+    // 啟動前置一次性排序切換（受 state.sortedScopes WeakSet 嚴格鎖定，絕不重入）
+    async function ensureSortAllOnce(scope) {
+        if (!scope || state.sortedScopes.has(scope)) return 0;
+        if (state.sortBusy) return 0;
+
+
+        const initialCtl = findSortControl(scope);
+        if (!initialCtl) {
+            state.sortedScopes.add(scope);
+            return 0;
+        }
+
+
+        state.sortBusy = true;
+        let switched = 0;
+        try {
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const ctl = attempt === 0 ? initialCtl : findSortControl(scope);
+                if (!ctl) break;
+                clickControlDual(ctl);
+
+
+                let targetItem = null;
+                const waitMenuEnd = Date.now() + 1500;
+                while (Date.now() < waitMenuEnd) {
+                    await sleep(100);
+                    targetItem = findAllCommentsItem();
+                    if (targetItem) break;
+                }
+
+
+                if (targetItem) {
+                    clickControlDual(targetItem);
+                    switched = 1;
+                    state.sortSwitches++;
+                    state.sortedScopes.add(scope);
+
+
+                    const waitLoadEnd = Date.now() + 2000;
+                    while (Date.now() < waitLoadEnd) {
+                        await sleep(100);
+                        if (!hasLoadingSpinner(scope)) break;
+                    }
+                    break;
+                }
+                await sleep(150);
+            }
+        } catch (e) {
+            /* 忽略 */
+        } finally {
+            state.sortedScopes.add(scope);
+            state.sortBusy = false;
+        }
+        return switched;
+    }
+
+
+    // 手動「⇅ 所有留言」切換（FR-01：不受自動 Run-Once WeakSet 鎖定影響）
+    async function switchSortToAllManual(maxCount) {
+        if (state.sortBusy) return -1;
+        state.sortBusy = true;
+        let done = 0;
+        const resolved = resolveScopeAndScroller();
+        const searchRoot = resolved ? resolved.scope : document;
+        try {
+            for (let i = 0; i < (maxCount || 3); i++) {
+                const ctl = findSortControl(searchRoot) || findSortControl(document);
+                if (!ctl) break;
+                clickControlDual(ctl);
+                let item = null;
+                const deadline = Date.now() + 1500;
+                while (Date.now() < deadline) {
+                    await sleep(100);
+                    item = findAllCommentsItem();
+                    if (item) break;
+                }
+                if (!item) break;
+                clickControlDual(item);
+                done++;
+                if (resolved && resolved.scope) state.sortedScopes.add(resolved.scope);
+                await sleep(600);
+            }
+        } catch (e) {
+            /* 忽略 */
+        } finally {
+            state.sortBusy = false;
+        }
+        return done;
+    }
+
+
+    // 5. 執行引擎與點擊策略
+    const state = {
+        running: false,
+        runClicks: 0,
+        totalClicks: 0,
+        remaining: 0,
+        idleRounds: 0,
+        sortBusy: false,
+        scanning: false,
+        skipped: 0,
+        lastFailure: null,
+        lastFailureNode: null,
+        sortSwitches: 0,
+        lastSortTryAt: 0,
+        startedAt: 0,
+        lastProgressAt: 0,
+        lastDomProgressAt: 0,
+        sortedScopes: new WeakSet(),
+        postExpandedScopes: new WeakSet(),
+        timer: null,
+        observer: null,
+        statusText: '待命'
+    };
+
+
+    function failKey(node, scope) {
+        const label = norm(node.textContent || node.getAttribute('aria-label')).slice(0, 40);
+        const commentScope = node.closest(COMMENTS_SCOPE_SEL);
+        const root = scope || document;
+        const scopes = root.querySelectorAll(COMMENTS_SCOPE_SEL);
+        let idx = -1;
+        if (commentScope) {
+            idx = 0;
+            for (let i = 0; i < scopes.length; i++) {
+                if (scopes[i] === commentScope) { idx = i; break; }
+            }
+        }
+        return label + '#' + idx;
+    }
+
+
+    function getCommentCountRoot(node, scope) {
+        return (node && node.closest(COMMENTS_SCOPE_SEL)) || scope || (node && node.closest(ARTICLE_SCOPE_SEL)) || document.body;
+    }
+
+
+    function measureCommentCount(countRoot) {
+        let count = 0;
+        try {
+            count = countRoot.querySelectorAll(ARTICLE_SCOPE_SEL).length;
+        } catch (e) { /* 忽略 */ }
+        return count;
+    }
+
+
+    // 找出承載文字的最深層節點（內層 span）
+    function deepestTextNode(node) {
+        const label = (node.textContent || '').trim();
+        if (!label) return node;
+        const all = node.querySelectorAll('*');
+        let best = node;
+        for (let i = 0; i < all.length; i++) {
+            const t = (all[i].textContent || '').trim();
+            if (t && t === label) best = all[i];
+        }
+        return best;
+    }
+
+
+    function dispatchPress(node) {
+        const r = node.getBoundingClientRect();
+        const x = Math.round(r.left + r.width / 2);
+        const y = Math.round(r.top + r.height / 2);
+        const common = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, isPrimary: true, detail: 1 };
+        try {
+            if (typeof PointerEvent === 'function') {
+                node.dispatchEvent(new PointerEvent('pointerover', Object.assign({}, common, { pointerId: 1, pointerType: 'mouse', buttons: 0 })));
+                node.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, common, { pointerId: 1, pointerType: 'mouse', buttons: 1 })));
+            }
+            node.dispatchEvent(new MouseEvent('mouseover', Object.assign({}, common, { buttons: 0 })));
+            node.dispatchEvent(new MouseEvent('mousedown', Object.assign({}, common, { buttons: 1 })));
+            if (typeof PointerEvent === 'function') {
+                node.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, common, { pointerId: 1, pointerType: 'mouse', buttons: 0 })));
+            }
+            node.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, common, { buttons: 0 })));
+        } catch (e) { /* 忽略 */ }
+    }
+
+
+    function describeNode(node) {
+        const scope = node.closest('[data-testid]');
+        const chain = [];
+        let p = node;
+        for (let i = 0; i < 4 && p; i++) {
+            chain.push(p.tagName +
+                (p.getAttribute('role') ? '[role=' + p.getAttribute('role') + ']' : '') +
+                (p.className ? '.' + String(p.className).split(' ')[0] : ''));
+            p = p.parentElement;
+        }
+        return {
+            tag: node.tagName,
+            role: node.getAttribute('role'),
+            ariaLabel: node.getAttribute('aria-label'),
+            text: (node.textContent || '').trim().slice(0, 100),
+            cls: String(node.className || '').slice(0, 140),
+            childCount: node.childElementCount,
+            connected: node.isConnected,
+            scopeTestId: scope ? scope.getAttribute('data-testid') : null,
+            ancestors: chain,
+            outerHTML: node.outerHTML.slice(0, 500)
+        };
+    }
+
+
+    function diagnose() {
+        const items = collect();
+        const node = items.length ? items[0].el : state.lastFailureNode;
+        if (!node) {
+            showToast('沒有可診斷的按鈕：目前作用域內找不到展開鈕', true);
+            return;
+        }
+        const info = describeNode(node);
+        console.log('[FB展開回覆] 診斷資訊：', info);
+        try {
+            navigator.clipboard.writeText(JSON.stringify(info, null, 2)).then(function () {
+                showToast('已複製診斷資訊，貼給開發者即可精準修正');
+            }, function () {
+                showToast('無法自動複製，請從 Console 貼出', true);
+            });
+        } catch (e) {
+            showToast('無法自動複製，請從 Console 貼出', true);
+        }
+    }
+
+
+    // 3.5 原生雙層點擊派發時序鏈與嚴格驗證（含已移除與 aria-expanded 判定）
+    async function attemptClick(node, scope) {
+        const host = node.closest('[role="button"], button') || node;
+        const inner = deepestTextNode(host);
+        const countRoot = getCommentCountRoot(host, scope);
+        const beforeCount = measureCommentCount(countRoot);
+        const beforeLabel = norm(host.textContent);
+        const key = failKey(host, scope);
+        const level = failCounts.get(key) || 0;
+
+
+        function dualNativeClick() {
+            if (typeof host.focus === 'function') {
+                try { host.focus({ preventScroll: true }); } catch (e) {
+                    try { host.focus(); } catch (err) { /* 忽略 */ }
+                }
+            }
+            if (inner && inner !== host && typeof inner.click === 'function') {
+                inner.click();
+            }
+            if (typeof host.click === 'function') {
+                host.click();
+            }
+        }
+
+
+        if (level === 0) {
+            try { host.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { host.scrollIntoView({ block: 'center' }); }
+            dualNativeClick();
+        } else if (level === 1 && settings.smartClick) {
+            dispatchPress(inner || host);
+            dualNativeClick();
+        } else if (settings.smartClick) {
+            try { host.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { host.scrollIntoView({ block: 'center' }); }
+            dualNativeClick();
+        } else {
+            dualNativeClick();
+        }
+
+
+        let ok = false;
+        for (let i = 0; i < 3 && !ok; i++) {
+            await sleep(CLICK_VERIFY_MS);
+            if (measureCommentCount(countRoot) > beforeCount) ok = true;
+            else if (norm(host.textContent) !== beforeLabel) ok = true;
+            else if (host.getAttribute('aria-expanded') === 'true') ok = true;
+            else if (!host.isConnected && (!scope || scope.isConnected)) ok = true;
+        }
+        if (ok) return true;
+
+
+        const count = level + 1;
+        failCounts.set(key, count);
+        if (count >= CLICK_RETRY_LIMIT) {
+            failedKeys.add(key);
+            state.skipped++;
+            state.lastFailureNode = host;
+            state.lastFailure = describeNode(host);
+        }
+        return false;
+    }
+
+
+    async function scanAndClick(limit, scope) {
+        if (state.scanning) return 0;
+        state.scanning = true;
+        let clicked = 0;
+        try {
+            const items = collect(scope);
+            state.remaining = items.length;
+            for (let i = 0; i < items.length && clicked < limit; i++) {
+                if (!state.running) break;
+                if (!isFresh(items[i]) || !isVisible(items[i].el)) continue;
+                const ok = await attemptClick(items[i].el, scope);
+                if (ok) {
+                    mark(items[i].el);
+                    if (items[i].kind === 'post' && scope) {
+                        state.postExpandedScopes.add(scope);
+                    }
+                    clicked++;
+                    state.runClicks++;
+                    state.totalClicks++;
+                }
+            }
+        } finally {
+            state.scanning = false;
+        }
+        return clicked;
+    }
+
+
+    // 3.6 雙引擎主迴圈（優先展開 -> 無按鈕時自動向下捲動 -> 四合一終止判定）
+    async function tick() {
+        if (!state.running || state.scanning || state.sortBusy) return;
+        const now = Date.now();
+
+
+        // 強停閘門
+        if (now - state.startedAt >= settings.hardStopSec * 1000) {
+            stop('已達強停時間 ' + settings.hardStopSec + ' 秒，自動收手');
+            return;
+        }
+
+
+        // 每次點擊上限閘門（0 代表無限制）
+        if (settings.batchLimit > 0 && state.runClicks >= settings.batchLimit) {
+            stop('已達本次上限 ' + settings.batchLimit + ' 個，可再按「繼續展開」追加');
+            return;
+        }
+
+
+        const resolved = resolveScopeAndScroller();
+        if (!resolved) {
+            state.remaining = 0;
+            state.idleRounds++;
+            const idleMs = now - Math.max(state.lastProgressAt, state.lastDomProgressAt);
+            state.statusText = '等待目標貼文進入視區… 第 ' + state.idleRounds + ' 輪';
+            if (idleMs >= settings.idleStopSec * 1000) {
+                stop('找不到作用中貼文或留言區，已自動收手');
+                return;
+            }
+            renderStatus();
+            return;
+        }
+
+
+        const scope = resolved.scope;
+        const scroller = resolved.scroller;
+
+
+        // 啟動前置一次性排序切換（每個 scope 最多執行一次）
+        if (settings.autoSortAll && !state.sortedScopes.has(scope)) {
+            state.statusText = '切換留言排序中…';
+            renderStatus();
+            await ensureSortAllOnce(scope);
+            if (!state.running) return;
+        }
+
+
+        // 階段 A：優先掃描並點擊可見展開鈕
+        const budget = settings.batchLimit > 0 ? Math.min(2, settings.batchLimit - state.runClicks) : 2;
+        const clicked = await scanAndClick(budget, scope);
+        if (!state.running) return;
+
+
+        if (clicked > 0) {
+            state.idleRounds = 0;
+            state.lastProgressAt = Date.now();
+            state.statusText = '展開中…（本輪 ' + clicked + ' 個）';
+            renderStatus();
+            return;
+        }
+
+
+        // 階段 B：目前無可點按鈕，若啟用自動捲動且未觸底，則向下推進
+        const isAtBottom = !scroller || (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 40);
+        if (settings.autoScroll && scroller && !isAtBottom) {
+            const prevScrollHeight = scroller.scrollHeight;
+            const prevDomAt = state.lastDomProgressAt;
+            const delta = Math.max(120, Math.round(scroller.clientHeight * 0.75));
+            const targetTop = Math.min(scroller.scrollHeight, scroller.scrollTop + delta);
+
+
+            state.statusText = '向下捲動載入更多留言…';
+            renderStatus();
+
+
+            scroller.scrollTop = targetTop;
+            if (Math.abs(scroller.scrollTop - targetTop) > 5 && typeof scroller.scrollBy === 'function') {
+                try { scroller.scrollBy({ top: delta, behavior: 'smooth' }); } catch (e) { /* 忽略 */ }
+            }
+
+
+            await sleep(900);
+            if (!state.running) return;
+
+
+            if (scroller.scrollHeight > prevScrollHeight || state.lastDomProgressAt > prevDomAt) {
+                state.idleRounds = 0;
+                state.lastProgressAt = Date.now();
+            } else {
+                state.idleRounds++;
+            }
+            renderStatus();
+            return;
+        }
+
+
+        // 階段 C：四合一終止判定（觸底 + 無轉圈 + 無可用／冷卻中候選 + 逾時無 DOM 進度）
+        const pendingCandidates = collect(scope).filter(function (it) {
+            return isVisible(it.el);
+        });
+        const hasPendingCandidates = pendingCandidates.length > 0;
+        const loading = hasLoadingSpinner(scope);
+
+
+        if (hasPendingCandidates || loading) {
+            state.statusText = loading
+                ? ('留言載入中… 第 ' + state.idleRounds + ' 輪')
+                : '準備展開剩餘候選…';
+        } else {
+            state.idleRounds++;
+            state.statusText = '等待新留言… 第 ' + state.idleRounds + ' 輪';
+        }
+
+
+        const idleMs = Date.now() - Math.max(state.lastProgressAt, state.lastDomProgressAt);
+        if ((!settings.autoScroll || isAtBottom) && !loading && !hasPendingCandidates && idleMs >= settings.idleStopSec * 1000) {
+            stop(state.skipped > 0 ? ('已展開完畢（' + state.skipped + ' 個按鈕點擊無反應，已略過）') : '已展開完畢（沒有新的可展開項目）');
+            return;
+        }
+        renderStatus();
+    }
+
+
+    // Observer 降噪：僅記錄 DOM 變動時間戳，嚴禁於回呼內執行掃描點擊
+    function onMutate() {
+        if (!state.running) return;
+        state.lastDomProgressAt = Date.now();
+    }
+
+
+    function start() {
+        if (state.running) return;
+        state.running = true;
+        state.runClicks = 0;
+        state.idleRounds = 0;
+        state.startedAt = Date.now();
+        state.lastProgressAt = Date.now();
+        state.lastDomProgressAt = Date.now();
+        state.statusText = '展開中…';
+        btnPrimary.textContent = '■ 停止';
+        btnPrimary.classList.add('is-running');
+        renderStatus();
+        state.timer = setInterval(tick, settings.scanMs);
+        if (window.MutationObserver) {
+            state.observer = new MutationObserver(onMutate);
+            state.observer.observe(document.documentElement, { childList: true, subtree: true });
+        }
+        tick();
+    }
+
+
+    function stop(reason) {
+        state.running = false;
+        if (state.timer) { clearInterval(state.timer); state.timer = null; }
+        if (state.observer) { state.observer.disconnect(); state.observer = null; }
+        state.statusText = reason || '已停止';
+        btnPrimary.classList.remove('is-running');
+        btnPrimary.textContent = state.remaining > 0 ? '▶ 繼續展開' : '▶ 開始展開';
+        renderStatus();
+        if (reason) showToast(reason, true);
+    }
+
+
+    // 6. 建立 UI（全原生節點建構，相容 Trusted Types）
+    function createEl(tag, attrs, styles) {
+        const el = document.createElement(tag);
+        attrs = attrs || {};
+        for (const key in attrs) {
+            if (key === 'textContent') el.textContent = attrs[key];
+            else if (key === 'className') el.className = attrs[key];
+            else el.setAttribute(key, attrs[key]);
+        }
+        if (styles) {
+            for (const key in styles) el.style[key] = styles[key];
         }
         return el;
     }
 
 
-    // 5. 吐司訊息
+    // 藍色立體開啟資料夾 SVG（與 @icon 保持幾何與色系一致）
+    function createFolderSvg() {
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '26');
+        svg.setAttribute('height', '26');
+
+
+        const defs = document.createElementNS(svgNS, 'defs');
+        const grad = document.createElementNS(svgNS, 'linearGradient');
+        grad.setAttribute('id', 'fbe-folder-grad');
+        grad.setAttribute('x1', '0');
+        grad.setAttribute('y1', '0');
+        grad.setAttribute('x2', '0');
+        grad.setAttribute('y2', '1');
+
+
+        const stop1 = document.createElementNS(svgNS, 'stop');
+        stop1.setAttribute('offset', '0%');
+        stop1.setAttribute('stop-color', '#3B82F6');
+        const stop2 = document.createElementNS(svgNS, 'stop');
+        stop2.setAttribute('offset', '100%');
+        stop2.setAttribute('stop-color', '#1D63D8');
+
+
+        grad.appendChild(stop1);
+        grad.appendChild(stop2);
+        defs.appendChild(grad);
+        svg.appendChild(defs);
+
+
+        // 圖層 1：資料夾後片與標籤耳
+        const backPath = document.createElementNS(svgNS, 'path');
+        backPath.setAttribute('fill', '#6FB3FF');
+        backPath.setAttribute('d', 'M2.5 6.2c0-1.1.9-2 2-2h4.6l1.5 2h8.9c1.1 0 2 .9 2 2v9.6c0 1.1-.9 2-2 2h-15c-1.1 0-2-.9-2-2V6.2z');
+        svg.appendChild(backPath);
+
+
+        // 圖層 2：夾層內頁紙張邊緣
+        const paperOuter = document.createElementNS(svgNS, 'rect');
+        paperOuter.setAttribute('x', '4.2');
+        paperOuter.setAttribute('y', '7.6');
+        paperOuter.setAttribute('width', '15.6');
+        paperOuter.setAttribute('height', '5');
+        paperOuter.setAttribute('rx', '0.8');
+        paperOuter.setAttribute('fill', '#FFFFFF');
+        svg.appendChild(paperOuter);
+
+
+        const paperInner = document.createElementNS(svgNS, 'rect');
+        paperInner.setAttribute('x', '4.9');
+        paperInner.setAttribute('y', '8.6');
+        paperInner.setAttribute('width', '14.2');
+        paperInner.setAttribute('height', '3');
+        paperInner.setAttribute('rx', '0.4');
+        paperInner.setAttribute('fill', '#EAF4FF');
+        svg.appendChild(paperInner);
+
+
+        // 圖層 3：微傾前翻蓋主體與底部高光帶
+        const frontPath = document.createElementNS(svgNS, 'path');
+        frontPath.setAttribute('fill', 'url(#fbe-folder-grad)');
+        frontPath.setAttribute('d', 'M1.6 10.8c-.2-.9.5-1.7 1.4-1.7h18c.9 0 1.6.8 1.4 1.7l-1.7 7.6c-.2.9-1 1.5-1.9 1.5H5.2c-.9 0-1.7-.6-1.9-1.5l-1.7-7.6z');
+        svg.appendChild(frontPath);
+
+
+        const highlightPath = document.createElementNS(svgNS, 'path');
+        highlightPath.setAttribute('fill', '#DCEBFF');
+        highlightPath.setAttribute('d', 'M3.2 18.2h17.6l-.3 1c-.2.6-.7 1-1.3 1H4.8c-.6 0-1.1-.4-1.3-1l-.3-1z');
+        svg.appendChild(highlightPath);
+
+
+        return svg;
+    }
+
+
     let toastTimeout;
-    function showToast(message) {
-        let toast = document.getElementById('fb-toast-box');
+    function showToast(message, warn) {
+        let toast = document.getElementById('fb-exp-toast-box');
         if (!toast) {
-            toast = createEl('div', { id: 'fb-toast-box' });
+            toast = createEl('div', { id: 'fb-exp-toast-box' });
             safeAppend(document.body, toast);
         }
         toast.textContent = message;
+        toast.classList.toggle('warn', !!warn);
         toast.classList.add('show');
         clearTimeout(toastTimeout);
-        toastTimeout = setTimeout(() => {
+        toastTimeout = setTimeout(function () {
             toast.classList.remove('show');
         }, 2500);
     }
 
 
-    // 6. 智慧 URL 轉譯器
-    function getGoogleSheetsCsvUrl(url) {
-        if (!url) return '';
-        const idMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-        if (idMatch && idMatch[1]) {
-            const spreadsheetId = idMatch[1];
-            const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
-            const gid = (gidMatch && gidMatch[1]) ? gidMatch[1] : '0';
-            return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
-        }
-        return url;
-    }
+    const root = createEl('div', { id: 'fb-exp-root' });
+    const trigger = createEl('button', { id: 'fb-exp-trigger', title: '展開／收納 FB 展開回覆面板（可拖曳）' });
+    trigger.appendChild(createFolderSvg());
 
 
-    // 7. 雲端下載防禦檢測
-    function isHtmlResponse(text) {
-        if (!text) return false;
-        const lower = text.toLowerCase();
-        return lower.includes('<!doctype html>') || lower.includes('<html') || lower.includes('id="login-form"') || lower.includes('accounts.google.com');
-    }
+    const panel = createEl('div', { id: 'fb-exp-panel' });
+    safeAppend(root, trigger);
+    safeAppend(root, panel);
+    safeAppend(document.body || document.documentElement, root);
 
 
-    // 8. 智慧引號與 BOM 字元清洗 (用於 CSV 欄位內容確定後逐欄清洗)
-    function sanitizeJsonString(text) {
-        if (!text) return '';
-        return text
-            .trim()
-            .replace(/^\uFEFF/, '')
-            .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
-            .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'")
-            .replace(/\u00a0/g, ' ');
-    }
-
-
-    // 9. 跨網域抓取原始資料 (雙管道降級請求架構)
-    function fetchCloudData(url) {
-        return fetch(url, { credentials: 'omit' })
-            .then(res => {
-                if (!res.ok) throw new Error("HTTP 狀態碼: " + res.status);
-                return res.text();
-            })
-            .catch(err => {
-                console.warn("優先匿名 fetch 失敗，自動啟用備用 GM_xmlhttpRequest 管道...", err);
-                return new Promise((resolve, reject) => {
-                    if (typeof GM_xmlhttpRequest !== 'undefined') {
-                        GM_xmlhttpRequest({
-                            method: "GET",
-                            url: url,
-                            anonymous: true,
-                            onload: function(response) {
-                                if (response.status >= 200 && response.status < 300) {
-                                    resolve(response.responseText);
-                                } else {
-                                    reject(new Error("備用管道回應狀態碼: " + response.status));
-                                }
-                            },
-                            onerror: function(xhrErr) {
-                                reject(new Error("備用連線失敗，請確認共享設定。"));
-                            }
-                        });
-                    } else {
-                        reject(err);
-                    }
-                });
-            });
-    }
-
-
-    // 10. CSV 解碼器 (RFC-4180 狀態機，v2.8.3: 修復引號清洗順序 D-NEW-1)
-    function parseCSV(text) {
-        if (!text) return [];
-        const cleanText = text.trim().replace(/^\uFEFF/, '');
-        const lines = [];
-        let row = [""];
-        lines.push(row);
-        let inQuotes = false;
-        for (let i = 0; i < cleanText.length; i++) {
-            const c = cleanText[i];
-            const next = cleanText[i+1];
-            if (c === '"') {
-                if (inQuotes && next === '"') {
-                    row[row.length - 1] += '"';
-                    i++;
-                } else {
-                    inQuotes = !inQuotes;
-                }
-            } else if (c === ',' && !inQuotes) {
-                row.push("");
-            } else if ((c === '\r' || c === '\n') && !inQuotes) {
-                if (c === '\r' && next === '\n') {
-                    i++;
-                }
-                row = [""];
-                lines.push(row);
-            } else {
-                row[row.length - 1] += c;
-            }
-        }
-
-
-        const parsedTemplates = [];
-        for (let i = 0; i < lines.length; i++) {
-            const r = lines[i];
-            if (r.length >= 2) {
-                const title = sanitizeJsonString(r[0]);
-                const content = sanitizeJsonString(r[1]);
-                if (i === 0 && (
-                    title.toLowerCase() === 'title' ||
-                    title.toLowerCase() === 'name' ||
-                    title.includes('名稱') ||
-                    title.includes('標題') ||
-                    title.includes('範本') ||
-                    title.includes('提示')
-                )) {
-                    continue;
-                }
-                if (title && content !== undefined) {
-                    parsedTemplates.push({ title: title, prompt: content });
-                }
-            }
-        }
-        return parsedTemplates;
-    }
-
-
-    // 11. 樹狀留言節點遞迴解析器 (DFS Tree Walker - v2.8.7 守衛加固)
-    function parseCommentNode(articleNode, seenKeys = new Set(), parentAuthor = '', parentText = '') {
-        let commentId = '';
-        const linkWithId = articleNode.querySelector('a[href*="comment_id="]');
-        if (linkWithId) {
-            const m = linkWithId.getAttribute('href').match(/comment_id=([^&]+)/);
-            if (m && m[1]) {
-                commentId = m[1];
-            }
-        }
-
-
-        let author = '';
-        const authorLinks = articleNode.querySelectorAll('a[role="link"] span[dir="auto"]');
-        for (let al of authorLinks) {
-            if (al.closest('div[role="article"]') === articleNode) {
-                const txt = al.innerText ? al.innerText.trim() : '';
-                if (txt && !txt.match(/^(讚|回覆|分享|已編輯|頂級粉絲|來自作者|追蹤|檢舉|剛剛|昨天|\d+\s*(秒|分鐘|小時|天|週|年)(?:\s*前)?)$/)) {
-                    author = txt;
-                    break;
-                }
-            }
-        }
-
-
-        if (!author) {
-            const ariaLabel = articleNode.getAttribute('aria-label') || '';
-            const authorMatch = ariaLabel.match(/^(.*?)\s*的(?:留言|回覆)/);
-            if (authorMatch) {
-                author = authorMatch[1].trim();
-            }
-        }
-
-
-        let commentText = '';
-        const textCandidates = articleNode.querySelectorAll('span[lang] div[dir="auto"], div[dir="auto"][style*="text-align: start"], .xjkvuk6.x1iorvi4, span[lang], div[dir="auto"]');
-        for (let el of textCandidates) {
-            if (el.closest('div[role="article"]') !== articleNode) continue;
-            const txt = el.innerText ? el.innerText.trim() : '';
-            if (txt && !txt.match(/^(讚|回覆|分享|\d+\s*(秒|分鐘|小時|天|週|年)|已編輯|頂級粉絲|來自作者|追蹤|檢舉)$/)) {
-                commentText = txt;
-                break;
-            }
-        }
-
-
-        if (!commentText) {
-            commentText = '[純貼圖/表情/無文字]';
-        }
-        commentText = commentText.replace(/\n/g, ' ').trim();
-
-
-        const isRepackagedWrapper = Boolean(parentAuthor && author === parentAuthor && commentText === parentText);
-
-
-        let likes = '0';
-        const likeCandidate = articleNode.querySelector('[aria-label*="個心情"], [aria-label*="个心情"], [aria-label*="reaction"], [aria-label*="likes"], [aria-label*="like"]');
-        if (likeCandidate && likeCandidate.closest('div[role="article"]') === articleNode) {
-            const rawLikes = likeCandidate.innerText ? likeCandidate.innerText.trim() : '';
-            if (rawLikes) {
-                likes = rawLikes;
-            }
-        }
-
-
-        if (!articleNode._nodeUid) {
-            articleNode._nodeUid = ++globalNodeSeq;
-        }
-        const dedupeKey = commentId ? `cid_${commentId}` : `seq_${articleNode._nodeUid}`;
-        const isDuplicate = seenKeys.has(dedupeKey);
-        if (!isDuplicate) {
-            seenKeys.add(dedupeKey);
-        }
-
-
-        const childArticles = [];
-        const allDescendants = articleNode.querySelectorAll('div[role="article"]');
-        allDescendants.forEach((child) => {
-            if (child.parentElement && child.parentElement.closest('div[role="article"]') === articleNode) {
-                childArticles.push(child);
-            }
-        });
-
-
-        const nextParentAuthor = isRepackagedWrapper ? parentAuthor : author;
-        const nextParentText = isRepackagedWrapper ? parentText : commentText;
-        const childrenData = childArticles
-            .map(child => parseCommentNode(child, seenKeys, nextParentAuthor, nextParentText))
-            .filter(item => item !== null && (item.text || item.children.length > 0));
-
-
-        if ((isRepackagedWrapper || isDuplicate) && childrenData.length === 0) {
-            return null;
-        }
-
-
-        return {
-            author: author,
-            text: (isRepackagedWrapper || isDuplicate) ? '' : commentText,
-            likes: likes,
-            commentId: commentId,
-            isDuplicate: isDuplicate,
-            children: childrenData
-        };
-    }
-
-
-    // 12. 作用域根容器偵測器 (四階作用域決策鏈，彈窗絕對優先，根絕 Feed Reel 穿透)
-    function detectModalRoot() {
-        const closeButtons = document.querySelectorAll('div[aria-label="關閉"], div[aria-label="Close"], [aria-label="關閉"][role="button"], [aria-label="Close"][role="button"]');
-
-
-        // 階梯 1：Tahoe 全螢幕專屬燈箱檢測
-        for (let btn of closeButtons) {
-            const tahoeParent = btn.closest('div[data-pagelet*="Tahoe"]');
-            if (tahoeParent) return tahoeParent;
-        }
-        const explicitTahoe = document.querySelector('div[data-pagelet*="Tahoe"]');
-        if (explicitTahoe) return explicitTahoe;
-
-
-        // 階梯 2：Role Dialog 頂層貼文/Reel 彈窗檢測 (無論 URL 為何，只要存在含留言之 Dialog 彈窗，絕對優先鎖定)
-        for (let btn of closeButtons) {
-            const dialogParent = btn.closest('div[role="dialog"]');
-            if (dialogParent && dialogParent.querySelector('div[role="article"]')) {
-                return dialogParent;
-            }
-        }
-        const dialogCandidates = document.querySelectorAll('div[role="dialog"]');
-        for (let dlg of dialogCandidates) {
-            if (dlg.querySelector('div[role="article"]')) {
-                return dlg;
-            }
-        }
-
-
-        // 階梯 3：動態最大留言集大容器探測 (僅在無 Tahoe 且無包含留言之 Dialog 彈窗時觸發，專供獨立 Standalone Reel 頁面)
-        try {
-            const allDivs = Array.from(document.querySelectorAll('div'));
-            const candidateContainers = [];
-
-
-            for (let d of allDivs) {
-                const count = d.querySelectorAll('div[role="article"]').length;
-                if (count >= 3) {
-                    let depth = 0;
-                    let p = d;
-                    while (p) {
-                        depth++;
-                        p = p.parentElement;
-                    }
-                    candidateContainers.push({ el: d, count: count, depth: depth });
-                }
-            }
-
-
-            if (candidateContainers.length > 0) {
-                candidateContainers.sort((a, b) => {
-                    if (b.count !== a.count) {
-                        return b.count - a.count;
-                    }
-                    return b.depth - a.depth;
-                });
-                return candidateContainers[0].el;
-            }
-        } catch (e) {
-            console.warn("最大留言集容器探測異常，降級處理：", e);
-        }
-
-
-        // 階梯 4：預設兜底容器
-        return document.querySelector('div[role="main"]') || document.querySelector('.xb57i2i') || document.body || document;
-    }
-
-
-    // 13. 貼文主文與作者 Scoped 解析器 (v2.9.0 重構：作者留言區防篡奪鐵律 + Reel 側邊欄分離深度解析)
-    function extractPost(container) {
-        let author = '未知作者';
-
-
-        // 輔助檢查：有效發文作者候選檢驗 (強制排除留言區之節點)
-        function isValidAuthorCandidate(el) {
-            if (!el) return false;
-            if (el.closest && el.closest('div[role="article"]')) return false; // 【關鍵防篡奪鐵律】
-            const txt = el.innerText ? el.innerText.trim() : '';
-            if (!txt) return false;
-            if (txt.match(/^(讚|回覆|分享|追蹤|發佈留言|公開留言|已編輯|頂級粉絲|\d+\s*(秒|分鐘|小時|天|週|年)(?:\s*前)?)$/)) {
-                return false;
-            }
-            return true;
-        }
-
-
-        // 1. 優先在 container 內搜尋 h1~h3, [role="heading"]，套用 Dialog 標題正則提取
-        const headerElements = container.querySelectorAll('h1, h2, h3, [role="heading"]');
-        for (let h of headerElements) {
-            if (h.closest('div[role="article"]')) continue;
-            const hText = h.innerText ? h.innerText.trim() : '';
-            const match = hText.match(/^(.*?)\s*的(?:貼文|相片|動態|影片)/);
-            if (match && match[1]) {
-                author = match[1].trim();
-                break;
-            }
-        }
-
-
-        // 2. 次級在 container 內搜尋 a[role="link"][href*="/user/"]，但必須通過 isValidAuthorCandidate 檢驗
-        if (author === '未知作者') {
-            const userLinks = container.querySelectorAll('a[role="link"][href*="/user/"]');
-            for (let ul of userLinks) {
-                if (isValidAuthorCandidate(ul)) {
-                    author = ul.innerText.trim();
-                    break;
-                }
-            }
-        }
-
-
-        // 3. 次級在 container 內搜尋 [data-ad-rendering-role="profile_name"]
-        if (author === '未知作者') {
-            const authorEls = container.querySelectorAll('[data-ad-rendering-role="profile_name"]');
-            for (let authorEl of authorEls) {
-                if (isValidAuthorCandidate(authorEl)) {
-                    const rawAuthor = authorEl.innerText.trim();
-                    author = rawAuthor.split('\n')[0].replace(/·.*$/, '').trim();
-                    if (author) break;
-                }
-            }
-        }
-
-
-        // 4. 局部回溯祖先作用域，防止全域穿透至動態牆 (Feed)
-        const parentScope = (container.closest && container.closest('div[role="dialog"], [data-pagelet*="Tahoe"], div[role="main"]')) || container;
-
-
-        // 5. Reel/Watch 發文者局部祖先回溯 (嚴格限制於 parentScope 內且排除留言區)
-        if (author === '未知作者' && parentScope !== container) {
-            const reelAuthorEls = parentScope.querySelectorAll('a[role="link"][tabindex="0"] strong, a[role="link"] span[dir="auto"], [data-ad-rendering-role="profile_name"]');
-            for (let reelAuthorEl of reelAuthorEls) {
-                if (isValidAuthorCandidate(reelAuthorEl)) {
-                    const rawAuthor = reelAuthorEl.innerText.trim();
-                    const filtered = rawAuthor.split('\n')[0].replace(/·.*$/, '').trim();
-                    if (filtered && !filtered.match(/^(讚|回覆|分享|追蹤|發佈留言|公開留言)$/)) {
-                        author = filtered;
-                        break;
-                    }
-                }
-            }
-        }
-
-
-        // 6. Reel 專屬全景搜尋：若 author 仍為 '未知作者'，擴大在全域尋找非留言區的 Reel 發文者
-        if (author === '未知作者') {
-            const sideArea = document.querySelector('div[role="complementary"]') || document.body;
-            const candidates = sideArea.querySelectorAll('a[role="link"][tabindex="0"] strong, a[role="link"] span[dir="auto"], span.xu06os2');
-            for (let cand of candidates) {
-                if (isValidAuthorCandidate(cand)) {
-                    const rawText = cand.innerText.trim();
-                    const filtered = rawText.split('\n')[0].replace(/·.*$/, '').trim();
-                    if (filtered && !filtered.match(/^(讚|回覆|分享|追蹤|發佈留言|公開留言)$/)) {
-                        author = filtered;
-                        break;
-                    }
-                }
-            }
-        }
-
-
-        // 主文提取
-        let postText = '';
-        const messageSelectors = [
-            '[data-ad-rendering-role="story_message"]',
-            '[data-ad-preview="message"]',
-            '[data-ad-comet-preview="message"]',
-            '[data-ad-rendering-role="description"]'
-        ];
-
-
-        for (let selector of messageSelectors) {
-            const el = container.querySelector(selector);
-            if (el && el.innerText && el.innerText.trim().length > 0) {
-                const cloned = el.cloneNode(true);
-                const buttons = cloned.querySelectorAll('[role="button"]');
-                buttons.forEach(b => {
-                    const bText = b.innerText ? b.innerText.trim() : '';
-                    if (bText === '查看更多' || bText === 'See more') {
-                        b.remove();
-                    }
-                });
-                postText = cloned.innerText ? cloned.innerText.trim() : '';
-                if (postText) break;
-            }
-        }
-
-
-        if (!postText) {
-            const candidates = container.querySelectorAll('div[dir="auto"], span[dir="auto"]');
-            let maxLen = 0;
-            let bestText = '';
-            for (let cand of candidates) {
-                if (cand.closest('div[role="article"]')) continue;
-                const cloned = cand.cloneNode(true);
-                const buttons = cloned.querySelectorAll('[role="button"]');
-                buttons.forEach(b => {
-                    const bText = b.innerText ? b.innerText.trim() : '';
-                    if (bText === '查看更多' || bText === 'See more') {
-                        b.remove();
-                    }
-                });
-                const t = cloned.innerText ? cloned.innerText.trim() : '';
-                if (t.length > maxLen && !t.includes('的貼文') && !t.includes('公開留言') && !t.includes('發佈留言')) {
-                    maxLen = t.length;
-                    bestText = t;
-                }
-            }
-            if (maxLen > 30) {
-                postText = bestText;
-            }
-        }
-
-
-        // Reel/Watch 影片內文局部祖先回溯 (若 container 缺乏內文，向 parentScope 回溯)
-        if (!postText && parentScope !== container) {
-            const reelTextCandidates = parentScope.querySelectorAll('div[dir="auto"][style*="text-align"], span[dir="auto"], div[style*="-webkit-line-clamp"]');
-            let maxLen = 0;
-            let bestText = '';
-            for (let cand of reelTextCandidates) {
-                if (cand.closest('div[role="article"]')) continue;
-                const cloned = cand.cloneNode(true);
-                const buttons = cloned.querySelectorAll('[role="button"]');
-                buttons.forEach(b => {
-                    const bText = b.innerText ? b.innerText.trim() : '';
-                    if (bText === '查看更多' || bText === 'See more') {
-                        b.remove();
-                    }
-                });
-                const t = cloned.innerText ? cloned.innerText.trim() : '';
-                if (t.length > maxLen && !t.includes('的貼文') && !t.includes('公開留言') && !t.includes('發佈留言') && (!author || !t.includes(author))) {
-                    maxLen = t.length;
-                    bestText = t;
-                }
-            }
-            if (maxLen > 10) {
-                postText = bestText;
-            }
-        }
-
-
-        // Reel 側邊欄深度穿透：若 postText 仍為空，主動定位並列側邊欄資訊區 (如 role="complementary" 或 document.body)
-        if (!postText) {
-            const sideArea = document.querySelector('div[role="complementary"]') || document.querySelector('div[role="main"]') || document.body;
-            if (sideArea) {
-                const candidates = sideArea.querySelectorAll('div[dir="auto"], span[dir="auto"]');
-                let maxLen = 0;
-                let bestText = '';
-                for (let cand of candidates) {
-                    if (cand.closest('div[role="article"]')) continue;
-                    const cloned = cand.cloneNode(true);
-                    const buttons = cloned.querySelectorAll('[role="button"]');
-                    buttons.forEach(b => {
-                        const bText = b.innerText ? b.innerText.trim() : '';
-                        if (bText === '查看更多' || bText === 'See more') {
-                            b.remove();
-                        }
-                    });
-                    const t = cloned.innerText ? cloned.innerText.trim() : '';
-                    if (t.length > maxLen && !t.includes('的貼文') && !t.includes('公開留言') && !t.includes('發佈留言') && (!author || !t.includes(author))) {
-                        maxLen = t.length;
-                        bestText = t;
-                    }
-                }
-                if (maxLen > 20) {
-                    postText = bestText;
-                }
-            }
-        }
-
-
-        return { author, postText };
-    }
-
-
-    // 14. 核心解析管線整合 (Dual-Mode Tree Builder 樹狀留言雙模建構演算法)
-    function parseFacebookPost() {
-        const container = detectModalRoot();
-        const postInfo = extractPost(container);
-
-
-        const allArticles = Array.from(container.querySelectorAll('div[role="article"]'));
-        const rawCapturedCount = allArticles.length;
-
-
-        // 檢驗是否存在巢狀 article
-        let hasNestedArticles = false;
-        for (let art of allArticles) {
-            if (art.parentElement && art.parentElement.closest('div[role="article"]')) {
-                hasNestedArticles = true;
-                break;
-            }
-        }
-
-
-        const seenKeys = new Set();
-        let parsedTree = [];
-
-
-        if (hasNestedArticles) {
-            // 模式 1：傳統 DOM 巢狀結構 (DFS 樹狀解析)
-            const topLevelArticles = [];
-            allArticles.forEach((art) => {
-                const ariaLabel = art.getAttribute('aria-label') || '';
-                if (!ariaLabel.includes('的留言') && !ariaLabel.includes('的回覆')) return;
-
-
-                const parentArticle = art.parentElement ? art.parentElement.closest('div[role="article"]') : null;
-                if (!parentArticle) {
-                    topLevelArticles.push(art);
-                }
-            });
-
-
-            parsedTree = topLevelArticles
-                .map(art => parseCommentNode(art, seenKeys, '', ''))
-                .filter(item => item !== null && (item.text || item.children.length > 0));
-        } else {
-            // 模式 2：平級 Sibling 結構 (Aria 特徵狀態機還原樹狀階層)
-            let lastTopLevel = null;
-
-
-            for (let art of allArticles) {
-                const ariaLabel = art.getAttribute('aria-label') || '';
-                if (!ariaLabel.includes('留言') && !ariaLabel.includes('回覆')) continue;
-
-
-                let commentId = '';
-                const linkWithId = art.querySelector('a[href*="comment_id="]');
-                if (linkWithId) {
-                    const m = linkWithId.getAttribute('href').match(/comment_id=([^&]+)/);
-                    if (m && m[1]) commentId = m[1];
-                }
-
-
-                if (!art._nodeUid) {
-                    art._nodeUid = ++globalNodeSeq;
-                }
-                const dedupeKey = commentId ? `cid_${commentId}` : `seq_${art._nodeUid}`;
-                if (seenKeys.has(dedupeKey)) continue;
-                seenKeys.add(dedupeKey);
-
-
-                let author = '';
-                const authorLinks = art.querySelectorAll('a[role="link"] span[dir="auto"]');
-                for (let al of authorLinks) {
-                    if (al.closest('div[role="article"]') === art) {
-                        const txt = al.innerText ? al.innerText.trim() : '';
-                        if (txt && !txt.match(/^(讚|回覆|分享|已編輯|頂級粉絲|來自作者|追蹤|檢舉|剛剛|昨天|\d+\s*(秒|分鐘|小時|天|週|年)(?:\s*前)?)$/)) {
-                            author = txt;
-                            break;
-                        }
-                    }
-                }
-
-
-                let isReply = false;
-                let replyTargetAuthor = '';
-                const replyAriaMatch = ariaLabel.match(/^(.*?)\s*回覆\s*(.*?)\s*的留言/);
-                if (replyAriaMatch) {
-                    isReply = true;
-                    if (!author) author = replyAriaMatch[1].trim();
-                    replyTargetAuthor = replyAriaMatch[2].trim();
-                } else {
-                    const mainAriaMatch = ariaLabel.match(/^(.*?)\s*的(?:留言|回覆)/);
-                    if (mainAriaMatch && !author) {
-                        author = mainAriaMatch[1].trim();
-                    }
-                }
-
-
-                let commentText = '';
-                const textCandidates = art.querySelectorAll('span[lang] div[dir="auto"], div[dir="auto"][style*="text-align: start"], .xjkvuk6.x1iorvi4, span[lang], div[dir="auto"]');
-                for (let el of textCandidates) {
-                    if (el.closest('div[role="article"]') !== art) continue;
-                    const txt = el.innerText ? el.innerText.trim() : '';
-                    if (txt && !txt.match(/^(讚|回覆|分享|\d+\s*(秒|分鐘|小時|天|週|年)|已編輯|頂級粉絲|來自作者|追蹤|檢舉)$/)) {
-                        commentText = txt;
-                        break;
-                    }
-                }
-                if (!commentText) {
-                    commentText = '[純貼圖/表情/無文字]';
-                }
-                commentText = commentText.replace(/\n/g, ' ').trim();
-
-
-                let likes = '0';
-                const likeCandidate = art.querySelector('[aria-label*="個心情"], [aria-label*="个心情"], [aria-label*="reaction"], [aria-label*="likes"], [aria-label*="like"]');
-                if (likeCandidate && likeCandidate.closest('div[role="article"]') === art) {
-                    const rawLikes = likeCandidate.innerText ? likeCandidate.innerText.trim() : '';
-                    if (rawLikes) likes = rawLikes;
-                }
-
-
-                const commentItem = {
-                    author: author,
-                    text: commentText,
-                    likes: likes,
-                    commentId: commentId,
-                    targetParentAuthor: replyTargetAuthor,
-                    children: []
-                };
-
-
-                if (isReply && lastTopLevel) {
-                    lastTopLevel.children.push(commentItem);
-                } else {
-                    lastTopLevel = commentItem;
-                    parsedTree.push(commentItem);
-                }
-            }
-        }
-
-
-        let formattedLines = [];
-        let totalCommentsCount = 0;
-        const flatCommentsList = [];
-
-
-        function renderTree(items, prefixNum, depth) {
-            items.forEach((item, idx) => {
-                const currentNum = prefixNum ? `${prefixNum}-${idx + 1}` : `${idx + 1}`;
-                const indent = depth > 0 ? '   '.repeat(depth - 1) + '└─ ' : '';
-
-
-                if (item.text) {
-                    totalCommentsCount++;
-                    flatCommentsList.push({
-                        index: totalCommentsCount,
-                        author: item.author || '匿名用戶',
-                        content: item.text,
-                        likes: item.likes || '0'
-                    });
-                    let authorStr = item.author ? `${item.author}：` : '';
-                    let likeStr = (item.likes && item.likes !== '0') ? ` (👍 ${item.likes})` : '';
-                    let line = `${indent}${currentNum}. ${authorStr}${item.text}${likeStr}`;
-                    formattedLines.push(line);
-                }
-
-
-                if (item.children && item.children.length > 0) {
-                    renderTree(item.children, currentNum, depth + 1);
-                }
-            });
-        }
-
-
-        renderTree(parsedTree, '', 0);
-
-
-        const structuredPayload = {
-            post: postInfo.postText || '',
-            uniqueCommentsCount: totalCommentsCount,
-            rawCapturedCount: rawCapturedCount,
-            comments: flatCommentsList
-        };
-
-
-        return {
-            author: postInfo.author,
-            postText: postInfo.postText,
-            commentsText: formattedLines.join('\n'),
-            topLevelCount: parsedTree.length,
-            totalCommentsCount: totalCommentsCount,
-            rawCapturedCount: rawCapturedCount,
-            structuredPayload: structuredPayload
-        };
-    }
-
-
-    // 15. Clipboard 複製鏈 (非同步連鎖規範)
-    async function copyToClipboard(text) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            try {
-                await navigator.clipboard.writeText(text);
-                showToast('📋 擷取成功！已複製樹狀留言至剪貼簿');
-                return;
-            } catch (err) {
-                console.warn('navigator.clipboard 失敗，降級調用 fallbackCopy：', err);
-            }
-        }
-        fallbackCopy(text);
-    }
-
-
-    // 16. 備用降級複製
-    function fallbackCopy(text) {
-        const ta = createEl('textarea', {}, { position: 'fixed', opacity: '0' });
-        ta.value = text;
-        safeAppend(document.body, ta);
-        ta.select();
-        try {
-            const successful = document.execCommand('copy');
-            if (!successful) throw new Error('execCommand returned false');
-            showToast('📋 擷取成功！已複製樹狀留言至剪貼簿 (備用)');
-        } catch (err) {
-            showToast('❌ 複製失敗，資料已輸出於主控台');
-            console.log("== 擷取純文字貼文內容 ==\n", text);
-        }
-        safeRemove(ta);
-    }
-
-
-    // 17. 構建並控制主 UI 介面
-    const root = createEl('div', { id: 'fb-extractor-root' });
-    const trigger = createEl('button', { id: 'fb-extractor-trigger', title: '展開/收納 AI 擷取面板' });
-
-
-    const fbSvg = `
-        <svg viewBox="0 0 24 24" width="26" height="26" fill="#6A1B9A">
-            <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/>
-        </svg>
-    `;
-    trigger.innerHTML = fbSvg;
-
-
-    const panel = createEl('div', { id: 'fb-extractor-panel' });
-
-
-    let mgrMaterialCheckboxRef = null;
-
-
-    const pTitle = createEl('div', { className: 'fb-ui-title' });
-    const pTitleText = createEl('span', { textContent: '💡 AI 貼文擷取' }, { whiteSpace: 'nowrap', flexShrink: '0' });
-
-
-    const materialLabel = createEl('label', {
-        className: 'fb-ui-material-label',
-        title: '勾選後於擷取內容首尾加上第三方素材定界標籤與結尾留空'
-    });
-    const materialCheckbox = createEl('input', { type: 'checkbox' });
-    materialCheckbox.checked = wrapMaterialTag;
-    const materialText = createEl('span', { textContent: '素材' });
-    safeAppend(materialLabel, materialCheckbox);
-    safeAppend(materialLabel, materialText);
-
-
-    materialCheckbox.onchange = () => {
-        wrapMaterialTag = Boolean(materialCheckbox.checked);
-        GM_setValue('fb_wrap_material_tag', wrapMaterialTag);
-        if (mgrMaterialCheckboxRef) {
-            mgrMaterialCheckboxRef.checked = wrapMaterialTag;
-        }
-    };
-
-
-    const pGear = createEl('button', { className: 'fb-ui-gear-btn', textContent: '⚙️', title: '開啟 AI 提示詞管理器' });
-    pGear.onclick = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openPromptManager();
-    };
-
-
-    const pClose = createEl('button', { className: 'fb-ui-close', textContent: '×' });
+    const pTitle = createEl('div', { className: 'fb-exp-title' });
+    const pTitleText = createEl('span', { textContent: '📂 FB 展開回覆' }, { marginRight: 'auto' });
+    const themeBtn = createEl('button', { className: 'fb-exp-icon-btn', textContent: '🌙', title: '切換亮／暗主題' });
+    const gearBtn = createEl('button', { className: 'fb-exp-icon-btn', textContent: '⚙️', title: '開啟詳細設定' });
+    const closeBtn = createEl('button', { className: 'fb-exp-close', textContent: '×' });
     safeAppend(pTitle, pTitleText);
-    safeAppend(pTitle, materialLabel);
-    safeAppend(pTitle, pGear);
-    safeAppend(pTitle, pClose);
+    safeAppend(pTitle, themeBtn);
+    safeAppend(pTitle, gearBtn);
+    safeAppend(pTitle, closeBtn);
     safeAppend(panel, pTitle);
 
 
-    const dropdownLabel = createEl('label', { className: 'fb-ui-label', textContent: '選擇對話提示詞 (Prompt)：' });
-    safeAppend(panel, dropdownLabel);
+    const statusCard = createEl('div', { className: 'fb-exp-card' });
+    safeAppend(panel, statusCard);
 
 
-    const select = createEl('select', { className: 'fb-ui-select' });
-    function updateDropdown() {
-        select.textContent = '';
-        prompts.forEach((p, idx) => {
-            const opt = createEl('option', { value: idx, textContent: p.title });
-            if (idx === parseInt(selectedPromptIdx)) opt.selected = true;
-            safeAppend(select, opt);
+    const btnPrimary = createEl('button', { className: 'fb-exp-btn fb-exp-btn-primary', textContent: '▶ 開始展開' });
+    safeAppend(panel, btnPrimary);
+
+
+    const btnRow = createEl('div', { className: 'fb-exp-btn-row' });
+    const btnPreview = createEl('button', { className: 'fb-exp-btn-secondary', textContent: '👁 預覽' });
+    const btnSort = createEl('button', { className: 'fb-exp-btn-secondary', textContent: '⇅ 所有留言' });
+    const btnReset = createEl('button', { className: 'fb-exp-btn-secondary', textContent: '↺ 歸零' });
+    safeAppend(btnRow, btnPreview);
+    safeAppend(btnRow, btnSort);
+    safeAppend(btnRow, btnReset);
+    safeAppend(panel, btnRow);
+
+
+    const hint = createEl('div', {
+        className: 'fb-exp-hint',
+        textContent: 'Esc 可隨時停止。僅鎖定當前貼文／劇院側欄或彈窗展開，絕不誤觸超連結或導覽列。'
+    });
+    safeAppend(panel, hint);
+
+
+    function renderStatus() {
+        statusCard.textContent = '';
+        const batchLabel = settings.batchLimit === 0
+            ? (state.runClicks + ' / 不限')
+            : (state.runClicks + ' / ' + settings.batchLimit);
+        const rows = [
+            ['狀態', state.statusText, true],
+            ['本次點擊', batchLabel, false],
+            ['累計點擊', String(state.totalClicks), false],
+            ['剩餘候選', String(state.remaining), false],
+            ['點擊無反應', String(state.skipped), false],
+            ['強停', settings.hardStopSec + ' 秒', false],
+            ['無進度收手', settings.idleStopSec + ' 秒', false]
+        ];
+        rows.forEach(function (pair) {
+            const line = createEl('div', { className: 'fb-exp-kv' });
+            line.appendChild(createEl('span', { textContent: pair[0] }));
+            const val = createEl('span', { className: 'v', textContent: pair[1] });
+            if (pair[2]) val.style.color = 'var(--fbe-accent)';
+            if (pair[0] === '點擊無反應' && state.skipped > 0) val.style.color = 'var(--fbe-danger)';
+            line.appendChild(val);
+            safeAppend(statusCard, line);
         });
     }
-    updateDropdown();
-    safeAppend(panel, select);
 
 
-    const editToggle = createEl('span', { className: 'fb-ui-edit-toggle', textContent: '✏️ 編輯提示詞模板' });
-    safeAppend(panel, editToggle);
-
-
-    const editBox = createEl('div', { className: 'fb-ui-edit-box' });
-    const textarea = createEl('textarea', { className: 'fb-ui-textarea', rows: 4 });
-    const saveBtn = createEl('button', { className: 'fb-ui-mini-btn', textContent: '儲存 💾' });
-    safeAppend(editBox, textarea);
-    safeAppend(editBox, saveBtn);
-    safeAppend(panel, editBox);
-
-
-    if (prompts[selectedPromptIdx]) {
-        textarea.value = prompts[selectedPromptIdx].prompt;
+    // 7. 主題
+    function applyTheme() {
+        let t = settings.theme;
+        if (t === 'system') {
+            t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+        }
+        document.documentElement.setAttribute('data-fb-exp-theme', t);
+        root.setAttribute('data-theme', t);
+        themeBtn.textContent = t === 'light' ? '☀️' : '🌙';
     }
 
 
-    select.onchange = (e) => {
-        selectedPromptIdx = parseInt(e.target.value);
-        GM_setValue('fb_selected_prompt_idx', selectedPromptIdx);
-        if (prompts[selectedPromptIdx]) {
-            textarea.value = prompts[selectedPromptIdx].prompt;
-        }
+    themeBtn.onclick = function () {
+        const current = root.getAttribute('data-theme');
+        settings.theme = current === 'light' ? 'dark' : 'light';
+        saveSettings();
+        applyTheme();
     };
 
 
-    editToggle.onclick = () => {
-        const isVisible = editBox.style.display === 'flex';
-        editBox.style.display = isVisible ? 'none' : 'flex';
-        editToggle.textContent = isVisible ? '✏️ 編輯提示詞模板' : '收起編輯框 ↩';
-    };
-
-
-    saveBtn.onclick = () => {
-        const updatedPrompt = textarea.value.trim();
-        if (!updatedPrompt) {
-            showToast('⚠️ 提示詞不可為空');
-            return;
-        }
-        if (!prompts[selectedPromptIdx]) {
-            showToast('⚠️ 查無有效範本，請重新選擇');
-            return;
-        }
-        prompts[selectedPromptIdx].prompt = updatedPrompt;
-        GM_setValue('fb_ai_prompts', prompts);
-        showToast('💾 範本內容已更新儲存！');
-        editBox.style.display = 'none';
-        editToggle.textContent = '✏️ 編輯提示詞模板';
-    };
-
-
-    const extractBtn = createEl('button', { id: 'fb-extract-btn', textContent: '📋 擷取貼文與留言' });
-    safeAppend(panel, extractBtn);
-
-
-    extractBtn.onclick = async () => {
-        extractBtn.disabled = true;
-        extractBtn.classList.add('is-loading');
-
-
-        try {
-            const data = parseFacebookPost();
-            const currentPromptObj = prompts[selectedPromptIdx];
-            const selectedPrompt = currentPromptObj ? currentPromptObj.prompt : '';
-
-
-            if (!data.postText && data.totalCommentsCount > 0) {
-                showToast('未能擷取到貼文主文，僅載入留言。');
-            } else if (data.postText && data.totalCommentsCount === 0) {
-                showToast('貼文已擷取，無可視留言。');
-            }
-
-
-            let baseOutput = `【系統與對話引導指令 / AI Prompt】\n${selectedPrompt}\n\n`;
-            baseOutput += `======================================\n`;
-            baseOutput += `【說明：此段文字包含一篇 FB 貼文以及其下的樹狀階層留言回文（包含多層級子回覆）。
-標記 (1., └─ 1-1., └─ 1-1-1.) 代表不同階層之獨立網友留言（留言者的用戶名已附隨於前）。
-請將第一部分的「貼文主旨」與第二部分的「網友回文群眾」區分開來進行對話與分析，不要混淆。】\n`;
-            baseOutput += `======================================\n\n`;
-            baseOutput += `【第一部分：Facebook 貼文主體】\n`;
-            baseOutput += `發文作者: ${data.author}\n`;
-            baseOutput += `貼文內文:\n${data.postText || '(未擷取到文字主文)'}\n\n`;
-            baseOutput += `(提示：若需要附上圖片，圖片會由用戶在後續用附件方式添加提供。)\n\n`;
-            baseOutput += `【第二部分：網友回文列表】(共 ${data.topLevelCount} 則主留言，去重後可視留言共 ${data.totalCommentsCount} 則，原始節點共 ${data.rawCapturedCount} 個)\n`;
-            if (data.commentsText) {
-                baseOutput += data.commentsText;
-            } else {
-                baseOutput += `(當前畫面上未載入或無留言。若要擷取更多，請先展開留言。)\n`;
-            }
-            baseOutput += `\n======================================\n`;
-
-
-            let output = baseOutput;
-            if (wrapMaterialTag) {
-                const trailingNewlinesStr = materialTrailingNewlines === 2 ? '\r\n\r\n' : (materialTrailingNewlines === 1 ? '\r\n' : '');
-                output = `${materialStartTag}\n\n${baseOutput}\n${materialEndTag}${trailingNewlinesStr}`;
-            }
-
-
-            await copyToClipboard(output);
-        } catch (err) {
-            console.error('擷取過程發生異常：', err);
-            showToast('❌ 擷取失敗，詳情請參閱主控台');
-        } finally {
-            extractBtn.disabled = false;
-            extractBtn.classList.remove('is-loading');
-        }
-    };
-
-
-    // 18. 提示詞範本管理器 Modal UI (v2.9.1: 標題明確標示版號 v2.9.1，新增第三方素材邊界自訂分區)
-    function openPromptManager() {
-        let overlay = document.getElementById('fb-prompt-mgr-overlay');
-        if (!overlay) {
-            overlay = createEl('div', { id: 'fb-prompt-mgr-overlay' });
-            const modal = createEl('div', { id: 'fb-prompt-mgr-modal' });
-
-
-            const header = createEl('div', { className: 'fb-mgr-header' });
-            const hTitle = createEl('span', { textContent: '⚙️ AI 提示詞範本管理器 (v2.9.1)' });
-            const hClose = createEl('button', { className: 'fb-mgr-close', textContent: '×' });
-            hClose.onclick = () => { overlay.style.display = 'none'; };
-            safeAppend(header, hTitle);
-            safeAppend(header, hClose);
-            safeAppend(modal, header);
-
-
-            const body = createEl('div', { className: 'fb-mgr-body' });
-
-
-            const syncSec = createEl('div', { className: 'fb-mgr-section' });
-            const syncTitle = createEl('div', { className: 'fb-mgr-section-title', textContent: '☁️ 試算表 CSV 同步' });
-            const syncLink = createEl('a', {
-                href: promptSheetUrl,
-                target: '_blank',
-                textContent: '🔗 試算表編輯 ↗'
-            }, { color: '#8ab4f8', fontSize: '11px', textDecoration: 'none', fontWeight: 'normal' });
-            safeAppend(syncTitle, syncLink);
-
-
-            const sheetInput = createEl('input', {
-                type: 'text',
-                className: 'fb-mgr-input',
-                placeholder: '請貼上個人 Google 試算表共用連結',
-                value: promptSheetUrl
-            });
-            sheetInput.onchange = (e) => {
-                promptSheetUrl = e.target.value.trim();
-                syncLink.href = promptSheetUrl;
-                GM_setValue('fb_prompt_sheet_url', promptSheetUrl);
-            };
-
-
-            const syncBtns = createEl('div', { className: 'fb-mgr-btn-group' });
-            const btnOverwrite = createEl('button', { className: 'fb-mgr-btn-primary', textContent: '🔄 雲端覆蓋' }, { background: '#34a853' });
-            const btnAppend = createEl('button', { className: 'fb-mgr-btn-secondary', textContent: '➕ 雲端追加' });
-
-
-            btnOverwrite.onclick = () => syncFromSheets(false);
-            btnAppend.onclick = () => syncFromSheets(true);
-
-
-            safeAppend(syncBtns, btnOverwrite);
-            safeAppend(syncBtns, btnAppend);
-            safeAppend(syncSec, syncTitle);
-            safeAppend(syncSec, sheetInput);
-            safeAppend(syncSec, syncBtns);
-            safeAppend(body, syncSec);
-
-
-            // 第三方素材邊界設定區
-            const materialSec = createEl('div', { className: 'fb-mgr-section' });
-            const materialTitleRow = createEl('div', { className: 'fb-mgr-section-title' });
-            const materialTitleSpan = createEl('span', { textContent: '🏷️ 第三方素材邊界自訂' });
-            const btnMaterialReset = createEl('button', {
-                type: 'button',
-                textContent: '↺ 恢復預設'
-            }, {
-                background: 'none',
-                border: 'none',
-                color: '#8ab4f8',
-                fontSize: '11px',
-                cursor: 'pointer',
-                padding: '0',
-                fontWeight: 'normal'
-            });
-            safeAppend(materialTitleRow, materialTitleSpan);
-            safeAppend(materialTitleRow, btnMaterialReset);
-
-
-            const mgrMaterialLabel = createEl('label', {}, {
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '12px',
-                color: '#E4E6EB',
-                marginBottom: '8px',
-                cursor: 'pointer'
-            });
-            const mgrMaterialCheckbox = createEl('input', { type: 'checkbox' }, {
-                margin: '0',
-                cursor: 'pointer',
-                accentColor: '#8AB4F8'
-            });
-            const mgrMaterialLabelText = createEl('span', { textContent: '啟用第三方素材邊界標記' });
-            safeAppend(mgrMaterialLabel, mgrMaterialCheckbox);
-            safeAppend(mgrMaterialLabel, mgrMaterialLabelText);
-            mgrMaterialCheckboxRef = mgrMaterialCheckbox;
-
-
-            const startTagLabel = createEl('label', { className: 'fb-ui-label', textContent: '開始標籤：' });
-            const startTagInput = createEl('input', { type: 'text', className: 'fb-mgr-input' }, { marginBottom: '8px' });
-
-
-            const endTagLabel = createEl('label', { className: 'fb-ui-label', textContent: '結束標籤：' });
-            const endTagInput = createEl('input', { type: 'text', className: 'fb-mgr-input' }, { marginBottom: '8px' });
-
-
-            const trailingLabel = createEl('label', { className: 'fb-ui-label', textContent: '結尾預留空行數：' });
-            const trailingSelect = createEl('select', { className: 'fb-ui-select' });
-            const optTrail2 = createEl('option', { value: '2', textContent: '留空 2 行 (\\r\\n\\r\\n) [預設]' });
-            const optTrail1 = createEl('option', { value: '1', textContent: '留空 1 行 (\\r\\n)' });
-            const optTrail0 = createEl('option', { value: '0', textContent: '不留空' });
-            safeAppend(trailingSelect, optTrail2);
-            safeAppend(trailingSelect, optTrail1);
-            safeAppend(trailingSelect, optTrail0);
-
-
-            mgrMaterialCheckbox.onchange = () => {
-                wrapMaterialTag = Boolean(mgrMaterialCheckbox.checked);
-                GM_setValue('fb_wrap_material_tag', wrapMaterialTag);
-                materialCheckbox.checked = wrapMaterialTag;
-            };
-
-
-            startTagInput.onchange = () => {
-                const val = startTagInput.value.trim();
-                if (!val) {
-                    materialStartTag = DEFAULT_MATERIAL_START_TAG;
-                    startTagInput.value = materialStartTag;
-                    GM_setValue('fb_material_start_tag', materialStartTag);
-                    showToast('⚠️ 標籤不可為空，已恢復預設值');
-                } else {
-                    materialStartTag = val;
-                    startTagInput.value = materialStartTag;
-                    GM_setValue('fb_material_start_tag', materialStartTag);
-                    showToast('💾 素材邊界標籤已儲存');
-                }
-            };
-
-
-            endTagInput.onchange = () => {
-                const val = endTagInput.value.trim();
-                if (!val) {
-                    materialEndTag = DEFAULT_MATERIAL_END_TAG;
-                    endTagInput.value = materialEndTag;
-                    GM_setValue('fb_material_end_tag', materialEndTag);
-                    showToast('⚠️ 標籤不可為空，已恢復預設值');
-                } else {
-                    materialEndTag = val;
-                    endTagInput.value = materialEndTag;
-                    GM_setValue('fb_material_end_tag', materialEndTag);
-                    showToast('💾 素材邊界標籤已儲存');
-                }
-            };
-
-
-            trailingSelect.onchange = () => {
-                let parsed = parseInt(trailingSelect.value, 10);
-                if (!Number.isInteger(parsed) || parsed < 0 || parsed > 2) {
-                    parsed = 2;
-                }
-                materialTrailingNewlines = parsed;
-                trailingSelect.value = String(materialTrailingNewlines);
-                GM_setValue('fb_material_trailing_newlines', materialTrailingNewlines);
-            };
-
-
-            btnMaterialReset.onclick = () => {
-                wrapMaterialTag = true;
-                materialStartTag = DEFAULT_MATERIAL_START_TAG;
-                materialEndTag = DEFAULT_MATERIAL_END_TAG;
-                materialTrailingNewlines = 2;
-
-
-                GM_setValue('fb_wrap_material_tag', wrapMaterialTag);
-                GM_setValue('fb_material_start_tag', materialStartTag);
-                GM_setValue('fb_material_end_tag', materialEndTag);
-                GM_setValue('fb_material_trailing_newlines', materialTrailingNewlines);
-
-
-                mgrMaterialCheckbox.checked = wrapMaterialTag;
-                startTagInput.value = materialStartTag;
-                endTagInput.value = materialEndTag;
-                trailingSelect.value = String(materialTrailingNewlines);
-                materialCheckbox.checked = wrapMaterialTag;
-
-
-                showToast('↺ 素材邊界設定已恢復預設值');
-            };
-
-
-            safeAppend(materialSec, materialTitleRow);
-            safeAppend(materialSec, mgrMaterialLabel);
-            safeAppend(materialSec, startTagLabel);
-            safeAppend(materialSec, startTagInput);
-            safeAppend(materialSec, endTagLabel);
-            safeAppend(materialSec, endTagInput);
-            safeAppend(materialSec, trailingLabel);
-            safeAppend(materialSec, trailingSelect);
-            safeAppend(body, materialSec);
-
-
-            const listSec = createEl('div', { className: 'fb-mgr-section' });
-            const listTitle = createEl('div', { className: 'fb-mgr-section-title', textContent: '📋 目前範本列表' });
-            const listContainer = createEl('div', { className: 'fb-mgr-list' });
-            safeAppend(listSec, listTitle);
-            safeAppend(listSec, listContainer);
-            safeAppend(body, listSec);
-
-
-            const formSec = createEl('div', { className: 'fb-mgr-section' });
-            const formTitle = createEl('div', { className: 'fb-mgr-section-title', textContent: '✏️ 新增 / 編輯自訂範本' });
-            const inputTitle = createEl('input', { type: 'text', className: 'fb-mgr-input', placeholder: '自訂範本名稱 (例如: 社群小編分析)' }, { marginBottom: '8px' });
-            const inputPrompt = createEl('textarea', { className: 'fb-mgr-textarea', rows: 3, placeholder: '自訂提示詞內容...' }, { marginBottom: '8px' });
-
-
-            const formBtns = createEl('div', { className: 'fb-mgr-btn-group' });
-            const btnSubmit = createEl('button', { className: 'fb-mgr-btn-primary', textContent: '新增範本' });
-            let editingIdx = -1;
-
-
-            btnSubmit.onclick = () => {
-                const titleVal = inputTitle.value.trim();
-                const promptVal = inputPrompt.value.trim();
-                if (!titleVal || !promptVal) {
-                    alert('請輸入完整的範本名稱與提示詞內容！');
-                    return;
-                }
-                if (editingIdx >= 0 && editingIdx < prompts.length) {
-                    prompts[editingIdx] = { title: titleVal, prompt: promptVal };
-                } else {
-                    prompts.push({ title: titleVal, prompt: promptVal });
-                }
-                editingIdx = -1;
-                btnSubmit.textContent = '新增範本';
-                inputTitle.value = '';
-                inputPrompt.value = '';
-                savePrompts();
-                renderList();
-            };
-
-
-            safeAppend(formBtns, btnSubmit);
-            safeAppend(formSec, formTitle);
-            safeAppend(formSec, inputTitle);
-            safeAppend(formSec, inputPrompt);
-            safeAppend(formSec, formBtns);
-            safeAppend(body, formSec);
-
-
-            safeAppend(modal, body);
-
-
-            const footer = createEl('div', { className: 'fb-mgr-footer' });
-            const btnFinish = createEl('button', { className: 'fb-mgr-btn-primary', textContent: '完成並關閉' }, { width: '100px' });
-            btnFinish.onclick = () => { overlay.style.display = 'none'; };
-            safeAppend(footer, btnFinish);
-            safeAppend(modal, footer);
-
-
-            safeAppend(overlay, modal);
-            safeAppend(document.body, overlay);
-
-
-            function savePrompts() {
-                GM_setValue('fb_ai_prompts', prompts);
-                updateDropdown();
-                if (selectedPromptIdx >= prompts.length) {
-                    selectedPromptIdx = Math.max(0, prompts.length - 1);
-                    GM_setValue('fb_selected_prompt_idx', selectedPromptIdx);
-                }
-                select.value = selectedPromptIdx;
-                textarea.value = prompts[selectedPromptIdx] ? prompts[selectedPromptIdx].prompt : '';
-            }
-
-
-            function renderList() {
-                listContainer.textContent = '';
-                if (prompts.length === 0) {
-                    const empty = createEl('div', { textContent: '目前尚無範本，可由試算表同步或手動新增' }, { color: '#9aa0a6', textAlign: 'center', padding: '12px', fontSize: '12px' });
-                    safeAppend(listContainer, empty);
-                    return;
-                }
-                prompts.forEach((p, index) => {
-                    const item = createEl('div', { className: 'fb-mgr-item' });
-                    const nameSpan = createEl('span', { textContent: `${index + 1}. ${p.title}` }, { fontWeight: 'bold' });
-                    safeAppend(item, nameSpan);
-
-
-                    const btns = createEl('div', {}, { display: 'flex', gap: '4px' });
-
-
-                    const up = createEl('button', { textContent: '▲' }, { background: 'none', border: 'none', color: '#8ab4f8', cursor: 'pointer', fontSize: '11px' });
-                    up.disabled = index === 0;
-                    up.onclick = () => {
-                        const temp = prompts[index];
-                        prompts[index] = prompts[index - 1];
-                        prompts[index - 1] = temp;
-                        savePrompts();
-                        renderList();
-                    };
-
-
-                    const dn = createEl('button', { textContent: '▼' }, { background: 'none', border: 'none', color: '#8ab4f8', cursor: 'pointer', fontSize: '11px' });
-                    dn.disabled = index === prompts.length - 1;
-                    dn.onclick = () => {
-                        const temp = prompts[index];
-                        prompts[index] = prompts[index + 1];
-                        prompts[index + 1] = temp;
-                        savePrompts();
-                        renderList();
-                    };
-
-
-                    const editBtn = createEl('button', { textContent: '修改' }, { background: '#3c4043', border: 'none', color: '#8ab4f8', fontSize: '11px', padding: '2px 4px', borderRadius: '3px', cursor: 'pointer' });
-                    editBtn.onclick = () => {
-                        editingIdx = index;
-                        inputTitle.value = p.title;
-                        inputPrompt.value = p.prompt;
-                        btnSubmit.textContent = '更新此範本';
-                    };
-
-
-                    const delBtn = createEl('button', { textContent: '刪' }, { background: '#c5221f', border: 'none', color: '#fff', fontSize: '11px', padding: '2px 4px', borderRadius: '3px', cursor: 'pointer' });
-                    delBtn.onclick = () => {
-                        if (confirm(`確定要刪除「${p.title}」範本嗎？`)) {
-                            prompts.splice(index, 1);
-                            if (editingIdx === index) {
-                                editingIdx = -1;
-                                inputTitle.value = '';
-                                inputPrompt.value = '';
-                                btnSubmit.textContent = '新增範本';
-                            } else if (editingIdx > index) {
-                                editingIdx = editingIdx - 1;
-                            }
-                            savePrompts();
-                            renderList();
-                        }
-                    };
-
-
-                    safeAppend(btns, up);
-                    safeAppend(btns, dn);
-                    safeAppend(btns, editBtn);
-                    safeAppend(btns, delBtn);
-                    safeAppend(item, btns);
-
-
-                    safeAppend(listContainer, item);
-                });
-            }
-
-
-            async function syncFromSheets(isAppend = false) {
-                try {
-                    const targetUrl = getGoogleSheetsCsvUrl(promptSheetUrl);
-                    if (!targetUrl) throw new Error('試算表網址解析失敗！請確認網址。');
-                    showToast('正在從雲端抓取 CSV 配置...');
-                    const text = await fetchCloudData(targetUrl);
-                    if (isHtmlResponse(text)) {
-                        showToast('抓取失敗：此試算表可能未開啟公開檢視。');
-                        alert('⚠️ 雲端同步失敗！\n此試算表未開啟公開共享權限。請在 Google 試算表中確認已點選「共用」，並設為「知道連結的任何人均可檢視」。');
-                        return;
-                    }
-                    const fetched = parseCSV(text);
-                    if (!fetched || fetched.length === 0) throw new Error('未能抓取到任何合法的提示詞範本資料（必須有名稱、內容兩欄）');
-
-
-                    if (isAppend) {
-                        prompts = [...prompts, ...fetched];
-                        showToast(`追加成功：已匯入 ${fetched.length} 組範本！`);
-                    } else {
-                        if (confirm(`您確定要用雲端的 ${fetched.length} 組範本「完全覆蓋」目前現有的範本嗎？`)) {
-                            prompts = fetched;
-                            editingIdx = -1;
-                            inputTitle.value = '';
-                            inputPrompt.value = '';
-                            btnSubmit.textContent = '新增範本';
-                            showToast(`覆蓋成功：已匯入 ${fetched.length} 組範本！`);
-                        } else {
-                            return;
-                        }
-                    }
-                    savePrompts();
-                    renderList();
-                } catch (err) {
-                    console.error(err);
-                    alert(`❌ 同步失敗：\n${err.message}\n\n請確認您的 Google 試算表連結正確。`);
-                }
-            }
-
-
-            overlay.renderList = renderList;
-            overlay.syncMaterialUI = () => {
-                mgrMaterialCheckbox.checked = wrapMaterialTag;
-                startTagInput.value = materialStartTag;
-                endTagInput.value = materialEndTag;
-                trailingSelect.value = String(materialTrailingNewlines);
-            };
-        }
-
-
+    // 8. 第二階設定視窗
+    const overlay = createEl('div', { id: 'fb-exp-settings-overlay' });
+    const modal = createEl('div', { id: 'fb-exp-settings-modal' });
+    const mHeader = createEl('div', { className: 'fb-exp-mgr-header' });
+    const mTitle = createEl('span', { textContent: '⚙️ FB 展開回覆 詳細設定' });
+    const mClose = createEl('button', { className: 'fb-exp-close', textContent: '×' });
+    mHeader.appendChild(mTitle);
+    mHeader.appendChild(mClose);
+    const mBody = createEl('div', { className: 'fb-exp-mgr-body' });
+    const mFooter = createEl('div', { className: 'fb-exp-footer' });
+    const mDone = createEl('button', { className: 'fb-exp-btn-primary-sm', textContent: '完成' });
+    mFooter.appendChild(mDone);
+    modal.appendChild(mHeader);
+    modal.appendChild(mBody);
+    modal.appendChild(mFooter);
+    overlay.appendChild(modal);
+    safeAppend(document.body, overlay);
+
+
+    function makeSelect(options, value, onChange) {
+        const sel = createEl('select', { className: 'fb-exp-select' });
+        options.forEach(function (o) {
+            const opt = createEl('option', { value: o[1], textContent: o[0] });
+            if (String(o[1]) === String(value)) opt.selected = true;
+            sel.appendChild(opt);
+        });
+        sel.onchange = function () { onChange(sel.value); };
+        return sel;
+    }
+
+
+    function makeCheck(label, checked, onChange) {
+        const row = createEl('label', { className: 'fb-exp-check' });
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = !!checked;
+        box.onchange = function () { onChange(box.checked); };
+        row.appendChild(box);
+        row.appendChild(createEl('span', { textContent: label }));
+        return row;
+    }
+
+
+    function buildSettingsUI() {
+        mBody.textContent = '';
+
+
+        // 執行參數
+        const sec1 = createEl('div', { className: 'fb-exp-section' });
+        sec1.appendChild(createEl('div', { className: 'fb-exp-section-title', textContent: '⚡ 執行參數' }));
+
+
+        sec1.appendChild(createEl('label', { className: 'fb-exp-label', textContent: '掃描間隔' }));
+        sec1.appendChild(makeSelect([
+            ['快速（每 0.8 秒）', '800'],
+            ['標準（每 1.5 秒）', '1500'],
+            ['慢速（每 3 秒）', '3000']
+        ], settings.scanMs, function (v) {
+            settings.scanMs = parseInt(v, 10);
+            saveSettings();
+            if (state.running) { clearInterval(state.timer); state.timer = setInterval(tick, settings.scanMs); }
+            renderStatus();
+        }));
+
+
+        sec1.appendChild(createEl('label', { className: 'fb-exp-label', textContent: '無進度多久收手' }));
+        sec1.appendChild(makeSelect([
+            ['20 秒', '20'],
+            ['45 秒（建議）', '45'],
+            ['90 秒', '90']
+        ], settings.idleStopSec, function (v) {
+            settings.idleStopSec = parseInt(v, 10);
+            saveSettings();
+            renderStatus();
+        }));
+        sec1.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '觸底且無轉圈、連續這麼多秒都沒有新的可展開項目就收手，避免無謂空轉。'
+        }));
+
+
+        sec1.appendChild(createEl('label', { className: 'fb-exp-label', textContent: '強停時間（本次執行最長）' }));
+        sec1.appendChild(makeSelect([
+            ['60 秒', '60'],
+            ['120 秒（建議）', '120'],
+            ['300 秒', '300']
+        ], settings.hardStopSec, function (v) {
+            settings.hardStopSec = parseInt(v, 10);
+            saveSettings();
+            renderStatus();
+        }));
+        sec1.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '不論是否還有進度，時間到一定收手。熱門貼文的留言通常 30～60 秒載完，120 秒留了慢速網路的餘裕，又不會讓自動行為長時間暴露。'
+        }));
+
+
+        sec1.appendChild(createEl('label', { className: 'fb-exp-label', textContent: '每次最多展開幾個' }));
+        sec1.appendChild(makeSelect([
+            ['10 個', '10'],
+            ['30 個（建議）', '30'],
+            ['60 個', '60'],
+            ['100 個', '100'],
+            ['無限制（0）', '0']
+        ], settings.batchLimit, function (v) {
+            settings.batchLimit = parseInt(v, 10);
+            saveSettings();
+            renderStatus();
+        }));
+        sec1.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '單次點擊上限，避免一次灌爆上百則回覆；選「無限制（0）」則僅受強停時間與觸底條件限制。'
+        }));
+
+
+        sec1.appendChild(makeCheck('自動向下捲動載入更多留言', settings.autoScroll, function (v) {
+            settings.autoScroll = v;
+            saveSettings();
+        }));
+        sec1.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '開啟後在展開目前可見留言後，會自動將目前貼文或劇院側欄向下捲動，直到觸底且無新留言為止'
+        }));
+
+
+        sec1.appendChild(makeCheck('點擊無反應時自動升級策略（指標事件／捲動重試）', settings.smartClick, function (v) {
+            settings.smartClick = v;
+            saveSettings();
+        }));
+        sec1.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '開啟時會先對最內層文字節點與宿主按鈕執行雙層原生點擊並驗證是否真的展開；沒反應則補發指標事件序列或重新捲動置中重試。'
+        }));
+
+
+        safeAppend(mBody, sec1);
+
+
+        // 外觀
+        const sec2 = createEl('div', { className: 'fb-exp-section' });
+        sec2.appendChild(createEl('div', { className: 'fb-exp-section-title', textContent: '🎨 外觀' }));
+        sec2.appendChild(createEl('label', { className: 'fb-exp-label', textContent: '主題' }));
+        sec2.appendChild(makeSelect([
+            ['暗色（預設）', 'dark'],
+            ['亮色', 'light'],
+            ['跟隨系統', 'system']
+        ], settings.theme, function (v) {
+            settings.theme = v;
+            saveSettings();
+            applyTheme();
+        }));
+        sec2.appendChild(makeCheck('載入頁面時預設展開面板', settings.openOnLoad, function (v) {
+            settings.openOnLoad = v;
+            saveSettings();
+        }));
+        sec2.appendChild(makeCheck('允許點擊留言區的「查看更多」', settings.allowWeak, function (v) {
+            settings.allowWeak = v;
+            saveSettings();
+        }));
+        sec2.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '關閉「查看更多」後只點「查看 N 則回覆」「View more comments」等明確展開鈕，行為最保守。'
+        }));
+        sec2.appendChild(makeCheck('自動展開「查看隱藏的留言」', settings.expandHidden, function (v) {
+            settings.expandHidden = v;
+            saveSettings();
+        }));
+        sec2.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '預設開啟。Facebook 常將部分爭議或過濾留言摺疊於「查看隱藏的留言」中，開啟後會一併展開以利完整檢視討論。'
+        }));
+        safeAppend(mBody, sec2);
+
+
+        // 留言排序
+        const secSort = createEl('div', { className: 'fb-exp-section' });
+        secSort.appendChild(createEl('div', { className: 'fb-exp-section-title', textContent: '🧭 留言排序' }));
+        secSort.appendChild(makeCheck('啟動時自動切換一次留言排序為「所有留言」', settings.autoSortAll, function (v) {
+            settings.autoSortAll = v;
+            saveSettings();
+        }));
+        secSort.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: 'Facebook 預設依「最相關」排序。為避免反覆切換造成捲軸彈回頂部，腳本對每個貼文作用域僅於啟動時自動切換一次；若事後才出現選單，可用面板上的「⇅ 所有留言」手動觸發。'
+        }));
+        safeAppend(mBody, secSort);
+
+
+        // 維護
+        const sec3 = createEl('div', { className: 'fb-exp-section' });
+        sec3.appendChild(createEl('div', { className: 'fb-exp-section-title', textContent: '🛠 維護' }));
+        const diagRow = createEl('div', { className: 'fb-exp-btn-row' });
+        const btnDiag = createEl('button', { className: 'fb-exp-btn-secondary-sm', textContent: '🔍 診斷並複製' });
+        const btnClear = createEl('button', { className: 'fb-exp-btn-secondary-sm', textContent: '清除失敗記錄' });
+        btnDiag.onclick = diagnose;
+        btnClear.onclick = function () {
+            failedKeys.clear();
+            failCounts.clear();
+            state.skipped = 0;
+            state.lastFailure = null;
+            state.lastFailureNode = null;
+            renderStatus();
+            showToast('已清除失敗記錄');
+        };
+        safeAppend(diagRow, btnDiag);
+        safeAppend(diagRow, btnClear);
+        sec3.appendChild(diagRow);
+        sec3.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '若「查看更多留言」點了沒反應，請按「🔍 診斷並複製」把資訊貼給開發者，可精準修正點擊目標。'
+        }));
+        const btnResetAll = createEl('button', { className: 'fb-exp-btn-secondary-sm', textContent: '重設為預設值' }, { marginTop: '8px' });
+        btnResetAll.onclick = function () {
+            const pos = settings.pos;
+            settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+            settings.pos = pos;
+            saveSettings();
+            buildSettingsUI();
+            applyTheme();
+            renderStatus();
+            showToast('已重設為預設值');
+        };
+        sec3.appendChild(btnResetAll);
+        sec3.appendChild(createEl('div', {
+            className: 'fb-exp-hint',
+            textContent: '設定儲存在本機瀏覽器的 localStorage（鍵名 fb_expander_settings_v1），不會上傳任何資料。'
+        }));
+        safeAppend(mBody, sec3);
+    }
+
+
+    function openSettings() {
+        buildSettingsUI();
         overlay.style.display = 'flex';
-        overlay.renderList();
-        overlay.syncMaterialUI();
     }
 
 
-    // 19. 組裝與添加
-    safeAppend(root, trigger);
-    safeAppend(root, panel);
-    safeAppend(document.body, root);
-
-
-    // 面板開啟/收納
-    function togglePanel() {
-        isPanelOpen = !isPanelOpen;
-        GM_setValue('fb_panel_open', isPanelOpen);
-        panel.style.display = isPanelOpen ? 'flex' : 'none';
+    function closeSettings() {
+        overlay.style.display = 'none';
     }
 
 
-    pClose.onclick = () => {
-        togglePanel();
+    gearBtn.onclick = function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        openSettings();
+    };
+    mClose.onclick = closeSettings;
+    mDone.onclick = closeSettings;
+    overlay.onclick = function (e) {
+        if (e.target === overlay) closeSettings();
     };
 
 
-    if (isPanelOpen) {
-        panel.style.display = 'flex';
+    // 9. 面板開合、雙區域拖曳狀態機、按鈕行為
+    function setPanel(open) {
+        panel.style.display = open ? 'flex' : 'none';
+        settings.panelOpen = open;
+        saveSettings();
     }
 
 
-    // 20. 智慧邊界磁吸 Y 軸 & X 軸側邊定位
-    function updatePanelOrientation(side) {
-        if (side === 'left') {
-            root.style.left = '10px';
-            root.style.right = 'auto';
-            root.style.flexDirection = 'row';
+    closeBtn.onclick = function (e) {
+        e.stopPropagation();
+        setPanel(false);
+    };
+
+
+    btnPrimary.onclick = function () {
+        if (state.running) {
+            stop('已停止（手動）');
         } else {
-            root.style.left = 'auto';
-            root.style.right = '10px';
-            root.style.flexDirection = 'row-reverse';
+            start();
         }
-    }
+    };
 
 
-    // 初始化位置
-    root.style.top = posConfig.top + 'px';
-    updatePanelOrientation(posConfig.side);
-
-
-    // 拖曳處理
-    let isDragging = false;
-    let startY, startX, startTop, startLeft;
-    const dragThreshold = 5;
-
-
-    trigger.addEventListener('mousedown', dragStart);
-
-
-    function dragStart(e) {
-        isDragging = false;
-        startX = e.clientX;
-        startY = e.clientY;
-        startTop = root.offsetTop;
-        startLeft = root.offsetLeft;
-        document.addEventListener('mousemove', dragging);
-        document.addEventListener('mouseup', dragEnd);
-    }
-
-
-    function dragging(e) {
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-        if (Math.abs(dx) > dragThreshold || Math.abs(dy) > dragThreshold) {
-            isDragging = true;
+    btnPreview.onclick = function () {
+        const resolved = resolveScopeAndScroller();
+        if (!resolved) {
+            state.remaining = 0;
+            renderStatus();
+            showToast('目前畫面找不到作用中貼文或留言區', true);
+            return;
         }
-        if (isDragging) {
-            root.style.top = (startTop + dy) + 'px';
-            root.style.left = (startLeft + dx) + 'px';
-            root.style.right = 'auto';
+        const items = collect(resolved.scope);
+        let s = 0, w = 0, h = 0, p = 0;
+        items.forEach(function (it) {
+            if (it.kind === 'strong') s++;
+            else if (it.kind === 'weak') w++;
+            else if (it.kind === 'hidden') h++;
+            else p++;
+        });
+        state.remaining = items.length;
+        renderStatus();
+        showToast('偵測到 ' + items.length + ' 個可展開按鈕（強 ' + s + '／弱 ' + w + '／隱藏 ' + h + (p ? '／主文 ' + p : '') + '）');
+    };
+
+
+    btnSort.onclick = function () {
+        if (state.sortBusy) {
+            showToast('排序切換進行中，請稍候', true);
+            return;
         }
-    }
+        const resolved = resolveScopeAndScroller();
+        pokeCommentAreas(resolved ? resolved.scope : document);
+        switchSortToAllManual(3).then(function (n) {
+            if (n > 0) showToast('已切換留言排序為「所有留言」（' + n + ' 處）');
+            else if (n === 0) showToast('找不到排序選單，請先用滑鼠滑過留言區再按一次', true);
+        });
+    };
 
 
-    function dragEnd(e) {
-        document.removeEventListener('mousemove', dragging);
-        document.removeEventListener('mouseup', dragEnd);
+    btnReset.onclick = function () {
+        state.runClicks = 0;
+        state.totalClicks = 0;
+        renderStatus();
+        showToast('計數已歸零');
+    };
 
 
-        if (isDragging) {
-            const screenWidth = window.innerWidth;
-            let side = 'left';
+    // 主面板與圖示雙區域拖曳狀態機
+    let dragState = null;
 
 
-            if (e.clientX < screenWidth / 2) {
-                side = 'left';
-            } else {
-                side = 'right';
+    root.addEventListener('pointerdown', function (e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        const fromTrigger = !!(e.target && e.target.closest && e.target.closest('#fb-exp-trigger'));
+        if (!fromTrigger) {
+            if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea, [role="button"]')) {
+                return;
             }
-
-
-            let finalTop = root.offsetTop;
-            finalTop = Math.max(10, Math.min(finalTop, window.innerHeight - trigger.offsetHeight - 10));
-            root.style.top = finalTop + 'px';
-
-
-            updatePanelOrientation(side);
-            GM_setValue('fb_extractor_pos', { top: finalTop, side: side });
-        } else {
-            togglePanel();
         }
-    }
-
-
-    window.addEventListener('resize', () => {
-        let currentTop = root.offsetTop;
-        currentTop = Math.max(10, Math.min(currentTop, window.innerHeight - trigger.offsetHeight - 10));
-        root.style.top = currentTop + 'px';
+        dragState = {
+            pointerId: e.pointerId,
+            fromTrigger: fromTrigger,
+            dragMoved: false,
+            startX: e.clientX,
+            startY: e.clientY,
+            startLeft: root.offsetLeft,
+            startTop: root.offsetTop
+        };
+        root.style.left = dragState.startLeft + 'px';
+        root.style.top = dragState.startTop + 'px';
+        root.style.bottom = 'auto';
+        if (fromTrigger) {
+            try { trigger.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+        }
     });
 
 
+    window.addEventListener('pointermove', function (e) {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        const dx = e.clientX - dragState.startX;
+        const dy = e.clientY - dragState.startY;
+        if (!dragState.dragMoved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+            dragState.dragMoved = true;
+            root.classList.add('is-dragging');
+        }
+        if (!dragState.dragMoved) return;
+        const maxLeft = Math.max(0, window.innerWidth - 60);
+        const maxTop = Math.max(0, window.innerHeight - 60);
+        const nx = Math.max(0, Math.min(dragState.startLeft + dx, maxLeft));
+        const ny = Math.max(0, Math.min(dragState.startTop + dy, maxTop));
+        root.style.left = nx + 'px';
+        root.style.top = ny + 'px';
+    });
+
+
+    function finishDrag(e, cancelled) {
+        if (!dragState) return;
+        if (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
+        const cur = dragState;
+        dragState = null;
+        root.classList.remove('is-dragging');
+        if (cur.fromTrigger) {
+            try {
+                if (trigger.hasPointerCapture && trigger.hasPointerCapture(cur.pointerId)) {
+                    trigger.releasePointerCapture(cur.pointerId);
+                }
+            } catch (err) { /* 忽略 */ }
+        }
+        settings.pos = {
+            left: parseInt(root.style.left, 10) || 0,
+            top: parseInt(root.style.top, 10) || 0
+        };
+        saveSettings();
+        if (cur.fromTrigger && !cur.dragMoved && !cancelled) {
+            setPanel(panel.style.display !== 'flex');
+        }
+    }
+
+
+    window.addEventListener('pointerup', function (e) {
+        finishDrag(e, false);
+    });
+    window.addEventListener('pointercancel', function (e) {
+        finishDrag(e, true);
+    });
+
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            if (overlay.style.display === 'flex') {
+                closeSettings();
+            } else if (state.running) {
+                stop('已停止（Esc）');
+            }
+        }
+    });
+
+
+    // 10. 初始化
+    applyTheme();
+    if (settings.pos) {
+        root.style.left = settings.pos.left + 'px';
+        root.style.top = settings.pos.top + 'px';
+        root.style.bottom = 'auto';
+    } else {
+        root.style.left = '12px';
+        root.style.bottom = '16px';
+    }
+    setPanel(settings.openOnLoad ? true : settings.panelOpen);
+    renderStatus();
+
+
+    if (window.matchMedia) {
+        const mq = window.matchMedia('(prefers-color-scheme: light)');
+        const onScheme = function () { if (settings.theme === 'system') applyTheme(); };
+        if (mq.addEventListener) mq.addEventListener('change', onScheme);
+        else if (mq.addListener) mq.addListener(onScheme);
+    }
+
+
+    // 工具列若被 FB 重繪移除，順手接回來
+    setInterval(function () {
+        if (!root.isConnected) safeAppend(document.body || document.documentElement, root);
+    }, 5000);
 })();
