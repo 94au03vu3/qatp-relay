@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         股市爆料同學會-輔助工具
 // @namespace    http://tampermonkey.net/
-// @version      3.10.1
+// @version      3.10.2
 // @description  架構躍進版：智慧零點擊Profile路由、Google試算表雲端同步、雙欄拓寬佈局、失焦複製防禦、批次防踩踏與FinMind/MOPS雙源財報補件校驗
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/watchlist*
@@ -160,7 +160,7 @@ function initMainApp() {
 
     const MODULE_KEY_REGEX = /^[A-Za-z0-9_-]+$/;
     const FM_CACHE_TTL_MS = 30 * 60 * 1000;
-    const FM_CACHE_VERSION = '3.10.1';
+    const FM_CACHE_VERSION = '3.10.2';
     const fmMemoryCache = new Map();
     const marketMetaCache = new Map();
     const marketMetaInFlight = new Map();
@@ -260,7 +260,7 @@ function initMainApp() {
         : { ...DEFAULT_ACC_STATE };
 
 
-    // 出廠真理源定錨：v3.9.4 ~ v3.10.1 配置
+    // 出廠真理源定錨：v3.9.4 ~ v3.10.2 配置
     const DEFAULT_CATEGORIES = [
         {
             catId: 0,
@@ -1967,11 +1967,11 @@ function initMainApp() {
         if (!rows || rows.length === 0) return null;
         const { exactTypes = [], exactNames = [], nameIncludes = [], nameExcludes = [] } = matcher;
         for (let i = 0; i < exactTypes.length; i++) {
-            const hit = rows.find(r => r.type === exactTypes[i] && r.value !== null && r.value !== undefined && Number.isFinite(Number(r.value)));
+            const hit = rows.find(r => r.type === exactTypes[i] && r.value !== null && r.value !== undefined && r.value !== "" && Number.isFinite(Number(r.value)));
             if (hit) return Number(hit.value);
         }
         for (let i = 0; i < exactNames.length; i++) {
-            const hit = rows.find(r => String(r.origin_name || "").trim() === exactNames[i] && r.value !== null && r.value !== undefined && Number.isFinite(Number(r.value)));
+            const hit = rows.find(r => String(r.origin_name || "").trim() === exactNames[i] && r.value !== null && r.value !== undefined && r.value !== "" && Number.isFinite(Number(r.value)));
             if (hit) return Number(hit.value);
         }
         if (nameIncludes.length > 0) {
@@ -1979,7 +1979,7 @@ function initMainApp() {
                 const orig = String(r.origin_name || "").trim();
                 const inc = nameIncludes.some(kw => orig.includes(kw));
                 const exc = nameExcludes.some(kw => orig.includes(kw));
-                return inc && !exc && r.value !== null && r.value !== undefined && Number.isFinite(Number(r.value));
+                return inc && !exc && r.value !== null && r.value !== undefined && r.value !== "" && Number.isFinite(Number(r.value));
             });
             if (hit) return Number(hit.value);
         }
@@ -2070,7 +2070,7 @@ function initMainApp() {
                 const clRows = rows.filter(r => {
                     const t = String(r.type || "");
                     const o = String(r.origin_name || "");
-                    return (t.includes('ContractLiabilities') || o.includes('合約負債')) && r.value !== null && Number.isFinite(Number(r.value));
+                    return (t.includes('ContractLiabilities') || o.includes('合約負債')) && r.value !== null && r.value !== undefined && r.value !== "" && Number.isFinite(Number(r.value));
                 });
                 if (clRows.length > 0) {
                     contractLiabRaw = clRows.reduce((sum, r) => sum + Number(r.value), 0);
@@ -2078,17 +2078,12 @@ function initMainApp() {
             }
 
 
-            // 按攤銷後成本衡量之金融資產：優先取流動或合併合計
-            let amortizedRaw = pickRowNumericValue(rows, {
+            // 按攤銷後成本衡量之金融資產：優先取流動或合併合計 (HF-3101-BS-01 OFF-02: 移除無排除非流動保護的二次 fallback)
+            const amortizedRaw = pickRowNumericValue(rows, {
                 exactTypes: ['FinancialAssetsAtAmortizedCost', 'FinancialAssetsAtAmortizedCostCurrent'],
                 nameIncludes: ['按攤銷後成本衡量之金融資產'],
                 nameExcludes: ['非流動']
             });
-            if (amortizedRaw === null) {
-                amortizedRaw = pickRowNumericValue(rows, {
-                    nameIncludes: ['按攤銷後成本衡量之金融資產']
-                });
-            }
 
 
             const shortBorrow = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['ShorttermBorrowings', 'ShortTermBorrowings'], exactNames: ['短期借款'], nameIncludes: ['短期借款'] }));
@@ -2097,8 +2092,8 @@ function initMainApp() {
             const longDebt = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['LongtermBorrowings', 'LongTermBorrowings'], exactNames: ['長期借款'], nameIncludes: ['長期借款'], nameExcludes: ['一年內'] }));
             const bondsPayable = toThousandVal(pickRowNumericValue(rows, { exactTypes: ['BondsPayable'], exactNames: ['應付公司債'], nameIncludes: ['應付公司債'], nameExcludes: ['一年內'] }));
             const otherReceivable = toThousandVal(pickRowNumericValue(rows, {
-                exactTypes: ['OtherReceivable', 'OtherReceivables', 'OtherCurrentFinancialAssets'],
-                exactNames: ['其他應收款', '其他應收款項', '其他金融資產－流動'],
+                exactTypes: ['OtherReceivable', 'OtherReceivables'],
+                exactNames: ['其他應收款', '其他應收款項'],
                 nameIncludes: ['其他應收款'],
                 nameExcludes: ['關係人', '非流動']
             }));
@@ -2272,7 +2267,7 @@ function initMainApp() {
 
 
             const debtRows = rows.filter(r => {
-                if (!r || r.value === null || r.value === undefined || !Number.isFinite(Number(r.value))) return false;
+                if (!r || r.value === null || r.value === undefined || r.value === "" || !Number.isFinite(Number(r.value))) return false;
                 if (DEBT_EXACT_TYPES.includes(r.type)) return true;
                 const orig = String(r.origin_name || "");
                 const hasBaseKw = DEBT_NAME_KWS.some(k => orig.includes(k))
@@ -2915,6 +2910,15 @@ function initMainApp() {
         }
 
 
+        const mopsStatus = {
+            cfRequestFailed: Boolean(q0Params && (!mopsCf0Raw.ok || ((needQ1MopsCf || needQ1AsQ4Div) && q1Params && !mopsCf1Raw.ok))),
+            bsRequestFailed: Boolean(q0Params && !mopsBs0Raw.ok),
+            cfSupplemented: Boolean(q0 && q0.mopsSupplemented),
+            bsLeaseFetched: Boolean(mopsBs0.ok),
+            majorEventsTimedOut: Boolean(majorEventsRes && majorEventsRes.mopsTimedOutAll)
+        };
+
+
         // 備援現金增資推算（依 TaiwanStockDividend 之現增股數與認購價）
         (resDiv.data || []).forEach(r => {
             if (!r) return;
@@ -3066,6 +3070,7 @@ function initMainApp() {
             dividendMeta,
             capReduction,
             majorEvents: majorEventsRes,
+            mopsStatus,
             marketMeta: {
                 companyName: marketMeta?.companyName || "",
                 isFinancialIndustry: isFinIndustry
@@ -3093,6 +3098,117 @@ function initMainApp() {
             rows.push(line.split('\t').map(c => c.trim()));
         }
         return { headers, rows };
+    }
+
+
+    function collectFinMindQualityWarnings(fmData) {
+        const warnings = [];
+        if (!fmData || typeof fmData !== 'object') return warnings;
+
+
+        const isFin = Boolean(fmData.marketMeta && fmData.marketMeta.isFinancialIndustry);
+        const finSub5 = (fmData.finStatements || []).slice(0, 5);
+        const cfByQKey = new Map(((fmData.cashFlow && fmData.cashFlow.quarters) || []).map(q => [q.qKey, q]));
+
+
+        if (!isFin && finSub5.length > 0) {
+            const hasInterestFallback = finSub5.some(r => {
+                if (r.interestExpense !== null && r.interestExpense !== undefined) return false;
+                const cfRow = cfByQKey.get(r.qKey);
+                return Boolean(cfRow && cfRow.interestExpense !== null && cfRow.interestExpense !== undefined);
+            });
+            if (hasInterestFallback) {
+                warnings.push("⚠️ 【數據品質警示】：損益表財務成本實值缺漏，已由現流表單季支付利息補位（不含資本化利息）。");
+            }
+        }
+
+
+        if (fmData.cashFlow && typeof fmData.cashFlow.cffCheckWarning === 'string' && fmData.cashFlow.cffCheckWarning.trim() !== "") {
+            const cleanedCff = fmData.cashFlow.cffCheckWarning.replace(/^(?:ℹ️|⚠️)[^\S\r\n]*/, '').trim();
+            if (cleanedCff) {
+                warnings.push(`⚠️ 【籌資勾稽提醒】：${cleanedCff}`);
+            }
+        }
+
+
+        const q0 = (fmData.cashFlow && Array.isArray(fmData.cashFlow.quarters) && fmData.cashFlow.quarters[0]) || null;
+        const bsMeta = fmData.balanceSheetMeta || {};
+        const mStatus = fmData.mopsStatus || null;
+
+
+        if (
+            (q0 !== null && !q0.mopsSupplemented) ||
+            (q0 !== null && (bsMeta.leaseLiabTotal === null || bsMeta.leaseLiabTotal === undefined)) ||
+            Boolean(mStatus && (mStatus.cfRequestFailed || mStatus.bsRequestFailed))
+        ) {
+            warnings.push("⚠️ 【MOPS 端點降級】：租賃負債或單季借償細項未取得，維持估算口徑。");
+        }
+
+
+        if (Boolean(fmData.majorEvents && fmData.majorEvents.mopsTimedOutAll)) {
+            warnings.push("⚠️ 【MOPS 重訊降級】：近3個月 MOPS 重訊端點逾時，本次略過歷史重訊。");
+        }
+
+
+        return warnings;
+    }
+
+
+    function runStandaloneFinMindValidation(fmData) {
+        let hasAnomalies = false;
+        const anomalyLines = [];
+
+
+        const coreTables = [
+            { arr: fmData?.finStatements, label: "損益表" },
+            { arr: fmData?.balanceSheet, label: "資負表" },
+            { arr: fmData?.cashFlow?.quarters, label: "現金流量表" },
+            { arr: fmData?.dividend, label: "股利政策" }
+        ];
+        const emptyList = coreTables
+            .filter(t => !Array.isArray(t.arr) || t.arr.length === 0)
+            .map(t => t.label);
+        if (emptyList.length > 0) {
+            hasAnomalies = true;
+            anomalyLines.push(`🚨 【單源數據缺漏】：FinMind 核心表單回傳為空（${emptyList.join('、')}），請人工核查！`);
+        }
+
+
+        const bs0 = fmData?.balanceSheet?.[0];
+        if (
+            bs0 &&
+            bs0.totalAssets !== null && bs0.totalAssets !== undefined && Number.isFinite(bs0.totalAssets) &&
+            bs0.totalLiab !== null && bs0.totalLiab !== undefined && Number.isFinite(bs0.totalLiab) &&
+            bs0.totalEquity !== null && bs0.totalEquity !== undefined && Number.isFinite(bs0.totalEquity)
+        ) {
+            const sumLiabEquity = bs0.totalLiab + bs0.totalEquity;
+            const diff = Math.abs(bs0.totalAssets - sumLiabEquity);
+            if (diff > Math.max(5, Math.abs(bs0.totalAssets) * 0.01)) {
+                hasAnomalies = true;
+                anomalyLines.push(`🚨 【單源自洽異常】：${bs0.qKey} 總資產 (${fmtThousand(bs0.totalAssets)}) ≠ 總負債 + 總權益 (${fmtThousand(sumLiabEquity)})，請人工核查！`);
+            }
+        }
+
+
+        const qualityWarnings = collectFinMindQualityWarnings(fmData);
+        const hasWarnings = qualityWarnings.length > 0;
+
+
+        let firstLine = "";
+        if (hasAnomalies) {
+            firstLine = "🚨 【單源自洽與品質檢驗】：發現數據缺漏或會計自洽異常，請依下方警告進行人工核查（未勾選 CMoney 模組，無跨源比對）";
+        } else if (hasWarnings) {
+            firstLine = "⚠️ 【單源自洽與品質檢驗】：核心表單會計自洽 PASS，但偵測到補位、勾稽或 MOPS 端點降級項目（未勾選 CMoney 模組，無跨源比對）";
+        } else {
+            firstLine = "🛡️ 【單源自洽與品質檢驗】：PASS（未勾選 CMoney 模組，已完成 FinMind 單源自洽與 MOPS 端點完整性檢查）";
+        }
+
+
+        return {
+            hasAnomalies,
+            hasWarnings,
+            lines: [firstLine, ...anomalyLines]
+        };
     }
 
 
@@ -3186,7 +3302,7 @@ function initMainApp() {
         }
 
 
-        // 錨點 2：資產負債表 (balance-sheet)
+        // 錨點 2：資產負債表 (balance-sheet) — 擴充有息負債合計專項比對 (v3.10.2)
         if (isCmSuccess('balance-sheet')) {
             const parsed = parseCmTableRows(cmResults['balance-sheet']);
             const fmList = fmData.balanceSheet || [];
@@ -3195,11 +3311,16 @@ function initMainApp() {
                 parsed.rows.forEach(r => {
                     const qk = normalizeQuarterLabel(r[0]);
                     if (qk && !cmMap.has(qk)) {
+                        const debtParts = [r[7], r[8], r[9], r[10]]
+                            .map(parseCmNumericCell)
+                            .filter(v => v !== null && Number.isFinite(v));
+                        const debtTotal = debtParts.length > 0 ? debtParts.reduce((a, b) => a + b, 0) : null;
                         cmMap.set(qk, {
                             cash: parseCmNumericCell(r[1]),
                             totalAssets: parseCmNumericCell(r[6]),
                             totalLiab: parseCmNumericCell(r[11]),
-                            equity: parseCmNumericCell(r[12])
+                            equity: parseCmNumericCell(r[12]),
+                            debtTotal
                         });
                     }
                 });
@@ -3216,6 +3337,63 @@ function initMainApp() {
                     checkField("資負", targetQ, "總資產", cmRow.totalAssets, fmRow.totalAssets, false);
                     checkField("資負", targetQ, "總負債", cmRow.totalLiab, fmRow.totalLiab, false);
                     checkField("資負", targetQ, "股東權益總額", cmRow.equity, fmEquity, false);
+
+
+                    const isFinIndustry = Boolean(
+                        (fmData.marketMeta && fmData.marketMeta.isFinancialIndustry) ||
+                        (fmData.finStatements && fmData.finStatements.some(r => r.isFinancialFormat))
+                    );
+                    if (isFinIndustry) {
+                        notes.push("金融業略過有息負債合計口徑比對");
+                    } else {
+                        const cmDebt = cmRow.debtTotal;
+                        const fmDebt = fmRow.totalInterestDebt;
+                        if (cmDebt !== null && fmDebt === null) {
+                            anomalies.push({
+                                moduleLabel: "資負",
+                                period: targetQ,
+                                field: "有息負債合計",
+                                cmDisplay: cmDebt.toLocaleString('en-US'),
+                                fmDisplay: "-",
+                                reason: "一有值一缺值，疑似漏計應付短期票券或口徑不一"
+                            });
+                        } else if (cmDebt === null && fmDebt !== null) {
+                            anomalies.push({
+                                moduleLabel: "資負",
+                                period: targetQ,
+                                field: "有息負債合計",
+                                cmDisplay: "-",
+                                fmDisplay: fmDebt.toLocaleString('en-US'),
+                                reason: "一有值一缺值，疑似漏計應付短期票券或口徑不一"
+                            });
+                        } else if (cmDebt !== null && fmDebt !== null) {
+                            if ((cmDebt > 0 && fmDebt < 0) || (cmDebt < 0 && fmDebt > 0)) {
+                                anomalies.push({
+                                    moduleLabel: "資負",
+                                    period: targetQ,
+                                    field: "有息負債合計",
+                                    cmDisplay: cmDebt.toLocaleString('en-US'),
+                                    fmDisplay: fmDebt.toLocaleString('en-US'),
+                                    reason: "正負號相反"
+                                });
+                            } else {
+                                const absDiff = Math.abs(cmDebt - fmDebt);
+                                const relDiff = absDiff / Math.max(Math.abs(fmDebt), 1);
+                                if (relDiff > 0.05 && absDiff > 5) {
+                                    anomalies.push({
+                                        moduleLabel: "資負",
+                                        period: targetQ,
+                                        field: "有息負債合計",
+                                        cmDisplay: cmDebt.toLocaleString('en-US'),
+                                        fmDisplay: fmDebt.toLocaleString('en-US'),
+                                        reason: `差異 > 5%（${(relDiff * 100).toFixed(2)}%），疑似漏計應付短期票券或口徑不一`
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+
                     passedItems.push(`資負 ${targetQ}`);
                     if (cmLatest && fmLatest && cmLatest !== fmLatest) {
                         notes.push(`資負最新期別差異(CM:${cmLatest}/FM:${fmLatest}，已對齊${targetQ})`);
@@ -3396,6 +3574,13 @@ function initMainApp() {
         }
 
 
+        // v3.10.2 全域表頭三大品質警示彙整（單抓與雙引擎批次皆適用）
+        const headerQualityWarnings = collectFinMindQualityWarnings(fmData);
+        if (headerQualityWarnings.length > 0) {
+            out.push(...headerQualityWarnings);
+        }
+
+
         // 0. 近 5 年年度彙總簡表 (BN-DATA-02 & NEW-05 + 金融業 Capex/FCF 遮罩)
         out.push("");
         out.push("[MOPS 近5年年度彙總簡表 (單位: 仟元)]");
@@ -3509,6 +3694,7 @@ function initMainApp() {
             out.push("(查無資產負債表白箱補充細項資料)");
         }
         out.push("ℹ️ 註：AC 流動（按攤銷後成本衡量之金融資產）、其他應收款與無形資產請見上方 14 欄主表；投資性不動產與預付設備款 FinMind 上游未單獨收錄，若有需要請以 MOPS 或聯網人工補件。");
+        out.push('ℹ️ 符號說明："0" 代表財報列報為零；"-" 代表該端點未單獨收錄或無資料。');
 
 
         // 3. 現金流量表 (最近 8 季單季拆算 + LTM + MOPS 雙源補齊 + ΔDebt 防呆 + 假警報抑制 + 發息備援)
@@ -3578,6 +3764,7 @@ function initMainApp() {
         } else {
             out.push("(查無投資活動現金流白箱檢核資料)");
         }
+        out.push('ℹ️ 符號說明："0" 代表財報列報為零；"-" 代表該端點未單獨收錄或無資料。');
 
 
         // 4. 股利政策與公積配息判定 (含 X/Z/Y 摘要與 SCRIPT-FIX-07 櫃轉市年資回退防禦)
@@ -5159,33 +5346,44 @@ function initMainApp() {
                 setQuickButtonsDisabled(false);
 
 
-                const skipLine = "ℹ️ 【雙源自動校驗】：已略過（本次僅執行 FinMind 獨立補件，未勾選 CMoney 對照模組）";
                 let bodyText = "";
                 let toastMsg = "✅ FinMind 獨立財報補件已複製";
-                let hasFinMindFormatErr = false;
+                let statusText = "✅ FinMind 獨立補件已複製";
 
 
                 if (fmRes && fmRes.ok) {
                     try {
-                        const fmLines = formatFinMindSection(stockId, fmRes, [skipLine], stockNameSnapshot);
+                        const standaloneVal = runStandaloneFinMindValidation(fmRes);
+                        const fmLines = formatFinMindSection(stockId, fmRes, standaloneVal.lines, stockNameSnapshot);
                         bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fmLines.join('\n')}`;
+                        if (standaloneVal.hasAnomalies) {
+                            toastMsg = "⚠️ FinMind 單源自洽發現異常或缺漏，請留意警告！";
+                            statusText = "⚠️ FinMind 單源自洽異常";
+                        } else if (standaloneVal.hasWarnings) {
+                            toastMsg = "✅ FinMind 獨立財報補件已複製（含品質提醒）";
+                            statusText = "✅ FinMind 補件已複製(含提醒)";
+                        }
                     } catch (fmFmtErr) {
-                        hasFinMindFormatErr = true;
                         console.warn("CM Scraper FinMind standalone format error:", fmFmtErr);
-                        bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n(FinMind 資料格式化異常，本次略過雙源校驗，不影響 CMoney 主體數據)\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
+                        const fallbackValLine = "🚨 【單源自洽與品質檢驗】：格式化異常，無法完成單源檢核，請人工核查！";
+                        bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fallbackValLine}\n(FinMind 資料格式化異常，本次略過雙源校驗，不影響 CMoney 主體數據)\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
                         toastMsg = "⚠️ FinMind 格式化異常，已輸出降級提示";
+                        statusText = "⚠️ FinMind 降級完成";
                     }
                 } else {
                     const errText = fmRes?.errorMsg || "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
-                    bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
+                    const failValLine = "🚨 【單源自洽與品質檢驗】：FinMind 端點暫無回應，未能執行單源自洽檢查";
+                    bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${failValLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
                     toastMsg = "⚠️ FinMind 暫無回應，已輸出降級提示";
+                    statusText = "⚠️ FinMind 降級完成";
                 }
 
 
                 GM_setValue("cm_last_scraped_data", bodyText);
                 GM_setValue("cm_last_scraped_stock_id", stockId);
                 writeClipboardWithFocusGuard(bodyText, toastMsg);
-                if (sb && (hasFinMindFormatErr || !(fmRes && fmRes.ok))) sb.innerText = "⚠️ FinMind 降級完成";
+                if (sb && document.hasFocus()) sb.innerText = statusText;
+                else if (sb && !document.hasFocus()) sb.innerText = statusText;
             }).catch(() => {
                 if (activeBatchRunId !== runId) return;
                 isStandaloneFinMindRunning = false;
@@ -5194,9 +5392,9 @@ function initMainApp() {
                     btn.disabled = !location.pathname.includes('/stock/');
                 }
                 setQuickButtonsDisabled(false);
-                const skipLine = "ℹ️ 【雙源自動校驗】：已略過（本次僅執行 FinMind 獨立補件，未勾選 CMoney 對照模組）";
+                const failValLine = "🚨 【單源自洽與品質檢驗】：FinMind 端點暫無回應，未能執行單源自洽檢查";
                 const errText = "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
-                const bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, null, stockNameSnapshot)}`;
+                const bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${failValLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, null, stockNameSnapshot)}`;
                 GM_setValue("cm_last_scraped_data", bodyText);
                 GM_setValue("cm_last_scraped_stock_id", stockId);
                 writeClipboardWithFocusGuard(bodyText, "⚠️ FinMind 暫無回應，已輸出降級提示");
@@ -5844,7 +6042,7 @@ function initMainApp() {
         const panel = document.createElement('div'); panel.id = 'cm-main-panel';
 
 
-        // v3.10.1: 雙欄 + 通欄 3 欄財務矩陣、頂部即時五檔[⚡單抓]、#acc-tech雙[⚡單抓] 與 FinMind獨立單抓按鈕
+        // v3.10.2: 雙欄 + 通欄 3 欄財務矩陣、頂部即時五檔[⚡單抓]、#acc-tech雙[⚡單抓] 與 FinMind獨立單抓按鈕
         const cbHtml = `
             <div class="cm-checkbox-area-grid">
                 <!-- 頂部通欄 -->
@@ -5948,7 +6146,7 @@ function initMainApp() {
         panel.innerHTML = `
             <div id="cm-panel-head">
                 <button id="cm-toggle-left" class="cm-toggle-btn">◀ 設定</button>
-                <span>數據助手 v3.10.1</span>
+                <span>數據助手 v3.10.2</span>
                 <button id="cm-toggle-right" class="cm-toggle-btn">參數 ▶</button>
             </div>
 
@@ -6189,33 +6387,43 @@ function initMainApp() {
                     fmSingleBtn.innerText = "⚡單抓";
 
 
-                    const skipLine = "ℹ️ 【雙源自動校驗】：已略過（本次僅執行 FinMind 獨立補件，未勾選 CMoney 對照模組）";
                     let bodyText = "";
                     let toastMsg = "✅ FinMind 獨立財報補件已複製";
-                    let hasFinMindFormatErr = false;
+                    let statusText = "✅ FinMind 獨立補件已複製";
 
 
                     if (fmRes && fmRes.ok) {
                         try {
-                            const fmLines = formatFinMindSection(stockId, fmRes, [skipLine], stockNameSnapshot);
+                            const standaloneVal = runStandaloneFinMindValidation(fmRes);
+                            const fmLines = formatFinMindSection(stockId, fmRes, standaloneVal.lines, stockNameSnapshot);
                             bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fmLines.join('\n')}`;
+                            if (standaloneVal.hasAnomalies) {
+                                toastMsg = "⚠️ FinMind 單源自洽發現異常或缺漏，請留意警告！";
+                                statusText = "⚠️ FinMind 單源自洽異常";
+                            } else if (standaloneVal.hasWarnings) {
+                                toastMsg = "✅ FinMind 獨立財報補件已複製（含品質提醒）";
+                                statusText = "✅ FinMind 補件已複製(含提醒)";
+                            }
                         } catch (fmFmtErr) {
-                            hasFinMindFormatErr = true;
                             console.warn("CM Scraper FinMind single format error:", fmFmtErr);
-                            bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n(FinMind 資料格式化異常，本次略過雙源校驗，不影響 CMoney 主體數據)\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
+                            const fallbackValLine = "🚨 【單源自洽與品質檢驗】：格式化異常，無法完成單源檢核，請人工核查！";
+                            bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${fallbackValLine}\n(FinMind 資料格式化異常，本次略過雙源校驗，不影響 CMoney 主體數據)\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
                             toastMsg = "⚠️ FinMind 格式化異常，已輸出降級提示";
+                            statusText = "⚠️ FinMind 降級完成";
                         }
                     } else {
                         const errText = fmRes?.errorMsg || "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
-                        bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
+                        const failValLine = "🚨 【單源自洽與品質檢驗】：FinMind 端點暫無回應，未能執行單源自洽檢查";
+                        bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${failValLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, fmRes, stockNameSnapshot)}`;
                         toastMsg = "⚠️ FinMind 暫無回應，已輸出降級提示";
+                        statusText = "⚠️ FinMind 降級完成";
                     }
 
 
                     GM_setValue("cm_last_scraped_data", bodyText);
                     GM_setValue("cm_last_scraped_stock_id", stockId);
                     writeClipboardWithFocusGuard(bodyText, toastMsg);
-                    if (sb) sb.innerText = (!hasFinMindFormatErr && fmRes && fmRes.ok) ? "✅ FinMind 獨立補件已複製" : "⚠️ FinMind 降級完成";
+                    if (sb) sb.innerText = statusText;
                 }).catch(() => {
                     if (activeStandaloneFmRunId !== fmRunId) return;
                     isFinMindSingleBtnRunning = false;
@@ -6223,9 +6431,9 @@ function initMainApp() {
                     fmSingleBtn.innerText = "⚡單抓";
 
 
-                    const skipLine = "ℹ️ 【雙源自動校驗】：已略過（本次僅執行 FinMind 獨立補件，未勾選 CMoney 對照模組）";
+                    const failValLine = "🚨 【單源自洽與品質檢驗】：FinMind 端點暫無回應，未能執行單源自洽檢查";
                     const errText = "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
-                    const bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${skipLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, null, stockNameSnapshot)}`;
+                    const bodyText = `=== 【FinMind MOPS 官方財報補件與雙源校驗】 ===\n\n${failValLine}\n${errText}\n${buildFinMindDegradedEndLine(stockId, null, stockNameSnapshot)}`;
                     GM_setValue("cm_last_scraped_data", bodyText);
                     GM_setValue("cm_last_scraped_stock_id", stockId);
                     writeClipboardWithFocusGuard(bodyText, "⚠️ FinMind 暫無回應，已輸出降級提示");
