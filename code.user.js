@@ -1073,7 +1073,7 @@ function initMainApp() {
     function getActiveFinMindToken() {
         const el = document.getElementById('cfg-finmind-token');
         const raw = el ? el.value : CONFIG.finmind_token;
-        return typeof raw === 'string' ? raw.trim() : "";
+        return typeof raw === 'string' ? raw.replace(/[\r\n]+/g, '').trim() : "";
     }
 
 
@@ -1134,9 +1134,10 @@ function initMainApp() {
         return new Promise((resolve) => {
             const query = `dataset=${encodeURIComponent(dataset)}&data_id=${encodeURIComponent(stockId)}&start_date=${encodeURIComponent(startDate)}`;
             const url = `https://api.finmindtrade.com/api/v4/data?${query}`;
+            const safeToken = typeof token === 'string' ? token.replace(/[\r\n]+/g, '').trim() : "";
             const headers = {};
-            if (token) {
-                headers["Authorization"] = `Bearer ${token}`;
+            if (safeToken) {
+                headers["Authorization"] = `Bearer ${safeToken}`;
             }
             GM_xmlhttpRequest({
                 method: "GET",
@@ -2912,10 +2913,7 @@ function initMainApp() {
 
         const mopsStatus = {
             cfRequestFailed: Boolean(q0Params && (!mopsCf0Raw.ok || ((needQ1MopsCf || needQ1AsQ4Div) && q1Params && !mopsCf1Raw.ok))),
-            bsRequestFailed: Boolean(q0Params && !mopsBs0Raw.ok),
-            cfSupplemented: Boolean(q0 && q0.mopsSupplemented),
-            bsLeaseFetched: Boolean(mopsBs0.ok),
-            majorEventsTimedOut: Boolean(majorEventsRes && majorEventsRes.mopsTimedOutAll)
+            bsRequestFailed: Boolean(q0Params && !mopsBs0Raw.ok)
         };
 
 
@@ -4218,7 +4216,7 @@ function initMainApp() {
 
                     const minMatch = tText.match(/最低目標價[\s\n\r]*([0-9.,]+)(?:[\s\n\r]*(\([+-]?[0-9.]+%\)|[+-]?[0-9.]+%))?/);
                     if (minMatch) {
-                        minTarget = minMatch[2] ? `${minMatch[1]} (${minMatch[2].replace(/[()]/g, '')})` : minMatch[1];
+                        minTarget = minMatch[2] ? `${midMatch ? minMatch[1] : minMatch[1]} (${minMatch[2].replace(/[()]/g, '')})` : minMatch[1];
                     }
                 }
 
@@ -5382,8 +5380,7 @@ function initMainApp() {
                 GM_setValue("cm_last_scraped_data", bodyText);
                 GM_setValue("cm_last_scraped_stock_id", stockId);
                 writeClipboardWithFocusGuard(bodyText, toastMsg);
-                if (sb && document.hasFocus()) sb.innerText = statusText;
-                else if (sb && !document.hasFocus()) sb.innerText = statusText;
+                if (sb) sb.innerText = statusText;
             }).catch(() => {
                 if (activeBatchRunId !== runId) return;
                 isStandaloneFinMindRunning = false;
@@ -7303,23 +7300,30 @@ function initMainApp() {
     });
 
 
-    injectStyles();
-    createUI();
-    setupHotkeySystem();
+    try {
+        injectStyles();
+        createUI();
+        setupHotkeySystem();
 
 
-    let timer = null;
-    const observer = new MutationObserver(() => { if (timer) clearTimeout(timer); timer = setTimeout(updateVisibility, 600); });
-    observer.observe(document.body, { childList: true, subtree: true });
+        let timer = null;
+        const observer = new MutationObserver(() => { if (timer) clearTimeout(timer); timer = setTimeout(updateVisibility, 600); });
+        observer.observe(document.body, { childList: true, subtree: true });
 
 
-    setInterval(() => {
-        if (lastUrl !== location.href) {
-            lastUrl = location.href;
-            updateVisibility();
+        setInterval(() => {
+            if (lastUrl !== location.href) {
+                lastUrl = location.href;
+                updateVisibility();
+            }
+        }, 1000);
+        setTimeout(updateVisibility, 1500);
+    } catch (initErr) {
+        console.error("CM Scraper initMainApp Error:", initErr);
+        if (document.body) {
+            showToast("⚠️ 數據助手初始化異常，可從擴充選單嘗試重置面板位置", "error");
         }
-    }, 1000);
-    setTimeout(updateVisibility, 1500);
+    }
 }
 
 
