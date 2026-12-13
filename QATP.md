@@ -85,46 +85,53 @@
    
 ---
 
-# 【貳、 QA 測試驗證任務書 (QATP)】
+## 【貳、 QA 測試驗證任務書 (QATP)】
 
-> 🔒 **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`3.10.2` ｜ **2. 目標語系**：`JavaScript (Tampermonkey Userscript / Vue.js SPA)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> 🔒 **QP-07🚀 / QP-14🚀 表頭規格預設值顯式定錨**：  
+> **1. 目標版本號**：`3.10.3` ｜ **2. 目標語系**：`繁體中文 (zh-TW)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
 
-> 🔒 **QATP 預判標籤總則與安全港閉環**：  
-> ① 預判 `[FAIL]`（阻斷簽核）之允許集合，嚴格限縮於：P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）。  
-> ② **嚴格落實非失真安全港**：輔助性讓步延遲未列入主矩陣者（惟代碼本體根本欠缺必要讓步導致死循環/CPU 飆高者不適用安全港）、反向驗證中附帶合理豁免之跨軌項目、非實質變數命名差異或排版微瑕，一律列為 P3 工單衛生觀察項，嚴禁預判為 `[FAIL]`。  
-> ③ 本 QATP 專職執行靜態白箱與實機核對驗收，不得將「PM 產製硬停門禁」誤用為阻斷 QA 工具補充查驗之依據。
+> 🔒 **QP-02🚀 QATP 預判標籤總則與安全港閉環（引用前綴 v1.9.5-final【邊界 3】）**：  
+> ① PM 於本 QATP 預判 `[FAIL]`（阻斷簽核）之允許集合，**嚴格限縮於前綴邊界 3 之三類：P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）**。  
+> ② **🛡️ 嚴格落實非失真安全港**：  
+>    - 輔助性讓步延遲（如 `balance-sheet` 頁籤切換讓步 `600ms`、`clickShowMoreAndExecute` 展開讓步）未列入異常缺陷者（**惟代碼本體根本欠缺必要讓步導致死循環/競態崩潰者，不適用安全港，恒屬 P0 工安阻斷**）；  
+>    - 反向驗證清單中標記 `[N/A]` 且附帶合理豁免/無涉自述者（**惟該指標若為 Zero-Meltdown、救援入口存活、資料完整性等不可豁免門禁之最後驗證依據，不得入港，應列 🟡 提請補證**）；  
+>    - 參數名稱非實質縮寫或排版微瑕；  
+>    👉 以上項目**嚴禁預判為 `[FAIL]`**，一律列為 P3 工單衛生觀察項。  
+> ③ **歧義從屬**：本條為前綴引用對齊，文義歧義時一律以前綴原文為準。
 
 ---
 
 ### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將發現記錄於【3.3.1】：
-* **0.1 【Shell / CLI / 外部進程與路徑轉義漏洞排查】**：核驗 `fetchFinMindDataset`、`fetchMarketOpenApi`、`postMopsFormHtml`、`getGoogleSheetsCsvUrl` 與 `window.open` 所組裝之 URL 與表單參數是否均經過 `encodeURIComponent` 或白名單驗證，無未轉義參數拼接或跨站跳轉漏洞。
-* **0.2 【字串與正則邊界吞噬排查】**：逐一審查全檔案正則字面量（特別是 `collectFinMindQualityWarnings` 新增之 `/^(?:ℹ️|⚠️)[^\S\r\n]*/`，以及 `institutional-target`、`trading-fee`、`parseParValueInfo`、`parseMopsNumericCell`、`parseCmNumericCell`），確認絕無「`.*`/`.*?` ＋ `s` (dotAll) 旗標」、「裸露 `\s*`/`\s+`」或「空交替分支 `/(?:|x)/`」；注意 JS 正則字面量 `\n` 屬合法轉義序列，嚴禁誤判為實體換行語法錯誤。
-* **0.3 【系統資源競爭、死鎖、洩漏與跨執行緒 GUI 讀寫排查】**：核驗 `batchMonitorTimer`、`singleScrapePoller`、`watchdogTimer`、`poller` 之清理路徑，確認 `startRelayBatchScrape`、`startQuickModuleScrape`、`executeSinglePageScrape` 與 `GM_registerMenuCommand("🔓 清除卡住的批次任務")` 皆無定時器洩漏、跨分頁寫回競態（輪詢期嚴格唯讀 `cm_batch_task`）或未釋放之閉包執行鎖。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查檔首至檔尾之頂層語法、IIFE 邊界、DOM 掛載前初始化保護、以及 `GM_registerMenuCommand` 與 `try-catch` 救援入口無條件存活狀態（若與【壹】項 0 發現同一缺陷，僅於【壹】項記錄，不重複計入 FAIL 統計）。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：審查雙層救援策略與宿主環境能力邊界——確認於一般頁面 Context 無法直接存取 `GM_*` 時，救援指示皆明確附帶 `try { GM_getValue(...); } catch (e)` 雙層容錯警告與 DevTools Context 切換至 Tampermonkey 擴充套件沙盒之指引，且冷啟動 180 秒孤兒任務清理與選單解鎖命令不依賴已損毀之 DOM 面板節點。
+QA 必須在展開 TC 表格前，獨立完成以下五大底層排查。凡發現風險，附 4 要素記錄於【3.3.1】：
+* **0.1 【外部請求參數、Header 控制字元與轉義排查】**：
+  核查 `fetchFinMindDataset` 與 `getActiveFinMindToken` 是否對 Token 執行 `/[\r\n]+/g` 剝除及 `encodeURIComponent` 原樣透傳；核查 `postMopsFormHtml` 表單序列化與 `escapeHtml` DOM 插值消毒。
+* **0.2 【字串與正則邊界吞噬排查】**：
+  核查 `MOPS_WAF_REGEX`、`MOPS_YEARLY_LIMIT_REGEX`、`/^(?:產業類別|產業別|產業)\t/`、`/^(\d{4})\/Q([24])$/`、`parseMopsNumericCell`、`parseCmNumericCell` 與 `institutional-target` 目標價正則，確認無 `s` 旗標跨行萬用吞噬、無空交替分支與無裸露 `\s*` 黏合換行數字。
+* **0.3 【非同步串行排隊鎖、Promise 釋放與記憶體隔離排查】**：
+  核查 `enqueueMopsRequest` 的 `mopsQueueTail` 鏈在 `reject` 或 `wafBlocked` 時是否仍保持後續佇列暢通不卡死；核查 `startRelayBatchScrape` 之 `cancelPhase2` / `activePhase2Cancel` 在取消、逾時與選單解鎖時是否徹底釋放 `waitForPhase2`；核查 `marketMetaCache` 是否絕不寫入 `sessionStorage`。
+* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：
+  獨立複查 `initMainApp` 前置選單註冊順序、`try ... catch` 初始化包覆範圍、以及 Worker 分頁隔離邊界。遵守 QP-08🚀 舉證責任，JS 正則字面量 `\n`、`\t`、`\r` 屬合法轉義序列，嚴禁腦補為實體換行符虛構語法錯誤。
+* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：
+  核查主頁與救援選單命令（`"🔄 重置面板位置 (尋回 UI)"`、`"🔓 清除卡住的批次任務"`）於初始化失敗或跨 Context 條件下是否具備容錯降級能力，及跨環境救援手冊之雙 Context（頁面預設 vs Tampermonkey 沙盒）指令正確性。
 
 ---
 
 ### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
 
-1. **獨立單抓不機會性爬取同頁 DOM【By-Design】**：點擊 `#cm-btn-finmind-single` 或僅勾選 `finmind_supp` 執行獨立補件時，維持純背景 API 與 `runStandaloneFinMindValidation` 單源自洽及品質診斷，不跨功能抓取當前分頁殘留 DOM 表格；非 `/stock/{id}` 或 `00` 開頭 ETF 路徑由 `if (!match)` 與 `if (stockId.startsWith('00'))` 直接攔截提示。  
-   * *合法對稱面*：不依賴當前頁面頁籤種類而改變單抓行為，保證純背景 API 輸出確定性；代價為未勾選 CMoney 模組時僅提供單源會計自洽與 MOPS 品質警示，不提供跨源比對。  
-   * *不可豁免鐵律自查*：無衝突（不影響 Zero-Meltdown 與目標情境資料完整性）。
-2. **有息負債合計雙源校驗 5% 閾值與金融業排除【By-Design】**：`runDualSourceValidation` 錨點 2 僅對非金融業 (`!isFinIndustry`) 比對 CMoney `r[7]..r[10]` 加總與 FinMind `totalInterestDebt`，容許 `<= 5%`（或 `absDiff <= 5`）微差，金融業（含金控、銀行、保險、`台中銀`）依業務口徑直接跳過並附註 `notes`。  
-   * *合法對稱面*：對製造業／一般產業攔截應付短期票券／商業本票漏計或口徑不一；對金融業避免存款／拆款負債引發假陽性警報。  
-   * *不可豁免鐵律自查*：無衝突。
-3. **有效季零資本支出補 `0` 與數值 `0`/`"-"` 共存邊界【By-Design】**：保留 `SCRIPT-FIX-01` 對有效連續季 (`ocfSingle !== null`) 缺失資本支出補 `capexSingle = 0` 以算出真實 `FCF`，同時保留 `fmtThousand(null)` 回傳 `"-"` 及 `pickRowNumericValue` 嚴格排除 `r.value === ""` 之規範；跳季缺報 (`ocfSingle === null`) 嚴格維持 `capexSingle = null` 輸出 `"-"`.  
-   * *合法對稱面*：既可為零資本支出之連續有效季計算 `FCF`，亦不會將缺報季或空白字串偽造為 `0`。  
-   * *不可豁免鐵律自查*：無衝突。
-4. **暫緩需求範圍外排除 (`OBS-P3-04` / `OBS-P3-05`) 與金融業三副表遮罩【By-Design】**：興櫃轉上市櫃首年 H2/Q4 容錯 (`OBS-P3-04`)、合約資產／投資性不動產 MOPS 探勘 (`OBS-P3-05`) 維持納入未來 Backlog；金融業於損益白箱副表 3 欄遮罩為 `"-"`，現流 ICF 與 5 年簡表 Capex/FCF 遮罩為 `"- (金融業不適用)"`；ETF 情境不顯示 `finmind_supp`。  
-   * *合法對稱面*：對非目標語系與非目標標的（ETF／金融業非金融科目）執行預期性過濾與口徑遮罩。  
-   * *不可豁免鐵律自查*：無衝突。
-5. **非目標軌道指標豁免【By-Design】**：`Profile-WebScript` 僅審查 Web/Userscript 生態指標（DOM、XHR/Fetch 攔截、TM `GM_*` API、CSP/Trusted Types）；Python（`sys.setrecursionlimit`、`utf-8-sig`）與 AHK（Win32 HWND、IME、`SetKeyDelay`）專屬特性不適用於本專案。  
-   * *合法對稱面*：本專案屬於 🌐 Track 1，跨軌指標非本腳本職責。  
-   * *不可豁免鐵律自查*：無衝突。
+> 🛑 **QP-04🚀 不可豁免鐵律與合法對稱面（對齊前綴【邊界 1】）**：  
+> ① 載入崩潰（Zero-Meltdown 違規）於任何環境恒不得列為 By-Design 豁免，救援入口存活為無條件底線。  
+> ② 目標情境之資料實質損壞（靜默丟失、輸出污染）恒為 P0 缺陷。  
+> ③ **合法對稱面**：非目標情境之預期性排除與跨軌道詞彙差異屬 By-Design。  
+> ④ 每一條目均已執行「不可豁免鐵律自查：無衝突」。
+
+1. **MOPS `4 紅 ＋ 2 黑` 開關無前端 UI 控制項**：`MOPS_CONFIG` 置於 `initMainApp` 頂端作為靜態排程與風控常數，刻意不於面板繪製對應核取方塊以維持介面精簡。（不可豁免鐵律自查：無衝突）
+2. **PDF 財報附註邊界**：`存出保證金（期末餘額）`、`預付設備款（期末餘額）`（於 `sb03` 均併入 `其他非流動資產`）、`受限制現金／質押資產明細`、`資本化利息精確金額` 及細分產品線營收拆分維持由財報 PDF 附註／AI 聯網補查，本腳本不跨站下載或解析 PDF。（不可豁免鐵律自查：無衝突）
+3. **MOPS WAF 單次範圍熔斷降級**：單次掃描任一 MOPS 請求命中 WAF 阻擋頁時，當次任務餘下排隊 MOPS 請求立即熔斷快放（不重試），於表頭輸出 `🚫 【MOPS WAF 警示】`，不影響 FinMind Core 5 與 CMoney 主體資料。（不可豁免鐵律自查：無衝突）
+4. **Worker 分頁選單與介面隔離**：依紅線 5，僅非 `CMScrapeWorker` 主視窗註冊選單命令；Worker 分頁禁止註冊選單、建置面板或觸發自動路由。（不可豁免鐵律自查：無衝突）
+5. **興櫃轉板缺雙源奇數季略過比對**：當偶數季（`Q2`/`Q4`）遇 FinMind 與 CMoney 雙方同時缺乏前一個奇數季（`Q1`/`Q3`）時，因無法進行雙期相加驗證，強制略過該季數值警報且不計入 `passedItems`（改列 `notes` 說明）。（不可豁免鐵律自查：無衝突）
+6. **ETF 情境與金融業遮罩隔離**：ETF 標的（`00*` 或 `catId === 2`）排除 FinMind 補件；金融業（依市場 OpenAPI、`FINANCIAL_INDUSTRY_REGEX` 匹配「產業／產業別／產業類別」或 `isFinancialFormat` 判定）維持遮罩流動比率、速動比率、有息負債、單季／5 年 Capex・FCF、ICF、`sb04` 摘要、`sb05` 投資明細與 `sb03` 流動資產／負債合計。（不可豁免鐵律自查：無衝突）
+7. **既有核心邊界繼承**：維持 `institutional-target` 未覆蓋報告豁免、14 欄資負主表與 11 欄資負副表結構、Core 5 `[HARD_DEPENDENCY]` 與 `TaiwanStockDividendResult` `[SOFT_DEGRADATION]`、`marketMetaCache` 記憶體隔離及 `getGoogleSheetsCsvUrl` 原樣回傳 (`OFF-03`)。（不可豁免鐵律自查：無衝突）
 
 ---
 
@@ -132,198 +139,213 @@ QA 必須在展開 TC 表格前，獨立完成以下五大底層排查，並將�
 
 #### 🌟 維度一：新功能驗收 (TC-NEW-xx)
 
-* **TC-NEW-01：獨立補件「單源自洽與品質檢驗」邏輯與靜音消除驗證**
-  * **測試情境**：驗證獨立點擊 `#cm-btn-finmind-single` 或於批次回勾僅選 `finmind_supp` 時，徹底取代舊版「已略過」單行靜音，正確執行空表檢查與最新季資負會計恆等式自洽檢查。
-  * **操作步驟 / 推演條件**：
-    1. 檢查 `runStandaloneFinMindValidation` 實作：輸入 (a) `finStatements` 與 `dividend` 為空陣列之模擬物件；(b) 最新季資負表 `totalAssets = 100000`、`totalLiab = 40000`、`totalEquity = 50000`（差額 `10000 > 1%`）之模擬物件；(c) 會計恆等式成立（差額 `<= Math.max(5, totalAssets * 0.01)`）且無任何品質警示之健康物件；(d) 會計恆等式成立但含 `(現流補位)` 或 MOPS 降級之物件。
-    2. 檢查 `#74 startRelayBatchScrape` 獨立分支與 `#80 createUI` 中 `#cm-btn-finmind-single` 事件處理器是否統一呼叫 `runStandaloneFinMindValidation` 並將 `standaloneVal.lines` 傳入 `formatFinMindSection`。
-  * **預期結果**：
-    - 不再輸出單調 `"ℹ️ 【雙源自動校驗】：已略過（本次僅執行 FinMind 獨立補件，未勾選 CMoney 對照模組）"`。
-    - 情境 (a) 輸出 `🚨 【單源數據缺漏】：FinMind 核心表單回傳為空（損益表、股利政策），請人工核查！` 且首行轉為 `🚨 【單源自洽與品質檢驗】...`。
-    - 情境 (b) 輸出 `🚨 【單源自洽異常】：<qKey> 總資產 (100,000) ≠ 總負債 + 總權益 (90,000)，請人工核查！` 且首行轉為 `🚨 【單源自洽與品質檢驗】...`。
-    - 情境 (c) 首行輸出 `🛡️ 【單源自洽與品質檢驗】：PASS（未勾選 CMoney 模組，已完成 FinMind 單源自洽與 MOPS 端點完整性檢查）`。
-    - 情境 (d) 首行輸出 `⚠️ 【單源自洽與品質檢驗】：核心表單會計自洽 PASS，但偵測到補位、勾稽或 MOPS 端點降級項目（未勾選 CMoney 模組，無跨源比對）`。
-  * **代碼 AST 語意錨點**：`runStandaloneFinMindValidation` 函式體、`startRelayBatchScrape` 內 緊鄰 `if (cmoneyModules.length === 0 && finmindChecked)` 處、`createUI` 內 緊鄰 `fmSingleBtn.onclick` 處。
+1. **`TC-NEW-01`：版本三方一致性與 `MOPS_CONFIG` 組態定錨**
+   * **測試情境**：驗證腳本元數據、快取版本與面板標題升版，及 `MOPS_CONFIG` 預設開關完整定義。
+   * **操作步驟**：靜態檢視檔首 Metadata 區、`initMainApp` 頂端常數區與 `createUI` 面板標題模板；於頁面載入後檢查 `sessionStorage` 快取鍵 `cm_fm_cache_*` 之 `cacheVer` 欄位。
+   * **預期結果**：`@version`、`FM_CACHE_VERSION` 與面板標題皆為 `3.10.3`；`MOPS_CONFIG` 具 `THROTTLE_MS: 1800`、`RETRY_ON_5XX: true`、`RETRY_DELAY_MS: 2000` 及 7 項 `FLAGS` 全為 `true`；舊版 `3.10.2` 快取自動失效不命中。
+   * **代碼 AST 語意錨點推演**：`initMainApp` 內緊鄰 `const MOPS_CONFIG =` 及 `const FM_CACHE_VERSION = '3.10.3'` 處、`createUI` 內緊鄰 `<span>數據助手 v3.10.3</span>` 處。
 
-* **TC-NEW-02：全域表頭三大品質警示彙整與金融業防誤觸發驗證**
-  * **測試情境**：驗證 `collectFinMindQualityWarnings` 與 `formatFinMindSection` 於單抓與雙引擎批次模式下，皆能於報告書表頭彙整三大品質警示，且金融業不會誤觸發利息費用補位警報。
-  * **操作步驟 / 推演條件**：
-    1. 檢查 `fetchAllFinMindData` 組裝 `mopsStatus` 物件之邏輯，確認 5 個布林旗標計算精確。
-    2. 構造測試情境：
-       - 一般產業近 5 季損益表缺 `interestExpense` 且 `cashFlow.quarters` 對應季度具 `interestExpense`；
-       - 金融業 (`isFinancialIndustry: true`) 相同條件；
-       - `cashFlow.cffCheckWarning = "ℹ️ 2026/Q1 籌資現金流勾稽差額 12,345 仟元（可能含庫藏股或其他籌資項目）"`；
-       - `q0.mopsSupplemented === false` 或 `bsMeta.leaseLiabTotal === null` 或 `mopsStatus.cfRequestFailed === true`；
-       - `majorEvents.mopsTimedOutAll === true`。
-  * **預期結果**：
-    - 一般產業損益補位時表頭緊接 `validationLines` 後輸出：`⚠️ 【數據品質警示】：損益表財務成本實值缺漏，已由現流表單季支付利息補位（不含資本化利息）。`；金融業則不輸出此警示。
-    - `cffCheckWarning` 經正則 `/^(?:ℹ️|⚠️)[^\S\r\n]*/` 剝除前導圖標後，表頭輸出 `⚠️ 【籌資勾稽提醒】：2026/Q1 籌資現金流勾稽差額 12,345 仟元（可能含庫藏股或其他籌資項目）`（不重複殘留 `ℹ️`）。
-    - MOPS 租賃／借償失敗時輸出 `⚠️ 【MOPS 端點降級】：租賃負債或單季借償細項未取得，維持估算口徑。`；重訊逾時時輸出 `⚠️ 【MOPS 重訊降級】：近3個月 MOPS 重訊端點逾時，本次略過歷史重訊。`。
-    - 獨立單抓模式下 `formatFinMindSection` 僅印出 1 遍上述品質警示，絕無重複輸出。
-  * **代碼 AST 語意錨點**：`fetchAllFinMindData` 內 緊鄰 `const mopsStatus =` 處、`collectFinMindQualityWarnings` 函式體、`formatFinMindSection` 內 緊鄰 `const headerQualityWarnings = collectFinMindQualityWarnings(fmData);` 處。
+2. **`TC-NEW-02`：MOPS 全域串行排隊器 (`1800ms` 節流) 與 5xx/逾時單次重試**
+   * **測試情境**：驗證所有 MOPS POST 請求皆經單一串行排隊器調度，且遇到 HTTP 502/500/逾時/空白回應時重試至多 1 次。
+   * **操作步驟**：白箱推演 `fetchAllFinMindData` 與 `fetchRecentMajorEvents` 中所有 `ajax_t164sb05`、`ajax_t164sb03`、`ajax_t164sb04`、`ajax_t05st01` 呼叫路徑；模擬首次 `postMopsFormHtml` 回傳 `{ ok: false, status: 502 }` 後第二次回傳 `{ ok: true, status: 200 }`。
+   * **預期結果**：全碼對 MOPS 端點 `0` 處使用 `Promise.all` 並發，全數經過 `enqueueMopsRequest` 串接 `mopsQueueTail`；兩發之間保證間隔 `>= 1800ms`；非 WAF 型 5xx 延遲 `2000ms` 後重試 1 次即止，並附帶 `Referer: https://mopsov.twse.com.tw/mops/web/t164sb04` 與 UTF-8 原生解碼（無 Big5 轉換）。
+   * **代碼 AST 語意錨點推演**：`enqueueMopsRequest` 內緊鄰 `const waitMs = MOPS_CONFIG.THROTTLE_MS` 與 `if (shouldRetry)` 處、`postMopsFormHtml` 內 `headers` 物件處。
 
-* **TC-NEW-03：雙源校驗擴充「有息負債合計」比對錨點驗證**
-  * **測試情境**：驗證 `runDualSourceValidation` 錨點 2 正確讀取 CMoney 資負表 13 欄中第 8～11 欄（0-based `r[7]..r[10]`）加總並比對 FinMind `totalInterestDebt`。
-  * **操作步驟 / 推演條件**：
-    1. 對照 `MODULE_REGISTRY['balance-sheet'].domParserFn` 之 13 欄表頭順序，驗證 `r[7]`、`r[8]`、`r[9]`、`r[10]` 是否精確對應 `短期借款`、`應付短期票券`、`一年內到期長期負債`、`長期負債`。
-    2. 推演以下 5 組輸入對：
-       - (a) CMoney 缺計應付短期票券（CM 4 欄合計 `1,000,000`，FM `totalInterestDebt = 1,798,000`，相對差異 `44.38% > 5%`）；
-       - (b) 微小分類/進位差（CM `100,000` vs FM `103,000`，相對差異 `2.91% <= 5%`）；
-       - (c) 一有值一缺值（CM `500,000` vs FM `null`，或 CM `null` vs FM `500,000`）；
-       - (d) 正負號相反；
-       - (e) 金融業標的 (`isFinancialIndustry: true`)。
-  * **預期結果**：
-    - (a) 觸發 `🚨` 警報，包含 `[資負 <targetQ>] 有息負債合計：CMoney = 1,000,000 vs FinMind = 1,798,000（差異 > 5%（44.38%），疑似漏計應付短期票券或口徑不一）`，`hasAnomalies = true` 且抑制 `🛡️ PASS`。
-    - (b) 不觸發警報，通過校驗。
-    - (c) 觸發 `🚨` 警報（reason 含 `一有值一缺值，疑似漏計應付短期票券或口徑不一`）。
-    - (d) 觸發 `🚨` 警報（reason 為 `正負號相反`）。
-    - (e) 跳過有息負債合計比對，於 `notes` 加入 `"金融業略過有息負債合計口徑比對"`，絕不誤報 `🚨`。
-  * **代碼 AST 語意錨點**：`runDualSourceValidation` 內 緊鄰 `// 錨點 2：資產負債表 (balance-sheet)` 之 `debtParts` 及 `field: "有息負債合計"` 區段、`MODULE_REGISTRY['balance-sheet'].domParserFn` 內 緊鄰 `res.push("日期\t現金及約當現金` 處。
+3. **`TC-NEW-03`：WAF 阻擋偵測暨 `runScope` 同任務排隊請求即時快放熔斷**
+   * **測試情境**：驗證 MOPS 回應含安全性阻擋字串時禁止重試，並立即解決後續同 `runScope` 排隊請求。
+   * **操作步驟**：模擬 `enqueueMopsRequest` 第 1 發（無論 HTTP 200 或非 200）回傳文字包含 `"因為安全性考量"` 或 `"FOR SECURITY REASONS"`，後方佇列尚有 2 個同 `runScope` 請求待執行。
+   * **預期結果**：第 1 發命中 `MOPS_WAF_REGEX` 後立即標記 `runScope.wafBlocked = true` 並回傳 `{ ok: false, wafBlocked: true }`，不進入 `shouldRetry`；後續 2 個排隊請求進入 `task` 時立即由 `if (runScope && runScope.wafBlocked)` 短路回傳 `{ ok: false, wafBlocked: true }`，不等待 `1800ms`、不發送 HTTP、0 pending Promise 懸掛；表頭輸出 `🚫 【MOPS WAF 警示】`。
+   * **代碼 AST 語意錨點推演**：`enqueueMopsRequest` 內緊鄰 `if (res.html && MOPS_WAF_REGEX.test(res.html))` 處、`collectFinMindQualityWarnings` 內緊鄰 `if (mStatus && mStatus.wafBlocked)` 處。
 
-* **TC-NEW-04：區隔財報數值 `0` 與上游未收錄 `null` (`"-"`) 及符號附註驗證**
-  * **測試情境**：驗證系統能防止空字串隱性轉 `0`、忠實區分 API 回傳 `0` 與無該鍵之 `null`，並於資負表與現流表末尾附註說明。
-  * **操作步驟 / 推演條件**：
-    1. 檢視 `pickRowNumericValue`、`normalizeBalanceSheet` (`clRows`) 與 `normalizeCashFlow` (`debtRows`) 對 `r.value === ""`、`r.value === 0`、`r.value === null` 與缺失鍵之處理。
-    2. 檢視 `toThousandVal` 與 `fmtThousand` 轉換鏈。
-    3. 檢視 `formatFinMindSection` 資負表與現流表區塊尾端輸出語句。
-  * **預期結果**：
-    - `r.value === ""` 被安全忽略並回傳 `null` ➔ 輸出 `"-"`；`r.value === 0` 通過 `r.value !== ""` 驗證回傳 `0` ➔ 經 `toThousandVal` 與 `fmtThousand` 輸出 `"0"`。
-    - 資負表區段尾端（緊接白箱補充細項附註後）及現流表區段尾端（緊接 ICF 白箱檢核後）均輸出：`ℹ️ 符號說明："0" 代表財報列報為零；"-" 代表該端點未單獨收錄或無資料。`。
-  * **代碼 AST 語意錨點**：`pickRowNumericValue` 函式體、`formatFinMindSection` 內 緊鄰 `ℹ️ 符號說明：` 兩處。
+4. **`TC-NEW-04`：`t05st01` 方案 B 整年查詢、巢狀防重與上限警語自動退回逐月**
+   * **測試情境**：驗證重訊查詢在 4～12 月僅打當年 1 發、1～3 月跨年打 2 發，遇上限警語或非 WAF 失敗自動退回逐月 4 發，且不重複解析巢狀表格。
+   * **操作步驟**：推演 `fetchRecentMajorEvents` 在 CST 12 月、CST 2 月（`cutoffDate` 跨入前一年）、HTML 出現 `"筆數過多"` 與 `MAJOR_EVENTS_YEARLY: false` 四種情境；推演 `parseMopsMajorEventsHtml` 遇到含內層 `<table>` 之外層 `<tr>`。
+   * **預期結果**：12 月發 1 發 (`month: ''`)、2 月發 2 發串行；命中 `MOPS_YEARLY_LIMIT_REGEX` 或非 WAF 失敗時自動走 `[0, -1, -2, -3]` 逐月串行補抓；外層包覆 `<table>` 之 `<tr>` 被 `if (tr.querySelector('table')) return;` 跳過不產生重複筆數。
+   * **代碼 AST 語意錨點推演**：`fetchRecentMajorEvents` 內緊鄰 `if (MOPS_CONFIG.FLAGS.MAJOR_EVENTS_YEARLY)` 與 `const needMonthlyFallback` 處、`parseMopsMajorEventsHtml` 內緊鄰 `if (tr.querySelector('table')) return;` 處。
 
-* **TC-NEW-05：版本常數、快取版本淘汰與 UI 標題更新驗證**
-  * **測試情境**：驗證版號升級一致性與舊版 `sessionStorage` 快取淘汰能力。
-  * **操作步驟 / 推演條件**：比對 Header `@version`、`FM_CACHE_VERSION`、`getFinMindCache` 比對條件及 `createUI` 面板標題。
-  * **預期結果**：三處版號皆為 `3.10.2`；舊版 `v3.10.1` 快取因 `parsed.cacheVer !== '3.10.2'` 自動失效重抓並寫入 `mopsStatus`。
-  * **代碼 AST 語意錨點**：檔首 `@version`、`initMainApp` 內 緊鄰 `FM_CACHE_VERSION =` 處、`getFinMindCache` 函式體、`createUI` 內 緊鄰 `<span>數據助手` 處。
+5. **`TC-NEW-05`：雙引擎兩段式錯峰排程與 `25000ms` Phase 2 計時門禁**
+   * **測試情境**：驗證雙引擎批次模式下執行順序為 `Phase 1 (3發) ➔ CMoney Worker 多頁 ➔ Phase 2 (3～4發)`，且不再被舊 `15000ms` 門檻掐斷。
+   * **操作步驟**：推演 `startRelayBatchScrape` 同時勾選 CMoney 17 頁模組與 `finmind_supp` 時之時間線（設 CMoney Worker 耗時 20 秒後完賽）；同時推演單抓獨立模式 (`#cm-btn-finmind-single` 與 `cmoneyModules.length === 0`)。
+   * **預期結果**：`t=0` 僅啟動 FinMind 與 OpenAPI（0 MOPS 併發）；Phase 1 完畢後掛起於 `waitForPhase2`；Worker 完賽進入判定順位 4 時設定 `fmState.phase2Triggered = true`、`fmState.phase2StartedAt = Date.now()` 並喚醒 `triggerPhase2(true)`，以 `Date.now() - fmState.phase2StartedAt < 25000` 從容等待 Phase 2 完成；獨立單抓模式則不阻塞直接依序走 Phase 1 ➔ Phase 2 並更新 `#cm-status-bar` 階段提示。
+   * **代碼 AST 語意錨點推演**：`fetchAllFinMindData` 內緊鄰 `if (typeof options.waitForPhase2 === 'function')` 處、`startRelayBatchScrape` 內判定順位 4 緊鄰 `Date.now() - fmState.phase2StartedAt < 25000` 處。
 
-* **TC-NEW-06：換行存活性驗證 (Newline Vitality Verification)**
-  * **測試情境**：驗證多段落真實財報文字與新增 `cffCheckWarning` 清洗前後之換行與定界符結構完整存活。
-  * **操作步驟 / 推演條件**：
-    1. 以多季多段結構之模擬 `fmData`（含 5 年簡表、8 季損益、5 季損益白箱、8 季資負、5 季資負白箱、8 季現流、5 季 ICF 白箱、股利、減資、重訊）執行 `formatFinMindSection` 與 `collectFinMindQualityWarnings`（含帶前導 `ℹ️ ` 之 `cffCheckWarning`）。
-    2. 統計輸出陣列 `.join('\n')` 之總行數、LF (`\n`) 數量及 `\t` 欄寬一致性。
-  * **預期結果**：`collectFinMindQualityWarnings` 僅剝除開頭圖標與水平空白，零破壞任何 `\n` 換行符；`formatFinMindSection` 輸出總行數與各區段表格 `\t` / `\n` 結構 100% 完整存活，無任何壓扁單行現象。
-  * **代碼 AST 語意錨點**：`collectFinMindQualityWarnings` 內 緊鄰 `cffCheckWarning.replace` 處、`formatFinMindSection` 全函式輸出陣列組裝邏輯。
+6. **`TC-NEW-06`：`sb04` (`parseMopsIncomeCostHtml`) 解析、LTM 計算與實測摘要／回填**
+   * **測試情境**：驗證 `sb04` 展平多欄 `thead` 定位金額欄，抽取財務成本淨額、利息收入與基本／稀釋 EPS（含空白標題列向下取子列），並精算 LTM 與回填 `q0`。
+   * **操作步驟**：推演 Q3（4 期欄：`curSingle`、`prevSingle`、`curYtd`、`prevYtd`）與 Q4（2 期欄：`curAnnual`、`prevAnnual`）及 Q1（2 期欄）表格結構，以及「`稀釋每股盈餘`」空白標題列後接「`稀釋每股盈餘合計`」之實際 MOPS HTML。
+   * **預期結果**：非 Q4 透過 `curYtd + prevFullYear - prevYtd` 精算 LTM 並於摘要列顯示計算口徑說明；Q4 直接取 `curAnnual` 且免顯示括號拆算說明；`epsMode` 狀態機正確捕獲稀釋 EPS；當 `!isFin` 且 FinMind `q0.interestExpense === null` 時於 `[MOPS 損益表白箱補充細項]` 優先回填 `${fmtThousand(curSingle)}(MOPS損益實測)`。
+   * **代碼 AST 語意錨點推演**：`parseMopsIncomeCostHtml` 內緊鄰 `let epsMode = null;` 處、`fetchAllFinMindData` 內緊鄰 `let mopsIncomeSummary = null;` 處、`formatFinMindSection` 內緊鄰 `(MOPS損益實測)` 處。
+
+7. **`TC-NEW-07`：FinMind 現流補抽 `PayTheInterest` 與 `AmortizationExpense`**
+   * **測試情境**：驗證零額外請求自 FinMind `TaiwanStockCashFlowsStatement` 提取實付利息與攤銷費用並彙算近 4 季 LTM。
+   * **操作步驟**：推演 `normalizeCashFlow` 輸入含 `PayTheInterest`（YTD 負值或正值）與 `AmortizationExpense` 之多季數據（含跳季缺期案例）。
+   * **預期結果**：透過 `calcDelta(..., true)` 連續性守衛拆算單季值，對 `interestPaid` 取 `Math.abs` 確保非負金額；近 4 季加總寫入 `ltm.ltmInterestPaid` 與 `ltm.ltmAmortization`；跳季不連續維持 `null`；非金融業於現流彙總列完整輸出。
+   * **代碼 AST 語意錨點推演**：`normalizeCashFlow` 內緊鄰 `payInterestYtd:` 與 `const ltmInterestPaid = sumField('interestPaid')` 處。
+
+8. **`TC-NEW-08`：`mopsStatus` 四態消費與假警報自動解除**
+   * **測試情境**：驗證取得 `sb04` LTM 財務成本實值時表頭不應出現「損益表財務成本實值缺漏」假警報；當 `sb04` 或 `sb03`/`sb05` 失敗時輸出精確降級告警。
+   * **操作步驟**：分別模擬 (a) `!isFin` 且 `mopsIncomeSummary.ltmFinanceCost` 有值但早期 Q1～Q4 用現流補位；(b) `IS_LATEST_Q` 請求失敗 (`isRequestFailed: true`)；(c) `sb03` 成功且無租賃負債列 (`bsRequestFailed: false, leaseLiabTotal: null`)。
+   * **預期結果**：(a) 不觸發「財務成本實值缺漏」假警報；(b) 觸發 `⚠️ 【MOPS 損益端點降級】`；(c) `mStatus` 存在且雙旗標皆為 `false` 時，無租賃負債列之公司不再誤報 `⚠️ 【MOPS 端點降級】`。
+   * **代碼 AST 語意錨點推演**：`collectFinMindQualityWarnings` 內緊鄰 `const mStatus = fmData.mopsStatus || null;` 處。
+
+9. **`TC-NEW-09`：`sb03` (`parseMopsBalanceSheetHtml`) 與 `sb05` (`parseMopsCashFlowHtml`) 零成本順抽與嚴格 `colYoY` 對齊**
+   * **測試情境**：驗證複用既有 `sb03`/`sb05` 請求抽出流動資產／負債合計、PPE、投資性不動產、合約資產（流動／非流動）、其他應付款及未裁剪投資／押金明細，且 `colYoY` 不誤抓上年 12/31 欄。
+   * **操作步驟**：輸入 MOPS `sb03` 3 期表頭（`114年09月30日`, `113年12月31日`, `113年09月30日`）及缺 `113年09月30日` 之 2 期表頭；輸入 `sb05` 含 `預付設備款增加`、`處分不動產、廠房及設備`、`取得無形資產`、`存出保證金增加`/`減少` 之 HTML。
+   * **預期結果**：3 期表頭準確匹配 `113年09月30日`（跳過 `113年12月31日`）；2 期缺去年同季時 `colYoY = -1` 輸出 `"-"`；14 欄資負主表與 11 欄資負副表原樣不動，下方新增 `[MOPS 資負主表實測補件]` 與 `[MOPS sb05 未裁剪投資與押金明細]` 及 PDF 邊界說明附註。
+   * **代碼 AST 語意錨點推演**：`parseMopsBalanceSheetHtml` 內緊鄰 `const colYoY =` 處、`formatFinMindSection` 內緊鄰 `[MOPS 資負主表實測補件` 與 `[MOPS sb05 未裁剪投資與押金明細` 處。
+
+10. **`TC-NEW-10`：`5212` 等軟體股金融業誤判修復**
+    * **測試情境**：驗證公司「經營項目」含「金融」「銀行」字樣（如凌網 `5212`）但「產業類別」為資訊服務業時，不再誤觸發金融業遮罩。
+    * **操作步驟**：模擬 CMoney `.profile__item` 含「產業：資訊服務業」「細產業別：系統整合」「經營項目：金融資訊系統、銀行網路系統」，分別測試單頁 `financial-ratio` 與雙引擎批次 `startRelayBatchScrape`。
+    * **預期結果**：`financial-ratio` 解析器僅比對 `title === '產業' || title === '產業別'`；批次僅比對 `/^(?:產業類別|產業別|產業)\t/` 第 2 欄；兩者皆判定 `isFinIndustry = false`，流動比率與速動比率正常輸出原始數值。
+    * **代碼 AST 語意錨點推演**：`MODULE_REGISTRY['financial-ratio'].domParserFn` 內緊鄰 `if (title !== '產業' && title !== '產業別') return "";` 處、`startRelayBatchScrape` 內緊鄰 `profileIndustryLineVal` 處。
+
+11. **`TC-NEW-11`：`HF-3103-06` 興櫃轉板首年偶數季 `H2/H1` 三態對齊與略過分流**
+    * **測試情境**：驗證 `runDualSourceValidation` 錨點 1（損益表）與錨點 3（現流 OCF）對偶數季缺奇數季的三態處置，且錨點 3 絕不比對自由現金流。
+    * **操作步驟**：分別輸入 (a) FinMind 缺 `Q3`、`cmMap` 具備 `Q3+Q4` 且加總與 FinMind `Q4` 誤差 `<= 2%`；(b) FinMind 與 CMoney 雙雙缺 `2025/Q3`（如 `6898`）；(c) 雙期加總誤差 `> 2%` 且 `> 5` 仟元。
+    * **預期結果**：(a) 略過 `checkField`，納入 `verifiedQuarters` 並記錄對齊 `notes`；(b) 略過 `checkField`（無 `🚨` 警報），**不納入** `verifiedQuarters`（避免 `passedItems` 誤宣稱 `< 2%` 一致），並寫入 `興櫃轉板期別口徑不一致...無法比對已略過`；(c) 正常觸發 `checkField` 警報。
+    * **代碼 AST 語意錨點推演**：`runDualSourceValidation` 內錨點 1 與錨點 3 緊鄰 `const verifiedQuarters = [];` 與 `const evenMatch = targetQ.match(/^(\d{4})\/Q([24])$/);` 處。
 
 ---
 
 #### 🔄 維度二：關鍵防禦機制實體存活審查 (AST Defense Invariant Audit) (TC-REG-xx)
 
-* **TC-REG-01：`v3.10.1` 三張白箱副表、`HF-3101-BS-01` 邊界與面額解析存活**
-  * **驗證目標**：確認 `parseParValueInfo`、損益白箱 4 欄（含 `'TAX'` 與 `(現流補位)`）、資負白箱 11 欄（非流動科目無 `nameExcludes: ['流動']`、主表 `otherReceivable` 不含 `OtherCurrentFinancialAssets`、主表 `amortizedRaw` 無無保護二次 fallback）與現流 ICF 白箱 4 欄 100% 存活。
-  * **代碼 AST 語意錨點**：`parseParValueInfo`、`normalizeFinStatements`、`normalizeBalanceSheet`、`normalizeCashFlow`、`formatFinMindSection` 相關區段。
+1. **`TC-REG-01`：`R2-OBS-02` 救援選單前置與全量初始化異常隔離（暨紅線 5 Worker 隔離）**
+   * **操作步驟**：靜態追蹤 `initMainApp` 控制流，模擬 `GM_getValue("cm_scrape_categories")` 回傳擲出異常或異常格式物件時之啟動路徑，以及 `window.name === 'CMScrapeWorker'` 時之執行路徑。
+   * **預期結果**：主視窗在任何 Storage 讀取之前已完成兩項 `GM_registerMenuCommand` 註冊且選單回呼執行零未捕獲錯誤；Worker 分頁永遠不註冊選單、不建置 UI、不呼叫 `applyAutoRoute`。
+   * **代碼 AST 語意錨點推演**：`initMainApp` 內 `if (window.name !== 'CMScrapeWorker')` 選單註冊區與 `try { const rawPanelPos` 初始化區塊處。
 
-* **TC-REG-02：資負 14 欄主表結構、CMoney 13 欄及 600ms 輪切與 `flattenTableGrid` 存活**
-  * **驗證目標**：確認 FinMind 資負主表維持 14 欄、CMoney `balance-sheet` 維持 13 欄與 `資產 ➔ 負債 ➔ 股東權益 ➔ 資產` 各 `600ms` 輪切與 `長期負債` `!t.includes("一年內")` 排除；`flattenTableGrid` 維持 `maxBodyLen` 裁切寬度。
-  * **代碼 AST 語意錨點**：`flattenTableGrid`、`MODULE_REGISTRY['balance-sheet'].domParserFn`、`formatFinMindSection` 資負 14 欄輸出。
+2. **`TC-REG-02`：`O-R2-01` & `OFF-04` 目標價正則保留與 HTML 實體安全解碼**
+   * **操作步驟**：檢視 `MODULE_REGISTRY['institutional-target'].domParserFn` 內 `minMatch` 格式化運算式、目標價區塊匹配正則與總評 HTML 實體解碼順序。
+   * **預期結果**：`minMatch` 已消除冗餘三元變為 `${minMatch[1]}`；`[\s\n\r]*` 目標價正則維持不動 (`OFF-04`)；總評先剝標籤再解碼且 `&amp;` 置於最後。
+   * **代碼 AST 語意錨點推演**：`MODULE_REGISTRY['institutional-target'].domParserFn` 內緊鄰 `if (minMatch)` 處。
 
-* **TC-REG-03：現流季報/半年報首期分流、跳季連續性守衛與 `SCRIPT-FIX-01`~`10` 存活**
-  * **驗證目標**：確認 `hasQuarterlyHistory`、`isContinuousPrev = prev !== null && (curQ - prevQ === 1)`、`ocfSingle !== null && capexSingle === null` 補 `0`、`TaiwanStockDividendResult` 5 日除重軟降級、`cff > 0` 假警報抑制、庫藏股扣除流通股數、雙市場掛牌日回溯與部門營收 Q4 勾稽 100% 存活。
-  * **代碼 AST 語意錨點**：`normalizeCashFlow`、`normalizeDividend`、`fetchCompanyMarketMeta`、`fetchAllFinMindData`、`MODULE_REGISTRY['revenue-source'].domParserFn`。
+3. **`TC-REG-03`：`OFF-03` CSV URL 原樣回傳與 `OFF-05` `cffCheckWarning` 保留**
+   * **操作步驟**：傳入非 Google Sheets URL（如 `https://example.com/list.csv`）至 `getGoogleSheetsCsvUrl`；模擬具 10% 以上籌資差額之季度執行 `formatFinMindSection`。
+   * **預期結果**：`getGoogleSheetsCsvUrl` 原樣回傳輸入 `url` (`OFF-03`)；`formatFinMindSection` 於第 3 節現流區塊及表頭彙整警示均保留 `cffCheckWarning` (`OFF-05`)。
+   * **代碼 AST 語意錨點推演**：`getGoogleSheetsCsvUrl` 結尾 `return url;` 處與 `formatFinMindSection` 內緊鄰 `if (cf.cffCheckWarning)` 處。
 
-* **TC-REG-04：清洗正則安全性與 HTML 轉義消毒複掃**
-  * **驗證目標**：全檔案所有正則不得含 `.*`/`.*?` 與 `s` flag 共構、無裸 `\s*`/`\s+`、無空分支；`escapeHtml` 持續覆蓋 UI 輸入與 Worker 遮罩 `MODULE_REGISTRY[currentModKey].label`。
-  * **代碼 AST 語意錨點**：`escapeHtml`、`collectFinMindQualityWarnings`、`parseParValueInfo`、`MODULE_REGISTRY['institutional-target']`、`MODULE_REGISTRY['trading-fee']`。
+4. **`TC-REG-04`：紅線 4 (`break` 主表鎖定) 與資負 14 欄／11 欄結構不變性**
+   * **操作步驟**：檢視 `parseMopsCashFlowHtml`、`parseMopsBalanceSheetHtml`、`parseMopsIncomeCostHtml` 之多表迴圈與 `formatFinMindSection` 表頭字串。
+   * **預期結果**：三支 MOPS 解析器均鎖定首張有效主表後立即 `break` 且僅單格取讀；14 欄資負主表、11 欄資負副表（無全空投資性不動產／預付設備款欄）、12 欄現流表與 4 欄 ICF 表欄數與順序 100% 一致。
+   * **代碼 AST 語意錨點推演**：`parseMopsCashFlowHtml` / `parseMopsBalanceSheetHtml` / `parseMopsIncomeCostHtml` 內各自 `if (matched...) break;` 處。
 
-* **TC-REG-05：動態外觀樣式表權重級聯防呆 (CSS Specificity Guard) 與三檔字級相容驗證**
-  * **驗證目標**：檢查 `injectStyles()` 確認對 `#cm-main-panel` 之 `top`/`left`、`#acc-etf`/`#acc-finance`/`.cm-stock-only-cb` 之 `display`、`--cm-fs`/`--cm-hfs`、`centerW`/`drawerW`、`selectMaxW`、`.cm-conf-input` 之 `3.4em` 及按鈕態樣未施加 `!important` 鎖死；確認 `#cm-btn`、`.cm-profile-area`、`#cm-single-wrapper`、`#cm-panel-head`、`#cm-status-bar` 保留 `flex-shrink: 0 !important;`；在 `font_offset = 0 / 4 / 8` 三檔下無截斷或重疊。
-  * **代碼 AST 語意錨點**：`getDynamicUIParams`、`injectStyles`、`createUI`。
+5. **`TC-REG-05`：金融業全方位遮罩實體存活**
+   * **操作步驟**：以 `isFinIndustry = true`（如 `2881`）推演 `financial-ratio`、`formatFinMindSection` 與 `runDualSourceValidation`。
+   * **預期結果**：`financial-ratio` 流動/速動比、`sb04` 摘要列、5 年簡表及現流單季／LTM Capex・FCF・實付利息、資負有息負債、資負補件流動資產/負債合計、ICF 4 欄與 `sb05` 投資明細全部遮罩；`runDualSourceValidation` 略過金融業有息負債合計比對及損益營收／營益比對。
+   * **代碼 AST 語意錨點推演**：`formatFinMindSection` 內 `const maskFinBs` / `const maskFinCf` 及 `runDualSourceValidation` 錨點 2 緊鄰 `if (isFinIndustry)` 處。
 
-* **TC-REG-06：Userscript 雙層脫困驗證 (`QP-Track1-DualLayer-Rescue`)**
-  * **驗證目標**：驗證交接手冊／Console 救援 SOP 支援雙層 Context 執行（於 DevTools 預設 Context 偵測 `ReferenceError` 時輸出降級警告並引導切換至擴充套件沙盒 Context；於擴充套件沙盒 Context 執行 `GM_setValue` 優先寫入與快取清除），且選單命令 `"🔄 重置面板位置 (尋回 UI)"` 與 `"🔓 清除卡住的批次任務"` 於一般環境異常時可正常觸發脫困。
-  * **代碼 AST 語意錨點**：`initMainApp` 內 緊鄰 `GM_registerMenuCommand` 兩處與 `orphanTask` 清理處。
+6. **`TC-REG-06`：`CSS Specificity Guard` 動態樣式級聯與流式佈局防護**
+   * **操作步驟**：檢視 `injectStyles()` 全部 CSS 規則與 `font_offset = 0 / 4 / 8` 下寬高／字級計算公式。
+   * **預期結果**：全域樣式未對 `#cm-main-panel` 動態 `top`/`left`、動態顯隱 (`#acc-etf`、`#acc-finance`、`.cm-stock-only-cb`)、流式 `centerW = 480 + (off * 20)` 等動態屬性施加 `!important` 鎖死或高權重覆寫；`flex-shrink: 0 !important;` 維持保護 5 類按鈕與標題容器；高字級下 4 個 `#acc-tech` 控制項維持 `flex-wrap: nowrap` 不截斷。
+   * **代碼 AST 語意錨點推演**：`getDynamicUIParams` 與 `injectStyles` 內 `GM_addStyle` 區塊。
+
+7. **`TC-REG-07`：換行存活性與異常換行數字防黏合驗證 (Newline Vitality Verification)**
+   * **操作步驟**：對 `institutional-target` 總評輸入含多段 `<p>` 與 `<br>` 之樣本；對 `parseMopsNumericCell` 與 `parseCmNumericCell` 輸入 `"1\n2"` 異常換行文字；對 `trading-fee` 輸入多行費用文字。
+   * **預期結果**：總評保留預期段落換行數不壓扁單行；`"1\n2"` 於 `parseMopsNumericCell` 與 `parseCmNumericCell` 中因不剝除 `\n` 而回傳 `null` 不黏合為 `12`；`trading-fee` 透過 `sliceByAnchor` 精確切分無任何跨行 `.*` 吞噬。
+   * **代碼 AST 語意錨點推演**：`parseMopsNumericCell`、`parseCmNumericCell` 與 `MODULE_REGISTRY['institutional-target'].domParserFn` 內總評清洗處。
+
+8. **`TC-REG-08`：雙層環境救援可行性驗證設計 (`QP-Track1-DualLayer-Rescue`)**
+   * **操作步驟**：檢視腳本主視窗異常隔離選單與交接規範跨 Context 容錯檢測設計。
+   * **預期結果**：在頁面預設 Context 與 Tampermonkey 擴充套件沙盒 Context 下皆具明確可執行恢復路徑；沙盒內建選單可重設 `panel_pos`、`drawer_top` 及清除卡住任務並釋放 `activePhase2Cancel`。
+   * **代碼 AST 語意錨點推演**：`initMainApp` 內 `GM_registerMenuCommand` 兩項回呼區塊。
 
 ---
 
 #### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
-* **TC-RISK-01：雙引擎並行超時與 MOPS/FinMind 降級隔離**
-  * **推演驗證**：雙引擎模式下 FinMind 逾 `15000ms` 或發生格式化異常時，主分頁捕獲例外後輸出 `buildFinMindDegradedEndLine` 與降級提示，CMoney 主體彙整 100% 保留寫入剪貼簿；MOPS `ajax_t164sb05` 或 `ajax_t164sb03` 逾時時，`mopsStatus` 標記失敗並於表頭提示 `⚠️ 【MOPS 端點降級】`，不連坐中斷 FinMind 5 大核心表。
-  * **代碼 AST 語意錨點**：`startRelayBatchScrape` 內 緊鄰 `fmState` 與 `try { const validation =` 處、`fetchAllFinMindData` 內 `mopsStatus` 處。
+1. **`TC-RISK-01`：雙引擎錯峰等待期間 Worker 逾時／被取代／手動解鎖之 Promise 防懸掛**
+   * **操作步驟**：模擬 `fetchAllFinMindData` 已執行至 `await options.waitForPhase2()` 掛起時，觸發 (a) Worker 180 秒停滯逾時、(b) 新批次覆蓋 `taskId`、(c) 點擊 `"🔓 清除卡住的批次任務"`。
+   * **預期結果**：三條路徑均即時觸發 `cancelPhase2()` 將 `fmState.phase2Cancelled = true` 並呼叫 `triggerPhase2(false)`，使掛起之 `fetchAllFinMindData` Promise 立刻解決退出，絕不產生背景殘留或誤寫新任務狀態。
+   * **代碼 AST 語意錨點推演**：`startRelayBatchScrape` 內 `const cancelPhase2 =` 與 `activePhase2Cancel` 處。
 
-* **TC-RISK-02：跨分頁接力 Worker 防踩踏、30 秒 Watchdog 與 180 秒孤兒任務清理**
-  * **推演驗證**：確認 `startRelayBatchScrape` 與 `startQuickModuleScrape` 於 `batchMonitorTimer` 1000ms 輪詢期間嚴格唯讀 `cm_batch_task`（僅停滯逾 180 秒或完賽時寫回）；Worker `watchdogTimer` 維持 `30000ms` 且末模組設 `active = false` 後單次原子寫回關閉；冷啟動自動清除無 `startedAt` 或逾 180 秒之孤兒 `cm_batch_task`。
-  * **代碼 AST 語意錨點**：`startRelayBatchScrape`、`startQuickModuleScrape`、`checkAndExecuteWorkerTask`、`initMainApp` 內 `orphanTask` 處。
+2. **`TC-RISK-02`：純輕資產公司無租賃負債列時之 `leaseLiabTotal` 與表頭告警**
+   * **操作步驟**：輸入成功回傳且含 `流動負債合計` 但全表無 `租賃負債` 字樣之 `sb03` HTML。
+   * **預期結果**：`parseMopsBalanceSheetHtml` 回傳 `{ ok: true, leaseLiabTotal: null, detail: {...} }`（不誤設 `0`）；因 `mStatus.bsRequestFailed === false`，`collectFinMindQualityWarnings` 不會誤報「MOPS 端點降級」。
+   * **代碼 AST 語意錨點推演**：`parseMopsBalanceSheetHtml` 回傳處與 `collectFinMindQualityWarnings` 內 `if (mStatus ? ...)` 處。
 
-* **TC-RISK-03：失焦複製防禦與 `.cm-btn-pulse` 呼吸燈動效**
-  * **推演驗證**：獨立補件 (`#cm-btn-finmind-single` 與 `#74` 獨立分支)、快捷單抓與批次彙整結束時，皆經 `writeClipboardWithFocusGuard` 寫入 `GM_setClipboard` 與降級 `navigator.clipboard`；視窗未聚焦 (`!document.hasFocus()`) 時必為 `#cm-btn-recopy` 加入 `.cm-btn-pulse`，點擊 `#cm-btn-recopy` 後移除動效。
-  * **代碼 AST 語意錨點**：`writeClipboardWithFocusGuard`、`finishScrape`、`createUI` 內 `#cm-btn-recopy` 點擊事件。
+3. **`TC-RISK-03`：雙源快取隔離與配額安全 (`sessionStorage` vs `marketMetaCache`)**
+   * **操作步驟**：追蹤 `setFinMindCache` 與 `fetchMarketOpenApi` 之寫入對象與 `marketMetaInFlight` 釋放路徑。
+   * **預期結果**：`sessionStorage` 僅寫入單一個股規範化快取 (`cm_fm_cache_{stockId}`) 且附 `cacheVer: '3.10.3'`；全市場 OpenAPI 僅存於記憶體 `marketMetaCache` 且 `.finally()` 保證釋放併發鎖。
+   * **代碼 AST 語意錨點推演**：`setFinMindCache` 與 `fetchMarketOpenApi` 內 `.finally(() => { marketMetaInFlight.delete(cacheKey); })` 處。
 
-* **TC-RISK-04：高頻連點互斥鎖與按鈕解耦驗證**
-  * **推演驗證**：`#cm-btn-finmind-single` 使用專屬 `isFinMindSingleBtnRunning` + `activeStandaloneFmRunId`，不鎖死也不受批次或快捷單抓干擾；而 `isStandaloneFinMindRunning`、`isQuickKlineRunning` 與 `cm_batch_task.active` 相互互斥並同步禁用 `#cm-btn-batch-exec` 與三顆快捷 `[⚡單抓]` 鈕；異常/降級/超時任一路徑均確定釋放按鈕狀態。
-  * **代碼 AST 語意錨點**：`createUI` 內 `fmSingleBtn.onclick`、`startQuickModuleScrape`、`startRelayBatchScrape`、`updateVisibility`。
+4. **`TC-RISK-04`：MOPS 5xx 連續失敗與 WAF 混發時之最大等待上界驗證**
+   * **操作步驟**：模擬 Phase 2 之 3 發 MOPS 請求分別發生「連續 2 次 HTTP 502」與「第 1 次正常、第 2 次 WAF 阻擋」。
+   * **預期結果**：單筆 502 至多等待 `2000ms` 重試 1 次即結算失敗（`isRequestFailed = true`），絕不無限重試；第 2 次遇 WAF 後第 3 次即時快放不耗時，確保雙引擎批次不卡死於 Phase 2 `25000ms` 等待期內。
+   * **代碼 AST 語意錨點推演**：`enqueueMopsRequest` 內 `if (shouldRetry)` 單次重試區塊與 `runScope.wafBlocked` 檢查處。
 
 ---
 
 #### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (Static Mock Data-Flow Trace) (TC-DEBT-xx)
 
-* **TC-DEBT-01：舊版 `v3.10.1` 快取淘汰與 `mopsStatus` 缺失兜底推演**
-  * **推演條件**：模擬 `sessionStorage` 殘留 `cacheVer: '3.10.1'` 之快取物件，或模擬 `fmData.mopsStatus === undefined` 傳入 `collectFinMindQualityWarnings` 與 `formatFinMindSection`。
-  * **預期結果**：`getFinMindCache` 因版號不符拒絕命中舊快取；`collectFinMindQualityWarnings` 對缺失 `mopsStatus` 不拋出 `TypeError`，且透過 `q0` / `leaseLiabTotal` 條件安全運行。
-  * **代碼 AST 語意錨點**：`getFinMindCache`、`collectFinMindQualityWarnings`。
+1. **`TC-DEBT-01`：變數讀寫計數雙向核驗 (Zero Write-Only Audit)**
+   * **操作步驟**：靜態比對本版新增與既有一切物件屬性與模組級變數之寫入與讀取點。
+   * **預期結果**：`mopsStatus`（`cfRequestFailed`, `bsRequestFailed`, `isRequestFailed`, `wafBlocked`）、`mopsBsDetail`、`mopsCfInvestDetail`、`mopsIncomeSummary`、`MOPS_CONFIG` 全屬性與 `fmState` 錯峰旗標均具 100% 讀取消費者，無任何 Write-Only 殭屍變數。
+   * **代碼 AST 語意錨點推演**：`fetchAllFinMindData` 回傳 `datasets` 物件處與 `collectFinMindQualityWarnings` / `formatFinMindSection` 讀取處。
 
-* **TC-DEBT-02：極端殘缺持久化儲存與兩階段原子匯入推演**
-  * **推演條件**：模擬 `panel_pos = null`、`white_list = undefined`（`cm_div_whitelist = ["2330"]`）、`cm_scrape_categories = []`、`cm_hk_single = 123` 及 `applyJsonData({ categories: "invalid" }, true)`。
-  * **預期結果**：啟動分別兜底 `{ top: 150, left: 200 }`、`"2330"`、深拷貝 `DEFAULT_CATEGORIES` 覆寫自癒；`matchHotkey` 回傳 `false` 不拋錯；`applyJsonData` 於階段一預檢攔截並零寫入既有 Token 與設定。
-  * **代碼 AST 語意錨點**：`initMainApp` 啟動讀取區、`isValidCategoriesStructure`、`applyJsonData`、`setupHotkeySystem`。
+2. **`TC-DEBT-02`：殘缺或損毀 Storage 冷啟動自癒與選單存活推演**
+   * **操作步驟**：模擬 `GM_getValue("panel_pos")` 為 `null`、`cm_scrape_categories` 為 `[]` 或夾帶非法字元模組鍵 `"bad\"][x"`，乃至 `GM_getValue` 意外擲出例外。
+   * **預期結果**：座標兜底 `{ top: 150, left: 200 }`、分類自癒深拷貝 `DEFAULT_CATEGORIES`、非法模組鍵被 `MODULE_KEY_REGEX` 濾除；即使拋錯進入 `catch (initErr)`，兩項 `GM_registerMenuCommand` 選單仍已存活可執行。
+   * **代碼 AST 語意錨點推演**：`initMainApp` 內 `try { const rawPanelPos ... } catch (initErr)` 處。
 
-* **TC-DEBT-03：全量變數讀寫活性與 Write-Only 檢查**
-  * **推演條件**：掃描本版新增與既有一切變數及物件屬性（`mopsStatus` 5 屬性、`cmRow.debtTotal`、`hasWarnings`、`FM_CACHE_VERSION`、`cm_div_whitelist` 等）。
-  * **預期結果**：所有寫入之屬性與變數均具備明確讀取消費點，零 Write-Only 殭屍變數（註：於 `#74` 獨立分支結尾處 `if (sb && document.hasFocus()) sb.innerText = statusText; else if (sb && !document.hasFocus()) sb.innerText = statusText;` 雖屬重複條件分支但仍實質賦值 DOM，僅列入 P3 工單衛生觀察項，非 Write-Only 變數）。
-  * **代碼 AST 語意錨點**：`fetchAllFinMindData`、`collectFinMindQualityWarnings`、`runStandaloneFinMindValidation`、`runDualSourceValidation`、`startRelayBatchScrape`。
+3. **`TC-DEBT-03`：`MOPS_CONFIG.FLAGS` 全關閉與 FinMind 空表降級推演**
+   * **操作步驟**：將 `MOPS_CONFIG.FLAGS` 全設 `false` 並模擬 FinMind `finStatements`、`balanceSheet`、`cashFlow`、`dividend` 為空陣列執行單抓流程。
+   * **預期結果**：0 次 MOPS 請求發出、`mopsStatus` 四旗標皆為 `false`、`mopsBsDetail` / `mopsCfInvestDetail` / `mopsIncomeSummary` 皆為 `null`；`runStandaloneFinMindValidation` 準確輸出 `🚨 【單源數據缺漏】` 而不拋任何 `TypeError`。
+   * **代碼 AST 語意錨點推演**：`fetchAllFinMindData` 內條件請求開關與 `runStandaloneFinMindValidation` 內 `coreTables` 檢查處。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
 #### 3.1 測試環境與涵蓋範圍總覽
-* 顯式確認四項規格定錨：`目標版本號 = 3.10.2` ｜ `目標語系 = JavaScript (Tampermonkey Userscript)` ｜ `By-Design 豁免清單 = 見第 1 小節 5 項` ｜ `Profile = Profile-WebScript`。
-* 彙報 Phase 0（0.1 至 0.5 項）排查結果與四大維度總體覆蓋摘要。
+須包含規格四項定錨確認：`TARGET_VERSION = 3.10.3`、`TARGET_LANGUAGE = 繁體中文 (zh-TW)`、`By-Design 豁免清單 = 7 項`、`PROFILE = Profile-WebScript`。
 
 #### 3.2 四大維度逐項檢驗表格
-| 案例編號 | 檢驗項目與語意錨點 | 靜態推演 / 實證分析 | 四態終審標籤 (`[PASS]` / `[PASS (By-Design)]` / `[PASS (Retired)]` / `[FAIL]` / `[🟡 未決待處置]`) |
-| :--- | :--- | :--- | :--- |
-| `TC-NEW-01` ~ `TC-DEBT-03` | *(逐項全量展開，嚴禁省略或合併)* | *(對應邏輯驗證與邊界陳述)* | *(嚴禁使用 `[HOLD]`)* |
+🔒 **QP-03🚀 靜態/動態徹底拆分與四態閉環原則**：
+① 靜態白箱推演全數納入 3.2 表格並即時給予四態終審標籤（`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`）。
+② 動態實機依賴部分獨立移入下方 3.2.1 專區，以 `MV-xx` 編號追蹤。
+③ 遇越界、仲裁或補證未決項填註 `[🟡 未決待處置]` 並記錄原因，嚴禁填入假性通過或失敗標籤。
 
 #### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
+*(註：雖先前回報已提供修補前之 5 檔實測，但因已套用 `HF-3103-06` 修改 `runDualSourceValidation`，`6898` 複測與雙環境救援皆須列為本版實機核對待回填項目。)*
+
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | `2330` 獨立單抓表頭品質警示實測 | `#cm-btn-finmind-single` ➔ `runStandaloneFinMindValidation` ➔ `formatFinMindSection` | 於台積電頁面點擊 `#cm-btn-finmind-single`，貼回報告書前 15 行（驗證無「已略過」靜音，且 `(現流補位)` 告警正確出現在表頭） | 待回填 |
-| **MV-02** | 雙引擎彙整「有息負債合計」5% 校驗實測 | `runDualSourceValidation` 錨點 2 `有息負債合計` 檢查區段 | 選取具應付短期票券差異標的（或正常製造業標的＋一檔金控如 `2881`）執行「全方位財報掃描」，貼回報告開頭校驗結果區（驗證差異 `> 5%` 觸發 `🚨` 警報且金控標的略過不誤報） | 待回填 |
-| **MV-03** | `0` vs `"-"` 符號附註與 `v3.10.1` 快取淘汰實測 | `getFinMindCache` (`FM_CACHE_VERSION = '3.10.2'`) 與 `formatFinMindSection` 符號說明 | 貼回資負表及現流表末尾附註文字，並驗證舊版快取升級後自動重抓刷新 `mopsStatus` | 待回填 |
-| **MV-04** | 三檔字級與動態樣式權重實機驗證 | `getDynamicUIParams`、`injectStyles`、`makeDraggable`、`toggleSideDrawer` | 切換 `font_offset = 0 / 4 / 8` 並拖曳面板及開合抽屜／切換 Token 顯示，確認無截字及無 `!important` 鎖死 | 待回填 |
-| **MV-05** (`QP-Track1-DualLayer-Rescue`) | Userscript 雙層脫困雙 Context 實測 | `initMainApp` `GM_registerMenuCommand` 與 Console 雙層救援範本 | 分別於 Chrome F12 Console「`top` 預設 Context」與「Tampermonkey 擴充套件沙盒 Context」執行救援測試語句，貼回 Console 截圖或輸出日誌驗證降級警示與 `GM_*` 生效 | 待回填 |
+| **MV-01** | 冷啟動 UI、三檔字體 (`0/4/8`) 與動態樣式即時生效 | `getDynamicUIParams` 與 `injectStyles` 內 `GM_addStyle` 處 | 貼回 `font_offset = 0 / 4 / 8` 面板截圖確認 `#acc-tech` 雙按鈕與輸入框無溢出截斷，且即時調整字級／位置不被 `!important` 鎖死 | 待回填 |
+| **MV-02** | `2330` 雙引擎＋17 頁錯峰排程驗證 | `fetchAllFinMindData` 雙階段 MOPS 與 `startRelayBatchScrape` `phase2StartedAt < 25000` 處 | 貼回 `2330` 完整彙整輸出，確認 Phase 1 ➔ 17 頁 ➔ Phase 2 完整收斂、0 WAF、表頭無「財務成本缺漏」假警報、實測摘要含 `sb04`/`sb03`/`sb05` | 待回填 |
+| **MV-03** | `2881` 金融業全方位遮罩與 `t05st01` 整年驗證 | `formatFinMindSection` `maskFinBs`/`maskFinCf` 與 `fetchRecentMajorEvents` 處 | 貼回 `2881` 彙整輸出，確認流動/速動比、`sb04` 摘要、有息負債、流動合計、Capex/FCF/實付利息、ICF、`sb05` 明細均正確遮罩，且近 90 天重訊無漏筆 | 待回填 |
+| **MV-04** | `5212` 軟體股誤判修復、合約資產與稀釋 EPS | `financial-ratio` `title !== '產業'`、`parseMopsBalanceSheetHtml`、`parseMopsIncomeCostHtml` 處 | 貼回 `5212` 輸出，確認流動比率／速動比率正常顯示、`sb03` 抽出 `合約資產－流動`、`sb04` 呈現 `稀釋 EPS` 與 `財務成本淨額` | 待回填 |
+| **MV-05** | `8401` 擴廠股 PPE 去年同季精準對齊與 LTM 財務成本 | `parseMopsBalanceSheetHtml` `colYoY` 與 `mopsIncomeSummary` 處 | 貼回 `8401` 輸出，確認 PPE 當季 vs 去年同季正確對齊（非上年 12/31）與 LTM 財務成本實值正確 | 待回填 |
+| **MV-06** | `6898` 興櫃轉板 `HF-3103-06` 複測驗證 | `runDualSourceValidation` 錨點 1 與錨點 3 緊鄰 `verifiedQuarters` 與 `!cmMap.has(prevOddQ)` 處 | 貼回 `HF-3103-06` 修補後之 `6898` 彙整輸出，確認頂部不再出現 `🚨 [損益 2025/Q4]` 假警報、`passedItems` 未誤列入未比對季度，且顯示「興櫃轉板期別口徑不一致...已略過」說明 | 待回填 |
+| **MV-07** | `QP-Track1-DualLayer-Rescue` 雙 DevTools Context 救援實測 | `initMainApp` 選單註冊區與第十三章跨 Context 邊界說明處 | 分別於 DevTools 預設 Context（確認觸發 `localStorage` 降級警告）與 Tampermonkey 擴充沙盒 Context（確認成功重置／清除任務）實測並貼回結果 | 待回填 |
+
+*專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
 
 #### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-* 凡判定 `[FAIL]` 或回報異常者，必須附帶缺陷復現 4 要素（具體代碼位置語意錨點、最小復現邏輯推演、實際行為 vs 預期行為、置信度標記 🔴/🟡/⚪）。
-* 安全港備註：`#74` 獨立分支中重複寫法 `if (sb && document.hasFocus()) sb.innerText = statusText; else if (sb && !document.hasFocus()) sb.innerText = statusText;` 屬等價賦值冗餘（不影響任何功能與資料），列為 P3 工單衛生觀察項，嚴禁判 `[FAIL]`。
+凡判定 `[FAIL]` 或回報異常者，必須附帶 **缺陷復現 4 要素**：1. 具體代碼位置（語意錨點格式，零行號）；2. 最小復現邏輯推演；3. 實際行為 vs 預期行為；4. 置信度標記與證據鏈（🔴 / 🟡 / ⚪）。
 
 #### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-* 專屬匯報 Phase 0（0.1 至 0.5 項）所發現之清單外漏洞或風險。
+承接 Phase 0 排查結果（含 `0.1` 至 `0.5` 項），在此專屬區塊回報。
 
 #### 3.4 最終 PASS / FAIL 簽核結論與發布建議
-* 嚴格遵循 **6-A / 6-B 分階段簽核機制**：
-  * 當 3.2 表格全量靜態 TC 均達四態閉環（`[PASS]`/`[PASS (By-Design)]`/`[PASS (Retired)]`）且無未決之 🟡 標記時，即刻簽發 **【6-A 技術手冊封存核准】**，解除 ENG 交付責任並移入 3.2.1 `MV-01`～`MV-05` 至 **【6-B 維運追蹤待辦】**。
-  * 若存在任何 `[FAIL]` 或 `[🟡 未決待處置]`，嚴禁簽發 6-A，依雙門禁 Fallback 退回修復或補證。
+🔒 **QP-13🚀 6-A / 6-B 分階段簽核與雙門禁 Fallback 機制**：
+* **6-A 技術手冊封存（解耦交付責任）**：當 3.2 表格內全量靜態測試案例（`TC-NEW`、`TC-REG`、`TC-RISK`、`TC-DEBT`）均取得四態閉環標籤且無未決 🟡 標記、無任何 `[FAIL]` 與 Write-Only 殭屍變數時，主審即刻簽發 **【6-A 技術手冊封存核准】**，正式解除 ENG 開發交付責任。
+* **6-B 維運追蹤管理（解耦動態實機）**：3.2.1 專區內尚待回填之 `MV-01`～`MV-07`（特別包含 `HF-3103-06` 修補後之 `6898` 實機複測）獨立移入【6-B 維運與動態追蹤待辦】，不得反向阻塞 6-A 封存。
+* **雙門禁 Fallback 回退**：若 3.2 表格內仍存在工程缺陷 `[FAIL]` 或未決 `[🟡 未決待處置]`，則嚴禁啟動 6-A 封存並退回雙門禁等待機制。
 
 ---
 
-# 【叁、 執行輸入區 (Data Input)】
+## 【叁、 執行輸入區 (Data Input)】
 
 ```Text
-=== TARGET_VERSION: 3.10.2 ===
-=== BASELINE_VERSION: 3.10.1 ===
-=== TARGET_LANGUAGE: JavaScript (Tampermonkey Userscript) ===
+=== TARGET_VERSION: 3.10.3 ===
+=== BASELINE_VERSION: 3.10.2 ===
+=== TARGET_LANGUAGE: 繁體中文 (zh-TW) ===
 === PROFILE_TYPE: Profile-WebScript ===
 === RETIREMENT_REQUESTED: NO ===
-=== PRD_ACCEPTANCE_SUMMARY: 1.獨立補件單源自洽(空表與資負會計恆等式檢查)+全域表頭三大品質警示(現流利息補位且排除金融業、cffCheckWarning提昇、MOPS降級提示)；2.雙源校驗錨點2擴充有息負債合計(CM r[7]..r[10] vs FM totalInterestDebt，5%相對閾值，金融業豁免)；3.pickRowNumericValue排除空字串區隔0與null("-")並於資負與現流表尾加註符號說明；4.版本號、FM_CACHE_VERSION與UI標題升版至3.10.2且保留v3.10.1全數防迴歸防線。 ===
+=== PRD_ACCEPTANCE_SUMMARY: BN-3103-01 MOPS 4紅2黑開關+1800ms單一串行排隊器+WAF runScope熔斷+t05st01整年方案B；BN-3103-02 Phase1➔CMoney➔Phase2錯峰+25000ms等待門禁與cancelPhase2釋放；BN-3103-03 sb04財務成本/利息收入/稀釋EPS+現流PayTheInterest/AmortizationExpense+mopsStatus四屬性全消費；BN-3103-04 sb03/sb05零成本順抽與colYoY嚴格同月日對齊；BN-3103-05 5212產業欄位隔離；BN-3103-06(HF-3103-06) 興櫃轉板缺奇數季三態分流與verifiedQuarters嚴格區分；BN-3103-07 O-R2-01/R2-OBS-01/R2-OBS-02初始化異常隔離與升版3.10.3 ===
 === TARGET_CODE_START ===
-{請將隨本任務書附帶上傳之《股市爆料同學會-輔助工具 3.10.2.txt》完整原始碼貼入此處送交 QA 執行白箱與實機核對}
+（請隨附本輪已通過初審之《股市爆料同學會-輔助工具 3.10.3.txt》完整原始碼檔案，或貼上全文於此區間）
 === TARGET_CODE_END ===
 ```
 
----
-
-# 【肆、 跨輪次任務切換解除鎖定協定 (Task Switch Hook)】
-
-本輪 QATP 驗收報告完成且後續接收到技術交接檔特徵文本時，將即時解除鎖定並切換為技術交接文檔審查模式，依軌道等式 `A + B + C + D = N`（及語意錨點無行號、寫讀活性、29 項反向指標、雙層救援 Context 可行性與安全港條款）進行審計並產出《技術交接文檔簽核報告》。
+*(【肆、跨輪次任務切換解除鎖定協定】保持常駐監聽，待 QA 驗收完成並收到技術交接檔時即刻啟動審核。)*

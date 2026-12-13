@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         股市爆料同學會-輔助工具
 // @namespace    http://tampermonkey.net/
-// @version      3.10.2
+// @version      3.10.3
 // @description  架構躍進版：智慧零點擊Profile路由、Google試算表雲端同步、雙欄拓寬佈局、失焦複製防禦、批次防踩踏與FinMind/MOPS雙源財報補件校驗
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/watchlist*
@@ -158,9 +158,25 @@ function initMainApp() {
     'use strict';
 
 
+    const MOPS_CONFIG = {
+        THROTTLE_MS: 1800,
+        RETRY_ON_5XX: true,
+        RETRY_DELAY_MS: 2000,
+        FLAGS: {
+            CF_LATEST_Q: true,
+            CF_PREV_Q: true,
+            BS_LATEST_Q: true,
+            MAJOR_EVENTS_90D: true,
+            IS_LATEST_Q: true,
+            IS_PREV_FULL_YEAR: true,
+            MAJOR_EVENTS_YEARLY: true
+        }
+    };
+
+
     const MODULE_KEY_REGEX = /^[A-Za-z0-9_-]+$/;
     const FM_CACHE_TTL_MS = 30 * 60 * 1000;
-    const FM_CACHE_VERSION = '3.10.2';
+    const FM_CACHE_VERSION = '3.10.3';
     const fmMemoryCache = new Map();
     const marketMetaCache = new Map();
     const marketMetaInFlight = new Map();
@@ -169,98 +185,18 @@ function initMainApp() {
     const EMPTY_DATA_FAIL = ["【抓取失敗】", "(頁面未回傳有效數據，可能為維護或網路超時)", ""];
     const FINANCIAL_INDUSTRY_REGEX = /(?:金融|銀行|保險|金控|台中銀)/;
     const MAJOR_ALERT_REGEX = /(?:自結|注意交易|現增|減資|停牌|處分|裁罰|搜索|檢調|停工)/;
-
-
-    function safeInt(val, fallback) {
-        const parsed = parseInt(val, 10);
-        return isNaN(parsed) ? fallback : parsed;
-    }
-
-
-    function escapeHtml(str) {
-        if (str == null) return "";
-        return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
-
+    const MOPS_WAF_REGEX = /因為安全性考量|FOR SECURITY REASONS|CAN NOT BE ACCESSED|無法呈現/;
+    const MOPS_YEARLY_LIMIT_REGEX = /超過|筆數過多|縮小查詢|請輸入月份|上限/;
     const DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1UzJHDONTLNPJiH2nQ_Wau50hLQSf2jV6Fe_RexTWU_I/edit?usp=sharing";
-
-
-    // P3-01 (OBS-A): CONFIG.panel_pos 啟動讀取兜底
-    const rawPanelPos = GM_getValue("panel_pos", {top: 150, left: 200});
-    const safePanelPos = (rawPanelPos && typeof rawPanelPos === 'object' && Number.isFinite(rawPanelPos.top) && Number.isFinite(rawPanelPos.left))
-        ? { top: rawPanelPos.top, left: rawPanelPos.left }
-        : { top: 150, left: 200 };
-
-
-    const rawFinMindToken = GM_getValue("cm_finmind_token", "");
-    const safeFinMindToken = typeof rawFinMindToken === 'string' ? rawFinMindToken.trim() : "";
-
-
-    // cm_div_whitelist 雙向讀取相容
-    const rawWhiteList = GM_getValue("white_list", undefined);
-    const rawDivWhiteList = GM_getValue("cm_div_whitelist", null);
-    const safeWhiteList = rawWhiteList !== undefined
-        ? rawWhiteList
-        : ((Array.isArray(rawDivWhiteList) && rawDivWhiteList.length > 0) ? rawDivWhiteList.join(',') : "2330,2317");
-
-
-    const CONFIG = {
-        eps: safeInt(GM_getValue("limit_eps", 12), 12),
-        revenue: safeInt(GM_getValue("limit_rev", 12), 12),
-        income: safeInt(GM_getValue("limit_income", 8), 8),
-        balance: safeInt(GM_getValue("limit_balance", 8), 8),
-        cashflow: safeInt(GM_getValue("limit_cashflow", 12), 12),
-        div_stock: safeInt(GM_getValue("limit_div_stock", 7), 7),
-        div_etf: safeInt(GM_getValue("limit_div_etf", 24), 24),
-        pepb: safeInt(GM_getValue("limit_pepb", 60), 60),
-        constituents: safeInt(GM_getValue("limit_const", 10), 10),
-        discount: safeInt(GM_getValue("limit_discount", 10), 10),
-        drawdown: safeInt(GM_getValue("limit_drawdown", 10), 10),
-        shareholding: safeInt(GM_getValue("limit_share", 20), 20),
-        stockfindetail: safeInt(GM_getValue("limit_fin", 12), 12),
-        div_comp: safeInt(GM_getValue("limit_divcomp", 12), 12),
-        kline_days: safeInt(GM_getValue("limit_kline", 60), 60),
-        market_kline_days: safeInt(GM_getValue("limit_market_kline", 60), 60),
-        kline_type: GM_getValue("cm_kline_type", "week"),
-        kline_sort: GM_getValue("cm_kline_sort", "desc"),
-        white_list: safeWhiteList,
-        black_list: GM_getValue("black_list", "0050,006208"),
-        font_offset: safeInt(GM_getValue("font_offset", 0), 0),
-        drawer_top: safeInt(GM_getValue("drawer_top", 200), 200),
-        drawer_side: GM_getValue("cm_drawer_side", "right"),
-        panel_pos: safePanelPos,
-        is_panel_open: GM_getValue("is_panel_open", false),
-        left_open: GM_getValue("cm_left_open", false),
-        right_open: GM_getValue("cm_right_open", false),
-        current_cat_id: safeInt(GM_getValue("cm_current_cat_id", 0), 0),
-        current_profile_id: safeInt(GM_getValue("cm_current_profile_id", 4), 4),
-        hotkey_single: GM_getValue("cm_hk_single", "F7"),
-        hotkey_batch: GM_getValue("cm_hk_batch", "F8"),
-        hotkey_recopy: GM_getValue("cm_hk_recopy", "F9"),
-        sync_sheet_url: GM_getValue("cm_sync_sheet_url", DEFAULT_SHEET_URL),
-        default_stock_prof: safeInt(GM_getValue("cm_default_stock_prof", 4), 4),
-        default_etf_prof: safeInt(GM_getValue("cm_default_etf_prof", 10), 10),
-        finmind_token: safeFinMindToken
-    };
 
 
     const DEFAULT_ACC_STATE = {
         'acc-basic': true, 'acc-finance': true, 'acc-chip': true, 'acc-etf': true, 'acc-tech': true,
         'acc-cfg-fin': true, 'acc-cfg-etf': true, 'acc-cfg-chip': true
     };
-    const storedAccState = GM_getValue("cm_acc_state", null);
-    const ACC_STATE = (storedAccState && typeof storedAccState === 'object' && !Array.isArray(storedAccState))
-        ? { ...DEFAULT_ACC_STATE, ...storedAccState }
-        : { ...DEFAULT_ACC_STATE };
 
 
-    // 出廠真理源定錨：v3.9.4 ~ v3.10.2 配置
+    // 出廠真理源定錨：v3.9.4 ~ v3.10.3 配置
     const DEFAULT_CATEGORIES = [
         {
             catId: 0,
@@ -323,6 +259,129 @@ function initMainApp() {
     ];
 
 
+    let mopsQueueTail = Promise.resolve();
+    let lastMopsActionAt = 0;
+
+
+    let batchMonitorTimer = null;
+    let singleScrapePoller = null;
+    let isStandaloneFinMindRunning = false;
+    let isFinMindSingleBtnRunning = false;
+    let isQuickKlineRunning = false;
+    let activeBatchRunId = "";
+    let activeQuickKlineRunId = "";
+    let activeStandaloneFmRunId = "";
+    let activePhase2Cancel = null;
+
+
+    let isExpanded = true;
+    let lastUrl = location.href;
+    let lastSniffedStockId = "";
+    let userManuallySelectedProfile = false;
+
+
+    let CONFIG = {
+        eps: 12, revenue: 12, income: 8, balance: 8, cashflow: 12,
+        div_stock: 7, div_etf: 24, pepb: 60, constituents: 10,
+        discount: 10, drawdown: 10, shareholding: 20, stockfindetail: 12,
+        div_comp: 12, kline_days: 60, market_kline_days: 60,
+        kline_type: "week", kline_sort: "desc",
+        white_list: "2330,2317", black_list: "0050,006208",
+        font_offset: 0, drawer_top: 200, drawer_side: "right",
+        panel_pos: { top: 150, left: 200 }, is_panel_open: false,
+        left_open: false, right_open: false,
+        current_cat_id: 0, current_profile_id: 4,
+        hotkey_single: "F7", hotkey_batch: "F8", hotkey_recopy: "F9",
+        sync_sheet_url: DEFAULT_SHEET_URL,
+        default_stock_prof: 4, default_etf_prof: 10,
+        finmind_token: ""
+    };
+    let ACC_STATE = { ...DEFAULT_ACC_STATE };
+    let CATEGORIES = JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
+
+
+    // R2-OBS-02: 僅於非 Worker 主視窗第一時間註冊緊急救援選單，隔離初始化風險
+    if (window.name !== 'CMScrapeWorker') {
+        GM_registerMenuCommand("🔄 重置面板位置 (尋回 UI)", function() {
+            const defaultPos = { top: 150, left: 200 };
+            try {
+                GM_setValue("panel_pos", defaultPos);
+                GM_setValue("drawer_top", 200);
+            } catch (e) {}
+
+
+            const panel = document.getElementById('cm-main-panel');
+            if (panel) {
+                panel.style.top = defaultPos.top + 'px';
+                panel.style.left = defaultPos.left + 'px';
+            }
+            const btn = document.getElementById('cm-drawer-btn');
+            if (btn) btn.style.top = '200px';
+            if (document.body) showToast("✅ 面板位置已重置為預設座標");
+        });
+
+
+        GM_registerMenuCommand("🔓 清除卡住的批次任務", function() {
+            try { GM_setValue("cm_batch_task", null); } catch (e) {}
+            if (batchMonitorTimer) {
+                clearInterval(batchMonitorTimer);
+                batchMonitorTimer = null;
+            }
+            if (singleScrapePoller) {
+                clearInterval(singleScrapePoller);
+                singleScrapePoller = null;
+            }
+            if (typeof activePhase2Cancel === 'function') {
+                const cancelFn = activePhase2Cancel;
+                activePhase2Cancel = null;
+                try { cancelFn(); } catch (e) {}
+            }
+            isStandaloneFinMindRunning = false;
+            isQuickKlineRunning = false;
+            isFinMindSingleBtnRunning = false;
+            activeBatchRunId = "";
+            activeQuickKlineRunId = "";
+            activeStandaloneFmRunId = "";
+
+
+            const batchBtn = document.getElementById('cm-btn-batch-exec');
+            if (batchBtn) batchBtn.innerText = "⚡ 自動開頁彙整勾選資料";
+            const rtBtn = document.getElementById('cm-btn-realtime-single');
+            if (rtBtn) rtBtn.innerText = "⚡單抓";
+            const kBtn = document.getElementById('cm-btn-kline-single');
+            if (kBtn) kBtn.innerText = "⚡單抓";
+            const mBtn = document.getElementById('cm-btn-market-kline-single');
+            if (mBtn) mBtn.innerText = "⚡單抓";
+            const fmBtn = document.getElementById('cm-btn-finmind-single');
+            if (fmBtn) {
+                fmBtn.disabled = false;
+                fmBtn.innerText = "⚡單抓";
+            }
+            if (document.getElementById('cm-main-panel')) {
+                try { updateVisibility(); } catch (e) {}
+            }
+            if (document.body) showToast("✅ 已清除卡住的批次任務");
+        });
+    }
+
+
+    function safeInt(val, fallback) {
+        const parsed = parseInt(val, 10);
+        return isNaN(parsed) ? fallback : parsed;
+    }
+
+
+    function escapeHtml(str) {
+        if (str == null) return "";
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+
     // DEF-04 & OBS-06: 深度結構校驗與模組鍵值洗滌函式
     function isValidCategoriesStructure(cats) {
         return Array.isArray(cats) && cats.length > 0 && cats.every(c =>
@@ -356,22 +415,6 @@ function initMainApp() {
     }
 
 
-    const storedCategories = GM_getValue("cm_scrape_categories", undefined);
-    let CATEGORIES;
-    if (storedCategories === undefined) {
-        CATEGORIES = JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
-    } else if (!isValidCategoriesStructure(storedCategories)) {
-        console.warn("CM Scraper: 初始化偵測到 cm_scrape_categories 結構異常，已自動以預設配置覆寫自癒");
-        CATEGORIES = JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
-        GM_setValue("cm_scrape_categories", CATEGORIES);
-    } else {
-        CATEGORIES = storedCategories;
-        if (sanitizeCategoryModules(CATEGORIES)) {
-            GM_setValue("cm_scrape_categories", CATEGORIES);
-        }
-    }
-
-
     // 原子化儲存 CATEGORIES 守衛函式 (FIX-03)
     function saveCategories(mutatorFn) {
         let currentCats = GM_getValue("cm_scrape_categories", undefined);
@@ -387,20 +430,6 @@ function initMainApp() {
         CATEGORIES = currentCats;
         GM_setValue("cm_scrape_categories", currentCats);
     }
-
-
-    let isExpanded = GM_getValue("isExpanded", true);
-    let lastUrl = location.href;
-    let batchMonitorTimer = null;
-    let singleScrapePoller = null;
-    let lastSniffedStockId = "";
-    let userManuallySelectedProfile = false;
-    let activeBatchRunId = "";
-    let activeStandaloneFmRunId = "";
-    let activeQuickKlineRunId = "";
-    let isStandaloneFinMindRunning = false;
-    let isFinMindSingleBtnRunning = false;
-    let isQuickKlineRunning = false;
 
 
     function getDynamicUIParams() {
@@ -444,10 +473,13 @@ function initMainApp() {
             body.cm-liberator-active thead th, body.cm-liberator-active thead tr { background-color: #262626 !important; color: #fff !important; transform: none !important; border-bottom: 2px solid #444 !important; }
             body.cm-liberator-active table { width: max-content !important; min-width: 100% !important; border-collapse: separate !important; }
 
+
             #cm-drawer-btn { position: fixed; ${drawerPosCss} top: ${CONFIG.drawer_top}px; width: 45px; height: 55px; background: #fcc111; color: #000; display: ${CONFIG.is_panel_open ? 'none' : 'flex'}; align-items: center; justify-content: center; cursor: move; z-index: 999999; user-select: none; font-size: ${ui.f24}px; box-shadow: -2px 0 10px rgba(0,0,0,0.5); }
+
 
             #cm-main-panel { position: fixed; top: ${CONFIG.panel_pos.top}px; left: ${CONFIG.panel_pos.left}px; background: #262626; color: #fcc111; border: 2px solid #fcc111; z-index: 999998; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.7); display: ${CONFIG.is_panel_open ? 'flex' : 'none'}; flex-direction: column; overflow: hidden; }
             #cm-panel-head { background: #333; padding: 10px 15px; cursor: move; display: flex; justify-content: space-between; align-items: center; font-size: var(--cm-hfs); font-weight: bold; border-bottom: 1px solid #444; flex-shrink: 0 !important; }
+
 
             .cc-drawer-row { display: flex; align-items: flex-start; justify-content: center; background: #262626; }
             .cc-center-stage {
@@ -466,18 +498,23 @@ function initMainApp() {
             .cc-center-stage::-webkit-scrollbar-thumb { background: #555; border-radius: 3px; }
             .cc-center-stage::-webkit-scrollbar-thumb:hover { background: #777; }
 
+
             .cc-drawer { width: 0px; opacity: 0; overflow: hidden; transition: width 0.3s ease, opacity 0.2s ease, margin 0.3s ease; background: #1f1f1f; }
             .cc-drawer.open { width: ${ui.drawerW}px; opacity: 1; border-left: 1px solid #444; border-right: 1px solid #444; }
             .cc-drawer-content { width: ${ui.drawerW}px; box-sizing: border-box; padding: 12px; max-height: 88vh; overflow-y: auto; overflow-x: hidden; }
+
 
             .cm-conf-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; color: #aaa; font-size: ${ui.f13}px; }
             .cm-conf-input { width: 3.4em; min-width: 3.4em; background: #444; color: #fff; border: 1px solid #666; text-align: center; border-radius: 4px; font-size: ${ui.f13}px; padding: 2px; box-sizing: border-box; }
             .cm-conf-select { flex:1; background: #444; color: #fff; border: 1px solid #666; border-radius: 4px; font-size: ${ui.f13}px; padding: 2px; max-width: ${selectMaxW}px; text-align:right; }
             .cm-list-area { width: 100%; min-height: 40px; background: #333; color: #ccc; border: 1px solid #555; font-size: ${ui.f12}px; margin-top: 3px; resize: vertical; padding: 5px; border-radius: 4px; box-sizing: border-box; font-family: monospace; }
 
+
             .cm-json-title { font-size: ${ui.f14}px; font-weight:bold; color:#fcc111; margin-top:12px; border-bottom:1px solid #444; padding-bottom:3px; }
 
+
             .cm-profile-area { background: #333; padding: 10px; border-radius: 8px; border: 1px solid #555; margin-bottom: 10px; flex-shrink: 0 !important; }
+
 
             .cm-profile-header { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
             .cm-header-row { display: flex; gap: 6px; align-items: center; height: 30px; }
@@ -486,15 +523,18 @@ function initMainApp() {
             .cm-btn-rename:hover { background: #555; color: #fff; }
             .cm-btn-rename:disabled { filter: grayscale(0.8); cursor: not-allowed; }
 
+
             /* 雙欄 Grid 佈局 + 通欄財務矩陣 */
             .cm-checkbox-area-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
             .cm-grid-full { grid-column: span 2; }
             .cm-grid-left { grid-column: 1; }
             .cm-grid-right { grid-column: 2; }
 
+
             .cm-checkbox-grid { display: grid; grid-template-columns: 1fr; gap: 6px; }
             .cm-cb-label { font-size: ${ui.f13}px; color: #ddd; display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
             .cm-cb-input { accent-color: #fcc111; width: ${ui.cbSize}px; height: ${ui.cbSize}px; cursor: pointer; }
+
 
             .cm-btn { width: 100%; padding: 8px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: ${ui.f14}px; margin-bottom: 8px; transition: filter 0.2s; flex-shrink: 0 !important; }
             .cm-btn:hover { filter: brightness(1.1); }
@@ -503,21 +543,27 @@ function initMainApp() {
             .cm-btn-batch { background: #007bff; color: #fff; font-size: ${ui.f14}px; }
             .cm-btn-single { background: #fcc111; color: #000; }
 
+
             .cm-json-btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
             .cm-json-btn { padding: 4px 0; background: #555; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: ${ui.f12}px; font-weight: bold; }
             .cm-json-btn:hover { background: #777; }
 
+
             .cm-toggle-btn { background: transparent; border: 1px solid #fcc111; color: #fcc111; border-radius: 4px; cursor: pointer; padding: 2px 8px; font-size: ${ui.f12}px; font-weight: bold; transition: 0.2s; }
             .cm-toggle-btn:hover { background: #fcc111; color: #000; }
+
 
             .cm-toast { position: fixed; bottom: 50px; left: 50%; transform: translateX(-50%); background: rgba(0, 180, 0, 0.9); color: white; padding: 12px 24px; border-radius: 50px; z-index: 1000000; font-weight: bold; box-shadow: 0 4px 15px rgba(0,0,0,0.5); transition: opacity 0.5s; font-size: ${ui.f14}px;}
             #cm-status-bar { font-size: ${ui.f13}px; color: #fcc111; text-align: center; font-weight: bold; margin-top: 5px; flex-shrink: 0 !important; }
 
+
             #cm-single-wrapper { flex-shrink: 0 !important; }
+
 
             #cm-worker-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.8); z-index: 9999999; display: flex; align-items: center; justify-content: center; flex-direction: column; color: #fff; font-size: ${ui.f14}px;}
             .cm-spinner { border: 8px solid #333; border-top: 8px solid #fcc111; border-radius: 50%; width: 60px; height: 60px; animation: cm-spin 1s linear infinite; margin-bottom: 20px; }
             @keyframes cm-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
 
             /* 呼吸燈動畫 */
             @keyframes cm-flash-pulse {
@@ -529,6 +575,7 @@ function initMainApp() {
                 animation: cm-flash-pulse 1.2s infinite ease-in-out !important;
                 border: 2px solid #fff !important;
             }
+
 
             /* HTML5 Accordion UI Specs */
             details { background: #333; margin-bottom: 5px; border-radius: 6px; border: 1px solid #555; }
@@ -1467,24 +1514,100 @@ function initMainApp() {
             GM_xmlhttpRequest({
                 method: "POST",
                 url: url,
-                headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+                headers: {
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "Referer": "https://mopsov.twse.com.tw/mops/web/t164sb04"
+                },
                 data: bodyStr,
                 timeout: 10000,
                 onload: function(response) {
-                    if (response.status !== 200 || !response.responseText) {
-                        resolve({ ok: false, html: "", reason: `HTTP ${response.status}` });
+                    const text = response.responseText || "";
+                    if (response.status !== 200 || text.trim() === "") {
+                        resolve({
+                            ok: false,
+                            status: response.status,
+                            html: text,
+                            reason: response.status !== 200 ? `HTTP ${response.status}` : "empty response"
+                        });
                         return;
                     }
-                    resolve({ ok: true, html: response.responseText });
+                    resolve({ ok: true, status: 200, html: text, reason: "" });
                 },
                 ontimeout: function() {
-                    resolve({ ok: false, html: "", reason: "timeout" });
+                    resolve({ ok: false, status: 0, html: "", reason: "timeout" });
                 },
                 onerror: function() {
-                    resolve({ ok: false, html: "", reason: "network error" });
+                    resolve({ ok: false, status: 0, html: "", reason: "network error" });
                 }
             });
         });
+    }
+
+
+    // BN-3103-01: 單一全域 MOPS 串行排隊器 (強制 1800ms 間隔、5xx/逾時單次重試、WAF 偵測暨 runScope 熔斷即時釋放)
+    function enqueueMopsRequest(url, paramsObj, runScope) {
+        const task = async () => {
+            if (runScope && runScope.wafBlocked) {
+                return { ok: false, status: 0, wafBlocked: true, html: "", reason: "WAF circuit-broken" };
+            }
+            const now = Date.now();
+            const waitMs = MOPS_CONFIG.THROTTLE_MS - (now - lastMopsActionAt);
+            if (waitMs > 0) {
+                await new Promise(r => setTimeout(r, waitMs));
+            }
+            if (runScope && runScope.wafBlocked) {
+                return { ok: false, status: 0, wafBlocked: true, html: "", reason: "WAF circuit-broken" };
+            }
+
+
+            let res = await postMopsFormHtml(url, paramsObj);
+            lastMopsActionAt = Date.now();
+
+
+            if (res.html && MOPS_WAF_REGEX.test(res.html)) {
+                if (runScope) runScope.wafBlocked = true;
+                return { ok: false, status: res.status || 0, wafBlocked: true, html: "", reason: "WAF blocked" };
+            }
+
+
+            const isEmptyBody = !res.html || res.html.trim() === "";
+            const shouldRetry = MOPS_CONFIG.RETRY_ON_5XX && (
+                res.status >= 500 ||
+                res.reason === "timeout" ||
+                res.reason === "network error" ||
+                isEmptyBody
+            );
+
+
+            if (shouldRetry) {
+                await new Promise(r => setTimeout(r, MOPS_CONFIG.RETRY_DELAY_MS));
+                if (runScope && runScope.wafBlocked) {
+                    return { ok: false, status: 0, wafBlocked: true, html: "", reason: "WAF circuit-broken" };
+                }
+                res = await postMopsFormHtml(url, paramsObj);
+                lastMopsActionAt = Date.now();
+
+
+                if (res.html && MOPS_WAF_REGEX.test(res.html)) {
+                    if (runScope) runScope.wafBlocked = true;
+                    return { ok: false, status: res.status || 0, wafBlocked: true, html: "", reason: "WAF blocked" };
+                }
+            }
+
+
+            return {
+                ok: Boolean(res.ok),
+                status: res.status || 0,
+                wafBlocked: false,
+                html: res.ok ? res.html : "",
+                reason: res.reason || ""
+            };
+        };
+
+
+        const resultPromise = mopsQueueTail.then(task, task);
+        mopsQueueTail = resultPromise.catch(() => {});
+        return resultPromise;
     }
 
 
@@ -1502,16 +1625,20 @@ function initMainApp() {
     }
 
 
-    function resolveMopsCurrentColIdx(table) {
-        if (!table) return 1;
+    function resolveMopsColLabels(table) {
+        if (!table) return [];
         let headTrs = Array.from(table.querySelectorAll('thead tr'));
         if (headTrs.length === 0) {
-            const firstTr = table.querySelector('tr');
-            if (firstTr && firstTr.querySelectorAll('th').length > 1) {
-                headTrs = [firstTr];
+            const allTrs = Array.from(table.querySelectorAll('tr'));
+            for (let i = 0; i < Math.min(allTrs.length, 4); i++) {
+                if (allTrs[i].querySelectorAll('th').length > 1) {
+                    headTrs.push(allTrs[i]);
+                } else if (headTrs.length > 0) {
+                    break;
+                }
             }
         }
-        if (headTrs.length === 0) return 1;
+        if (headTrs.length === 0) return [];
 
 
         const headGrid = [];
@@ -1537,9 +1664,6 @@ function initMainApp() {
 
 
         const maxCols = headGrid.reduce((m, row) => Math.max(m, row.length), 0);
-        if (maxCols <= 1) return 1;
-
-
         const colLabels = [];
         for (let c = 0; c < maxCols; c++) {
             const parts = [];
@@ -1549,6 +1673,14 @@ function initMainApp() {
             }
             colLabels.push(parts.join(' '));
         }
+        return colLabels;
+    }
+
+
+    function resolveMopsCurrentColIdx(table) {
+        if (!table) return 1;
+        const colLabels = resolveMopsColLabels(table);
+        if (colLabels.length <= 1) return 1;
 
 
         const amountIdx = colLabels.findIndex((lbl, idx) =>
@@ -1585,7 +1717,11 @@ function initMainApp() {
                 longInc: null, longDec: null,
                 bondInc: null, bondDec: null,
                 notesInc: null, notesDec: null,
-                capInc: null, divPaid: null
+                capInc: null, divPaid: null,
+                prepayEquipInc: null,
+                disposalPpe: null,
+                acquireIntangible: null,
+                depositPaidNet: null
             };
             let matchedCount = 0;
 
@@ -1599,7 +1735,7 @@ function initMainApp() {
             };
 
 
-            const cfKwList = ['短期借款', '長期借款', '長期債務', '公司債', '短期票券', '現金增資', '現金股利'];
+            const cfKwList = ['短期借款', '長期借款', '長期債務', '公司債', '短期票券', '現金增資', '現金股利', '預付設備款', '處分不動產', '取得無形資產', '存出保證金'];
 
 
             // MV-05: 鎖定首張具備有效科目之主表並提早終止掃描，嚴禁向下污染附表
@@ -1631,6 +1767,10 @@ function initMainApp() {
                     else if (itemName.includes('應付短期票券減少')) { result.notesDec = (result.notesDec || 0) + applySignRule(itemName, val); matchedCount++; }
                     else if (itemName.includes('現金增資') && !itemName.includes('手續費') && !itemName.includes('費用')) { result.capInc = (result.capInc || 0) + val; matchedCount++; }
                     else if (itemName.includes('發放現金股利')) { result.divPaid = (result.divPaid || 0) + applySignRule(itemName, val); matchedCount++; }
+                    else if (itemName.includes('預付設備款增加')) { result.prepayEquipInc = (result.prepayEquipInc || 0) + val; matchedCount++; }
+                    else if (itemName.includes('處分不動產、廠房及設備')) { result.disposalPpe = (result.disposalPpe || 0) + val; matchedCount++; }
+                    else if (itemName.includes('取得無形資產')) { result.acquireIntangible = (result.acquireIntangible || 0) + val; matchedCount++; }
+                    else if (itemName.includes('存出保證金增加') || itemName.includes('存出保證金減少')) { result.depositPaidNet = (result.depositPaidNet || 0) + val; matchedCount++; }
                 }
 
 
@@ -1646,11 +1786,19 @@ function initMainApp() {
     }
 
 
-    function parseMopsLeaseLiabHtml(html) {
+    // BN-3103-04: 擴充 sb03 資負主表解析器 (保留 leaseLiabTotal 嚴格 null 邊界，並零額外請求順抽當季與去年同季主表科目)
+    function parseMopsBalanceSheetHtml(html, qKey) {
         try {
             const doc = new DOMParser().parseFromString(html, 'text/html');
             const tables = Array.from(doc.querySelectorAll('table'));
-            if (tables.length === 0) return { ok: false, leaseLiabTotal: null };
+            if (tables.length === 0) return { ok: false, leaseLiabTotal: null, detail: null };
+
+
+            const qParams = qKeyToMopsParams(qKey);
+            const qEndMap = { 1: '03月31日', 2: '06月30日', 3: '09月30日', 4: '12月31日' };
+            const mdTag = qParams ? qEndMap[qParams.qNum] : '';
+            const curDateTag = (qParams && mdTag) ? `${qParams.rocYear}年${mdTag}` : '';
+            const yoyDateTag = (qParams && mdTag) ? `${parseInt(qParams.rocYear, 10) - 1}年${mdTag}` : '';
 
 
             let leaseCur = null;
@@ -1658,34 +1806,324 @@ function initMainApp() {
             let hasAnyLeaseRow = false;
 
 
-            // MV-05: 鎖定首張具備有效租賃負債列之主表並提早終止掃描
+            const detail = {
+                qKey: qKey || "-",
+                currentAssetsTotal: null, currentAssetsTotalYoY: null,
+                currentLiabTotal: null, currentLiabTotalYoY: null,
+                ppeNet: null, ppeNetYoY: null,
+                investmentProperty: null, investmentPropertyYoY: null,
+                contractAssetsCurr: null, contractAssetsCurrYoY: null,
+                contractAssetsNonCurr: null,
+                otherPayables: null, otherPayablesYoY: null
+            };
+            let matchedAny = false;
+
+
             for (let tIdx = 0; tIdx < tables.length; tIdx++) {
                 const tbl = tables[tIdx];
-                const curColIdx = resolveMopsCurrentColIdx(tbl);
                 const trs = Array.from(tbl.querySelectorAll('tr'));
+                const tblText = tbl.textContent || '';
+                const hasBsKw = tblText.includes('資產總') || tblText.includes('流動資產') || tblText.includes('負債總') || tblText.includes('租賃負債');
+                if (trs.length <= 5 && !hasBsKw) continue;
+
+
+                const colLabels = resolveMopsColLabels(tbl);
+                const nameColIdx = (colLabels[0] && (colLabels[0].includes('代碼') || colLabels[0].includes('代號'))) ? 1 : 0;
+
+
+                let amountCols = [];
+                colLabels.forEach((lbl, idx) => {
+                    if (idx > nameColIdx && lbl.includes('金額') && !lbl.includes('%') && !lbl.includes('比重') && !lbl.includes('佔比')) {
+                        amountCols.push(idx);
+                    }
+                });
+                if (amountCols.length === 0) {
+                    colLabels.forEach((lbl, idx) => {
+                        if (idx > nameColIdx && lbl && !lbl.includes('%') && !lbl.includes('比重') && !lbl.includes('佔比') && !lbl.includes('代碼') && !lbl.includes('代號') && !lbl.includes('附註')) {
+                            amountCols.push(idx);
+                        }
+                    });
+                }
+
+
+                const fallbackCur = resolveMopsCurrentColIdx(tbl);
+                const colCur = (curDateTag && amountCols.length > 0)
+                    ? (amountCols.find(idx => colLabels[idx].includes(curDateTag)) ?? amountCols[0])
+                    : (amountCols[0] ?? fallbackCur);
+                // colYoY 嚴格匹配同時含去年同季日期與金額欄索引，未命中設 -1，嚴禁誤抓上年 12/31
+                const colYoY = (yoyDateTag && amountCols.length > 0)
+                    ? (amountCols.find(idx => idx !== colCur && colLabels[idx].includes(yoyDateTag)) ?? -1)
+                    : -1;
+
+
                 for (let rIdx = 0; rIdx < trs.length; rIdx++) {
                     const cells = Array.from(trs[rIdx].querySelectorAll('th, td'));
-                    if (cells.length <= curColIdx) continue;
-                    const itemName = (cells[0].textContent || '').replace(/[\u00A0\u3000\t\n\r]+/g, '').replace(/[^\S\r\n]+/g, '').trim();
-                    if (!itemName.includes('租賃負債')) continue;
-                    const val = parseMopsNumericCell(cells[curColIdx].textContent);
-                    if (val === null) continue;
-                    if (itemName.includes('非流動')) {
-                        leaseNonCur = (leaseNonCur || 0) + val;
-                        hasAnyLeaseRow = true;
-                    } else if (itemName.includes('流動')) {
-                        leaseCur = (leaseCur || 0) + val;
-                        hasAnyLeaseRow = true;
+                    if (cells.length <= colCur) continue;
+                    const itemName = (cells[nameColIdx].textContent || '').replace(/[\u00A0\u3000\t\n\r]+/g, '').replace(/[^\S\r\n]+/g, '').trim();
+                    if (!itemName) continue;
+
+
+                    const valCur = colCur >= 0 && cells[colCur] ? parseMopsNumericCell(cells[colCur].textContent) : null;
+                    const valYoY = colYoY >= 0 && cells[colYoY] ? parseMopsNumericCell(cells[colYoY].textContent) : null;
+
+
+                    if (itemName.includes('租賃負債') && valCur !== null) {
+                        if (itemName.includes('非流動')) {
+                            leaseNonCur = (leaseNonCur || 0) + valCur;
+                            hasAnyLeaseRow = true;
+                            matchedAny = true;
+                        } else if (itemName.includes('流動')) {
+                            leaseCur = (leaseCur || 0) + valCur;
+                            hasAnyLeaseRow = true;
+                            matchedAny = true;
+                        }
+                        continue;
+                    }
+
+
+                    if (valCur === null && valYoY === null) continue;
+
+
+                    if ((itemName === '流動資產合計' || itemName === '流動資產總計') && detail.currentAssetsTotal === null) {
+                        detail.currentAssetsTotal = valCur;
+                        detail.currentAssetsTotalYoY = valYoY;
+                        matchedAny = true;
+                    } else if ((itemName === '流動負債合計' || itemName === '流動負債總計') && detail.currentLiabTotal === null) {
+                        detail.currentLiabTotal = valCur;
+                        detail.currentLiabTotalYoY = valYoY;
+                        matchedAny = true;
+                    } else if (
+                        (itemName === '不動產、廠房及設備' || itemName === '不動產、廠房及設備淨額' || itemName === '不動產及設備淨額' || itemName === '不動產及設備') &&
+                        detail.ppeNet === null
+                    ) {
+                        detail.ppeNet = valCur;
+                        detail.ppeNetYoY = valYoY;
+                        matchedAny = true;
+                    } else if (
+                        (itemName === '投資性不動產淨額' || itemName === '投資性不動產') &&
+                        detail.investmentProperty === null
+                    ) {
+                        detail.investmentProperty = valCur;
+                        detail.investmentPropertyYoY = valYoY;
+                        matchedAny = true;
+                    } else if ((itemName === '合約資產－流動' || itemName === '合約資產-流動') && detail.contractAssetsCurr === null) {
+                        detail.contractAssetsCurr = valCur;
+                        detail.contractAssetsCurrYoY = valYoY;
+                        matchedAny = true;
+                    } else if ((itemName === '合約資產－非流動' || itemName === '合約資產-非流動') && detail.contractAssetsNonCurr === null) {
+                        detail.contractAssetsNonCurr = valCur;
+                        matchedAny = true;
+                    } else if (
+                        (itemName === '其他應付款' || itemName === '其他應付款項' || itemName === '其他應付款合計') &&
+                        detail.otherPayables === null
+                    ) {
+                        detail.otherPayables = valCur;
+                        detail.otherPayablesYoY = valYoY;
+                        matchedAny = true;
                     }
                 }
-                if (hasAnyLeaseRow) break;
+
+
+                if (matchedAny) break;
             }
 
 
-            if (!hasAnyLeaseRow) return { ok: false, leaseLiabTotal: null };
-            return { ok: true, leaseLiabTotal: (leaseCur || 0) + (leaseNonCur || 0) };
+            if (!matchedAny) return { ok: false, leaseLiabTotal: null, detail: null };
+            return {
+                ok: true,
+                leaseLiabTotal: hasAnyLeaseRow ? ((leaseCur || 0) + (leaseNonCur || 0)) : null,
+                detail
+            };
         } catch (e) {
-            return { ok: false, leaseLiabTotal: null };
+            return { ok: false, leaseLiabTotal: null, detail: null };
+        }
+    }
+
+
+    // BN-3103-03: ajax_t164sb04 綜合損益表解析器 (0 額外成本抽取財務成本淨額、利息收入、基本/稀釋 EPS)
+    function parseMopsIncomeCostHtml(html, qParams) {
+        try {
+            if (!qParams) return { ok: false, data: null };
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const tables = Array.from(doc.querySelectorAll('table'));
+            if (tables.length === 0) return { ok: false, data: null };
+
+
+            const rocYrStr = String(qParams.rocYear);
+            const prevRocYrStr = String(parseInt(qParams.rocYear, 10) - 1);
+
+
+            const result = {
+                financeCost: null,
+                interestIncome: null,
+                basicEps: null,
+                dilutedEps: null
+            };
+            let matchedAny = false;
+
+
+            for (let tIdx = 0; tIdx < tables.length; tIdx++) {
+                const tbl = tables[tIdx];
+                const trs = Array.from(tbl.querySelectorAll('tr'));
+                const tblText = tbl.textContent || '';
+                const hasIsKw = tblText.includes('財務成本') || tblText.includes('基本每股盈餘') || tblText.includes('營業收入');
+                if (trs.length <= 5 || !hasIsKw) continue;
+
+
+                const colLabels = resolveMopsColLabels(tbl);
+                const nameColIdx = (colLabels[0] && (colLabels[0].includes('代碼') || colLabels[0].includes('代號'))) ? 1 : 0;
+
+
+                let amountCols = [];
+                colLabels.forEach((lbl, idx) => {
+                    if (idx > nameColIdx && lbl.includes('金額') && !lbl.includes('%') && !lbl.includes('比重') && !lbl.includes('佔比')) {
+                        amountCols.push(idx);
+                    }
+                });
+                if (amountCols.length === 0) {
+                    colLabels.forEach((lbl, idx) => {
+                        if (idx > nameColIdx && lbl && !lbl.includes('%') && !lbl.includes('比重') && !lbl.includes('佔比') && !lbl.includes('代碼') && !lbl.includes('代號') && !lbl.includes('附註')) {
+                            amountCols.push(idx);
+                        }
+                    });
+                }
+                if (amountCols.length === 0) continue;
+
+
+                let curAnnualCol = -1;
+                let curSingleCol = -1;
+                let curYtdCol = -1;
+                let prevYtdCol = -1;
+
+
+                if (qParams.qNum === 4) {
+                    curAnnualCol = amountCols.find(idx => colLabels[idx].includes(`${rocYrStr}年`)) ?? amountCols[0];
+                } else if (qParams.qNum === 1) {
+                    curSingleCol = amountCols.find(idx => colLabels[idx].includes(`${rocYrStr}年`)) ?? amountCols[0];
+                    curYtdCol = curSingleCol;
+                    prevYtdCol = amountCols.find(idx => idx !== curSingleCol && colLabels[idx].includes(`${prevRocYrStr}年`)) ?? (amountCols[1] ?? -1);
+                } else {
+                    curYtdCol = amountCols.find(idx => colLabels[idx].includes('01月01日') && colLabels[idx].includes(`${rocYrStr}年`)) ?? (amountCols[2] ?? -1);
+                    prevYtdCol = amountCols.find(idx => colLabels[idx].includes('01月01日') && colLabels[idx].includes(`${prevRocYrStr}年`)) ?? (amountCols[3] ?? -1);
+                    curSingleCol = amountCols.find(idx => !colLabels[idx].includes('01月01日') && colLabels[idx].includes(`${rocYrStr}年`)) ?? amountCols[0];
+                }
+
+
+                const readPeriodObj = (cells, forceAbs = false) => {
+                    const rd = (idx) => {
+                        if (idx < 0 || !cells[idx]) return null;
+                        const v = parseMopsNumericCell(cells[idx].textContent);
+                        if (v === null) return null;
+                        return forceAbs ? Math.abs(v) : v;
+                    };
+                    const annual = rd(curAnnualCol);
+                    const single = rd(curSingleCol);
+                    const ytd = rd(curYtdCol);
+                    const prevYtd = rd(prevYtdCol);
+                    if (annual === null && single === null && ytd === null && prevYtd === null) return null;
+                    return { annual, single, ytd, prevYtd };
+                };
+
+
+                let epsMode = null;
+
+
+                for (let rIdx = 0; rIdx < trs.length; rIdx++) {
+                    const cells = Array.from(trs[rIdx].querySelectorAll('th, td'));
+                    if (cells.length <= nameColIdx + 1) continue;
+                    const itemName = (cells[nameColIdx].textContent || '').replace(/[\u00A0\u3000\t\n\r]+/g, '').replace(/[^\S\r\n]+/g, '').trim();
+                    if (!itemName) continue;
+
+
+                    if (itemName.includes('基本每股盈餘')) {
+                        if (result.basicEps === null) {
+                            const vals = readPeriodObj(cells, false);
+                            if (vals) {
+                                result.basicEps = vals;
+                                epsMode = null;
+                                matchedAny = true;
+                            } else {
+                                epsMode = 'basic';
+                            }
+                        } else {
+                            epsMode = null;
+                        }
+                        continue;
+                    }
+
+
+                    if (itemName.includes('稀釋每股盈餘')) {
+                        if (result.dilutedEps === null) {
+                            const vals = readPeriodObj(cells, false);
+                            if (vals) {
+                                result.dilutedEps = vals;
+                                epsMode = null;
+                                matchedAny = true;
+                            } else {
+                                epsMode = 'diluted';
+                            }
+                        } else {
+                            epsMode = null;
+                        }
+                        continue;
+                    }
+
+
+                    if (epsMode === 'basic' && result.basicEps === null) {
+                        const vals = readPeriodObj(cells, false);
+                        if (vals) {
+                            result.basicEps = vals;
+                            epsMode = null;
+                            matchedAny = true;
+                        }
+                        continue;
+                    }
+
+
+                    if (epsMode === 'diluted' && result.dilutedEps === null) {
+                        const vals = readPeriodObj(cells, false);
+                        if (vals) {
+                            result.dilutedEps = vals;
+                            epsMode = null;
+                            matchedAny = true;
+                        }
+                        continue;
+                    }
+
+
+                    if (
+                        (itemName.includes('財務成本淨額') || itemName.includes('財務成本')) &&
+                        !itemName.includes('收入') &&
+                        !itemName.includes('資本化') &&
+                        !itemName.includes('給付') &&
+                        result.financeCost === null
+                    ) {
+                        const vals = readPeriodObj(cells, true);
+                        if (vals) {
+                            result.financeCost = vals;
+                            matchedAny = true;
+                        }
+                    } else if (
+                        (itemName === '利息收入' || itemName === '利息收入合計') &&
+                        result.interestIncome === null
+                    ) {
+                        const vals = readPeriodObj(cells, true);
+                        if (vals) {
+                            result.interestIncome = vals;
+                            matchedAny = true;
+                        }
+                    }
+                }
+
+
+                if (matchedAny) break;
+            }
+
+
+            if (!matchedAny) return { ok: false, data: null };
+            return { ok: true, data: result };
+        } catch (e) {
+            return { ok: false, data: null };
         }
     }
 
@@ -1699,6 +2137,8 @@ function initMainApp() {
 
             const events = [];
             trs.forEach(tr => {
+                // BN-3103-01: 跳過包含巢狀表格之外層列防止重複或誤拆
+                if (tr.querySelector('table')) return;
                 const cells = Array.from(tr.querySelectorAll('td'));
                 if (cells.length < 3) return;
                 const texts = cells.map(c => (c.textContent || '').replace(/[\n\r\t\u00A0]+/g, ' ').replace(/[^\S\r\n]+/g, ' ').trim());
@@ -1749,55 +2189,126 @@ function initMainApp() {
     }
 
 
-    async function fetchRecentMajorEvents(stockId) {
+    // BN-3103-01: 方案 B 整年查詢 (4~12月 1發 / 1~3月跨年 2發 / 遇截斷警語或非 WAF 失敗自動退回逐月 4發)
+    async function fetchRecentMajorEvents(stockId, mopsRunScope = { wafBlocked: false }, onStatus = null) {
         const cstNow = getCstNowDate();
-        // NEW-07: 月份請求擴增為 [0, -1, -2, -3]，並以 cstNow 固定回溯 90 天
-        const months = [0, -1, -2, -3].map(offset => {
-            const d = new Date(cstNow.getFullYear(), cstNow.getMonth() + offset, 1);
-            return {
-                rocYear: String(d.getFullYear() - 1911),
-                month: String(d.getMonth() + 1).padStart(2, '0')
-            };
-        });
-
-
         const cutoffDate = new Date(cstNow.getTime() - (90 * 86400000));
         const cutoffYmd = `${cutoffDate.getFullYear()}/${String(cutoffDate.getMonth() + 1).padStart(2, '0')}/${String(cutoffDate.getDate()).padStart(2, '0')}`;
 
 
-        const mopsPromises = months.map(m =>
-            postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t05st01', {
-                encodeURIComponent: '1',
-                step: '1',
-                firstin: '1',
-                off: '1',
-                TYPEK: 'all',
-                queryName: 'co_id',
-                inpuType: 'co_id',
-                isnew: 'false',
-                co_id: stockId,
-                year: m.rocYear,
-                month: m.month
-            })
-        );
+        const makeT05Params = (rocYear, monthStr) => ({
+            encodeURIComponent: '1',
+            step: '1',
+            firstin: '1',
+            off: '1',
+            TYPEK: 'all',
+            queryName: 'co_id',
+            inpuType: 'co_id',
+            isnew: 'false',
+            co_id: stockId,
+            year: rocYear,
+            month: monthStr
+        });
 
 
-        const [m0, m1, m2, m3, penRes, twseNewsRes, tpexNewsRes] = await Promise.all([
-            ...mopsPromises,
+        // 僅 OpenAPI 3 端點可平行請求，所有 MOPS POST 嚴禁 Promise.all，一律經 enqueueMopsRequest 串行排隊
+        const openApiPromise = Promise.all([
             fetchMarketOpenApi('twse_penalty', 'https://openapi.twse.com.tw/v1/opendata/t187ap22_L', parseTwsePenaltyList),
             fetchMarketOpenApi('twse_news', 'https://openapi.twse.com.tw/v1/opendata/t187ap04_L', parseTwseNewsList),
             fetchMarketOpenApi('tpex_news', 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O', parseTpexNewsList)
         ]);
 
 
-        const mopsResList = [m0, m1, m2, m3];
-        const anyMopsOk = mopsResList.some(r => r.ok);
+        const mopsResList = [];
+        if (MOPS_CONFIG.FLAGS.MAJOR_EVENTS_90D) {
+            if (typeof onStatus === 'function') onStatus('major_events');
+
+
+            if (MOPS_CONFIG.FLAGS.MAJOR_EVENTS_YEARLY) {
+                const curYear = cstNow.getFullYear();
+                const yearlyResponses = [];
+
+
+                const rCur = await enqueueMopsRequest(
+                    'https://mopsov.twse.com.tw/mops/web/ajax_t05st01',
+                    makeT05Params(String(curYear - 1911), ''),
+                    mopsRunScope
+                );
+                yearlyResponses.push(rCur);
+
+
+                if (!mopsRunScope.wafBlocked && cutoffDate.getFullYear() < curYear) {
+                    const rPrev = await enqueueMopsRequest(
+                        'https://mopsov.twse.com.tw/mops/web/ajax_t05st01',
+                        makeT05Params(String(cutoffDate.getFullYear() - 1911), ''),
+                        mopsRunScope
+                    );
+                    yearlyResponses.push(rPrev);
+                }
+
+
+                const needMonthlyFallback = !mopsRunScope.wafBlocked && yearlyResponses.some(r =>
+                    (r && r.ok && r.html && MOPS_YEARLY_LIMIT_REGEX.test(r.html)) ||
+                    (r && !r.ok && !r.wafBlocked)
+                );
+
+
+                yearlyResponses.forEach(r => {
+                    if (r && r.ok && r.html && !MOPS_YEARLY_LIMIT_REGEX.test(r.html)) {
+                        mopsResList.push(r);
+                    }
+                });
+
+
+                if (needMonthlyFallback) {
+                    const months = [0, -1, -2, -3].map(offset => {
+                        const d = new Date(cstNow.getFullYear(), cstNow.getMonth() + offset, 1);
+                        return {
+                            rocYear: String(d.getFullYear() - 1911),
+                            month: String(d.getMonth() + 1).padStart(2, '0')
+                        };
+                    });
+                    for (let i = 0; i < months.length; i++) {
+                        if (mopsRunScope.wafBlocked) break;
+                        const rm = await enqueueMopsRequest(
+                            'https://mopsov.twse.com.tw/mops/web/ajax_t05st01',
+                            makeT05Params(months[i].rocYear, months[i].month),
+                            mopsRunScope
+                        );
+                        mopsResList.push(rm);
+                    }
+                }
+            } else {
+                const months = [0, -1, -2, -3].map(offset => {
+                    const d = new Date(cstNow.getFullYear(), cstNow.getMonth() + offset, 1);
+                    return {
+                        rocYear: String(d.getFullYear() - 1911),
+                        month: String(d.getMonth() + 1).padStart(2, '0')
+                    };
+                });
+                for (let i = 0; i < months.length; i++) {
+                    if (mopsRunScope.wafBlocked) break;
+                    const rm = await enqueueMopsRequest(
+                        'https://mopsov.twse.com.tw/mops/web/ajax_t05st01',
+                        makeT05Params(months[i].rocYear, months[i].month),
+                        mopsRunScope
+                    );
+                    mopsResList.push(rm);
+                }
+            }
+        }
+
+
+        const [penRes, twseNewsRes, tpexNewsRes] = await openApiPromise;
+
+
+        const anyMopsOk = mopsResList.some(r => r && r.ok);
         const combined = [];
         const idUpper = String(stockId || "").toUpperCase();
 
 
         mopsResList.forEach(r => {
-            if (r.ok && r.html) {
+            if (r && r.ok && r.html) {
                 const parsed = parseMopsMajorEventsHtml(r.html, idUpper);
                 if (parsed.ok) {
                     parsed.events.forEach(item => {
@@ -1848,7 +2359,8 @@ function initMainApp() {
 
 
         return {
-            mopsTimedOutAll: !anyMopsOk && sorted.length === 0,
+            mopsTimedOutAll: MOPS_CONFIG.FLAGS.MAJOR_EVENTS_90D ? (!anyMopsOk && sorted.length === 0) : false,
+            wafBlocked: Boolean(mopsRunScope && mopsRunScope.wafBlocked),
             events: sorted
         };
     }
@@ -2289,6 +2801,8 @@ function initMainApp() {
                 ocfYtd: pickRowNumericValue(rows, { exactTypes: ['CashFlowsFromOperatingActivities'], nameIncludes: ['營業活動之淨現金'] }),
                 icfYtd: pickRowNumericValue(rows, { exactTypes: ['CashProvidedByInvestingActivities'], exactNames: ['投資活動之淨現金流入（流出）', '投資活動之淨現金流量'], nameIncludes: ['投資活動之淨現金'] }),
                 interestExpYtd: pickRowNumericValue(rows, { exactTypes: ['InterestExpense'], exactNames: ['利息費用'], nameIncludes: ['利息費用'], nameExcludes: ['支付', '給付', '收入', '資本化'] }),
+                payInterestYtd: pickRowNumericValue(rows, { exactTypes: ['PayTheInterest', 'InterestPaid'], exactNames: ['支付之利息', '支付利息'], nameIncludes: ['支付之利息', '支付利息'] }),
+                amortizationYtd: pickRowNumericValue(rows, { exactTypes: ['AmortizationExpense'], exactNames: ['攤銷費用'], nameIncludes: ['攤銷費用'] }),
                 ppeYtd: pickRowNumericValue(rows, { exactTypes: ['PropertyAndPlantAndEquipment'], nameIncludes: ['取得不動產、廠房及設備', '購置不動產'] }),
                 depYtd: pickRowNumericValue(rows, { exactTypes: ['Depreciation'], nameIncludes: ['折舊費用'] }),
                 cffYtd: pickRowNumericValue(rows, { exactTypes: ['CashFlowsProvidedFromFinancingActivities'], nameIncludes: ['籌資活動之淨現金'] }),
@@ -2366,6 +2880,9 @@ function initMainApp() {
                 const fcfSingle = (ocfSingle !== null && capexSingle !== null) ? (ocfSingle - capexSingle) : null;
                 const otherIcfSingle = (icfSingle !== null && capexSingle !== null) ? (icfSingle + capexSingle) : null;
                 const interestExpSingle = toThousandVal(calcDelta('interestExpYtd', true));
+                const interestPaidRaw = toThousandVal(calcDelta('payInterestYtd', true));
+                const interestPaidSingle = interestPaidRaw !== null ? Math.abs(interestPaidRaw) : null;
+                const amortizationSingle = toThousandVal(calcDelta('amortizationYtd', true));
                 const cffSingle = toThousandVal(calcDelta('cffYtd', false));
                 const leaseSingle = toThousandVal(calcDelta('leasePrincipalYtd', true));
                 const divPaidSingle = toThousandVal(calcDelta('divPaidYtd', true));
@@ -2381,6 +2898,8 @@ function initMainApp() {
                     fcf: fcfSingle,
                     otherIcfNet: otherIcfSingle,
                     interestExpense: interestExpSingle,
+                    interestPaid: interestPaidSingle,
+                    amortization: amortizationSingle,
                     depreciation: toThousandVal(calcDelta('depYtd', true)),
                     cff: cffSingle,
                     leasePrincipal: leaseSingle,
@@ -2418,6 +2937,8 @@ function initMainApp() {
         const ltmLeasePrincipal = sumField('leasePrincipal');
         const ltmIcfNet = sumField('icfNet');
         const ltmOtherIcfNet = sumField('otherIcfNet');
+        const ltmInterestPaid = sumField('interestPaid');
+        const ltmAmortization = sumField('amortization');
 
 
         return {
@@ -2425,7 +2946,7 @@ function initMainApp() {
             annualCfMap,
             ltmCount: recent4.length,
             ltmQuartersCount,
-            ltm: { ocf: ltmOcf, capex: ltmCapex, fcf: ltmFcf, cff: ltmCff, leasePrincipal: ltmLeasePrincipal, icfNet: ltmIcfNet, otherIcfNet: ltmOtherIcfNet },
+            ltm: { ocf: ltmOcf, capex: ltmCapex, fcf: ltmFcf, cff: ltmCff, leasePrincipal: ltmLeasePrincipal, icfNet: ltmIcfNet, otherIcfNet: ltmOtherIcfNet, ltmInterestPaid, ltmAmortization },
             cffCheckWarning: ""
         };
     }
@@ -2751,7 +3272,8 @@ function initMainApp() {
     }
 
 
-    async function fetchAllFinMindData(stockId) {
+    // BN-3103-01/02/03/04: 雙階段錯峰排程 + 單一串行排隊器 + sb03/sb04/sb05/t05st01 全量補件
+    async function fetchAllFinMindData(stockId, options = {}) {
         const token = getActiveFinMindToken();
         const tokenSig = getTokenSig(token);
         const cached = getFinMindCache(stockId, tokenSig);
@@ -2768,15 +3290,15 @@ function initMainApp() {
         const start5Y = `${currentYear - 5}-01-01`;
 
 
-        const [resFin, resBs, resCf, resDiv, resCap, resDivResult, marketMeta, majorEventsRes] = await Promise.all([
+        // 步驟 2：t=0 僅平行發起 FinMind 5 Core + TaiwanStockDividendResult + OpenAPI 元數據（嚴禁此時並發 MOPS）
+        const [resFin, resBs, resCf, resDiv, resCap, resDivResult, marketMeta] = await Promise.all([
             fetchFinMindDataset("TaiwanStockFinancialStatements", stockId, start6Y, token),
             fetchFinMindDataset("TaiwanStockBalanceSheet", stockId, start3Y, token),
             fetchFinMindDataset("TaiwanStockCashFlowsStatement", stockId, start6Y, token),
             fetchFinMindDataset("TaiwanStockDividend", stockId, start11Y, token),
             fetchFinMindDataset("TaiwanStockCapitalReductionReferencePrice", stockId, start5Y, token),
             fetchFinMindDataset("TaiwanStockDividendResult", stockId, start11Y, token).catch(() => ({ ok: false, data: [] })),
-            fetchCompanyMarketMeta(stockId).catch(() => null),
-            fetchRecentMajorEvents(stockId).catch(() => ({ mopsTimedOutAll: true, events: [] }))
+            fetchCompanyMarketMeta(stockId).catch(() => null)
         ]);
 
 
@@ -2807,7 +3329,6 @@ function initMainApp() {
         const mopsQ4DivMap = new Map();
 
 
-        // BN-DATA-01 & BN-DATA-02: 針對最新 2 季發起最多 2 支 ajax_t164sb05 與 Q_latest 1 支 ajax_t164sb03
         const q0 = cashFlow.quarters[0] || null;
         const q1 = cashFlow.quarters[1] || null;
         const q0Params = q0 ? qKeyToMopsParams(q0.qKey) : null;
@@ -2816,35 +3337,104 @@ function initMainApp() {
         const needQ1AsQ4Div = Boolean(!needQ1MopsCf && q1Params && q1Params.qNum === 4);
 
 
-        const mopsTasks = [];
-        mopsTasks.push(q0Params
-            ? postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t164sb05', {
+        const mopsRunScope = { wafBlocked: false };
+
+
+        // 步驟 3 (Phase 1 串行 MOPS)：sb05(latest) -> sb05(prev) -> sb03(latest)
+        if (typeof options.onPhase === 'function') {
+            try { options.onPhase('phase1'); } catch (e) {}
+        }
+
+
+        const shouldFetchCf0 = Boolean(MOPS_CONFIG.FLAGS.CF_LATEST_Q && q0Params);
+        let mopsCf0Raw = { ok: false, wafBlocked: false, html: "" };
+        if (shouldFetchCf0) {
+            mopsCf0Raw = await enqueueMopsRequest('https://mopsov.twse.com.tw/mops/web/ajax_t164sb05', {
                 encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
                 co_id: stockId, year: q0Params.rocYear, season: q0Params.season
-            })
-            : Promise.resolve({ ok: false, html: "" }));
+            }, mopsRunScope);
+        }
 
 
-        mopsTasks.push((needQ1MopsCf || needQ1AsQ4Div) && q1Params
-            ? postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t164sb05', {
+        const shouldFetchCf1 = Boolean(MOPS_CONFIG.FLAGS.CF_PREV_Q && (needQ1MopsCf || needQ1AsQ4Div) && q1Params);
+        let mopsCf1Raw = { ok: false, wafBlocked: false, html: "" };
+        if (shouldFetchCf1) {
+            mopsCf1Raw = await enqueueMopsRequest('https://mopsov.twse.com.tw/mops/web/ajax_t164sb05', {
                 encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
                 co_id: stockId, year: q1Params.rocYear, season: q1Params.season
-            })
-            : Promise.resolve({ ok: false, html: "" }));
+            }, mopsRunScope);
+        }
 
 
-        mopsTasks.push(q0Params
-            ? postMopsFormHtml('https://mopsov.twse.com.tw/mops/web/ajax_t164sb03', {
+        const shouldFetchBs0 = Boolean(MOPS_CONFIG.FLAGS.BS_LATEST_Q && q0Params);
+        let mopsBs0Raw = { ok: false, wafBlocked: false, html: "" };
+        if (shouldFetchBs0) {
+            mopsBs0Raw = await enqueueMopsRequest('https://mopsov.twse.com.tw/mops/web/ajax_t164sb03', {
                 encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
                 co_id: stockId, year: q0Params.rocYear, season: q0Params.season
-            })
-            : Promise.resolve({ ok: false, html: "" }));
+            }, mopsRunScope);
+        }
 
 
-        const [mopsCf0Raw, mopsCf1Raw, mopsBs0Raw] = await Promise.all(mopsTasks);
+        // 步驟 4 (雙引擎錯峰等待閘門)
+        if (typeof options.waitForPhase2 === 'function') {
+            const proceed = await options.waitForPhase2();
+            if (!proceed) {
+                return {
+                    ok: false,
+                    cancelled: true,
+                    errorMsg: "(批次任務已中斷，MOPS 後段已安全取消)"
+                };
+            }
+        }
+
+
+        // 步驟 5 (Phase 2 串行 MOPS)：t05st01(90天重訊) -> sb04(latest) -> sb04(prevFullYear)
+        if (typeof options.onPhase === 'function') {
+            try { options.onPhase('phase2'); } catch (e) {}
+        }
+
+
+        const majorEventsRes = await fetchRecentMajorEvents(stockId, mopsRunScope).catch(() => ({
+            mopsTimedOutAll: MOPS_CONFIG.FLAGS.MAJOR_EVENTS_90D,
+            wafBlocked: Boolean(mopsRunScope.wafBlocked),
+            events: []
+        }));
+
+
+        const shouldFetchIs0 = Boolean(MOPS_CONFIG.FLAGS.IS_LATEST_Q && q0Params);
+        let mopsIs0Raw = { ok: false, wafBlocked: false, html: "" };
+        if (shouldFetchIs0) {
+            mopsIs0Raw = await enqueueMopsRequest('https://mopsov.twse.com.tw/mops/web/ajax_t164sb04', {
+                encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
+                co_id: stockId, year: q0Params.rocYear, season: q0Params.season
+            }, mopsRunScope);
+        }
+
+
+        const shouldFetchIsPrev = Boolean(MOPS_CONFIG.FLAGS.IS_PREV_FULL_YEAR && q0Params && q0Params.qNum !== 4);
+        let mopsIsPrevYearRaw = { ok: false, wafBlocked: false, html: "" };
+        if (shouldFetchIsPrev) {
+            mopsIsPrevYearRaw = await enqueueMopsRequest('https://mopsov.twse.com.tw/mops/web/ajax_t164sb04', {
+                encodeURIComponent: '1', step: '1', firstin: '1', off: '1', isnew: 'false',
+                co_id: stockId, year: String(q0Params.yearNum - 1 - 1911), season: '04'
+            }, mopsRunScope);
+        }
+
+
+        // 解析 sb05, sb03, sb04
         const mopsCf0 = mopsCf0Raw.ok ? parseMopsCashFlowHtml(mopsCf0Raw.html) : { ok: false, data: null };
         const mopsCf1 = mopsCf1Raw.ok ? parseMopsCashFlowHtml(mopsCf1Raw.html) : { ok: false, data: null };
-        const mopsBs0 = mopsBs0Raw.ok ? parseMopsLeaseLiabHtml(mopsBs0Raw.html) : { ok: false, leaseLiabTotal: null };
+        const mopsBs0 = (mopsBs0Raw.ok && q0) ? parseMopsBalanceSheetHtml(mopsBs0Raw.html, q0.qKey) : { ok: false, leaseLiabTotal: null, detail: null };
+        const mopsIs0 = (mopsIs0Raw.ok && q0Params) ? parseMopsIncomeCostHtml(mopsIs0Raw.html, q0Params) : { ok: false, data: null };
+        const mopsIsPrevYear = (mopsIsPrevYearRaw.ok && q0Params && q0Params.qNum !== 4)
+            ? parseMopsIncomeCostHtml(mopsIsPrevYearRaw.html, {
+                yearNum: q0Params.yearNum - 1,
+                qNum: 4,
+                rocYear: String(q0Params.yearNum - 1 - 1911),
+                season: '04'
+            })
+            : { ok: false, data: null };
 
 
         if (q0Params && q0Params.qNum === 4 && mopsCf0.ok && mopsCf0.data && mopsCf0.data.divPaid !== null) {
@@ -2855,11 +3445,12 @@ function initMainApp() {
         }
 
 
-        // 拆算 Q_latest MOPS 單季現金流補全
+        // 拆算 Q_latest MOPS 單季現金流補全與 sb05 未裁剪投資與押金明細
+        let mopsCfInvestDetail = null;
         if (q0 && mopsCf0.ok && mopsCf0.data) {
             const canSingle = (q0Params.qNum === 1) || (needQ1MopsCf && mopsCf1.ok && mopsCf1.data);
+            const d0 = mopsCf0.data;
             if (canSingle) {
-                const d0 = mopsCf0.data;
                 const d1 = (q0Params.qNum === 1) ? {} : mopsCf1.data;
                 const calcMopsSingle = (k) => {
                     const v0 = d0[k] !== undefined ? d0[k] : null;
@@ -2885,6 +3476,35 @@ function initMainApp() {
                     q0.divPaid = mopsDivPaid > 0 ? -mopsDivPaid : mopsDivPaid;
                 }
                 q0.mopsSupplemented = true;
+
+
+                const prepayEquipInc = calcMopsSingle('prepayEquipInc');
+                const disposalPpe = calcMopsSingle('disposalPpe');
+                const acquireIntangible = calcMopsSingle('acquireIntangible');
+                const depositPaidNet = calcMopsSingle('depositPaidNet');
+                if (prepayEquipInc !== null || disposalPpe !== null || acquireIntangible !== null || depositPaidNet !== null) {
+                    mopsCfInvestDetail = {
+                        periodLabel: `${q0.qKey}單季`,
+                        prepayEquipInc,
+                        disposalPpe,
+                        acquireIntangible,
+                        depositPaidNet
+                    };
+                }
+            } else {
+                const prepayEquipInc = d0.prepayEquipInc ?? null;
+                const disposalPpe = d0.disposalPpe ?? null;
+                const acquireIntangible = d0.acquireIntangible ?? null;
+                const depositPaidNet = d0.depositPaidNet ?? null;
+                if (prepayEquipInc !== null || disposalPpe !== null || acquireIntangible !== null || depositPaidNet !== null) {
+                    mopsCfInvestDetail = {
+                        periodLabel: `${q0.qKey}累計`,
+                        prepayEquipInc,
+                        disposalPpe,
+                        acquireIntangible,
+                        depositPaidNet
+                    };
+                }
             }
         }
 
@@ -2911,9 +3531,41 @@ function initMainApp() {
         }
 
 
+        // BN-3103-03: 計算 sb04 LTM 實測摘要
+        let mopsIncomeSummary = null;
+        if (mopsIs0.ok && mopsIs0.data && q0 && q0Params) {
+            const d0 = mopsIs0.data;
+            const dPrev = (mopsIsPrevYear.ok && mopsIsPrevYear.data) ? mopsIsPrevYear.data : null;
+            const calcLtm = (field) => {
+                if (q0Params.qNum === 4) {
+                    return d0[field] ? d0[field].annual : null;
+                }
+                const curYtd = d0[field] ? d0[field].ytd : null;
+                const prevYtd = d0[field] ? d0[field].prevYtd : null;
+                const prevFull = (dPrev && dPrev[field]) ? dPrev[field].annual : null;
+                if (curYtd !== null && prevFull !== null && prevYtd !== null) {
+                    return curYtd + prevFull - prevYtd;
+                }
+                return null;
+            };
+            mopsIncomeSummary = {
+                qKey: q0.qKey,
+                isQ4: q0Params.qNum === 4,
+                curSingleFinanceCost: (q0Params.qNum !== 4 && d0.financeCost) ? d0.financeCost.single : null,
+                ltmFinanceCost: calcLtm('financeCost'),
+                ltmInterestIncome: calcLtm('interestIncome'),
+                basicEpsQ: (q0Params.qNum !== 4 && d0.basicEps) ? d0.basicEps.single : null,
+                dilutedEpsQ: (q0Params.qNum !== 4 && d0.dilutedEps) ? d0.dilutedEps.single : null,
+                ltmDilutedEps: calcLtm('dilutedEps')
+            };
+        }
+
+
         const mopsStatus = {
-            cfRequestFailed: Boolean(q0Params && (!mopsCf0Raw.ok || ((needQ1MopsCf || needQ1AsQ4Div) && q1Params && !mopsCf1Raw.ok))),
-            bsRequestFailed: Boolean(q0Params && !mopsBs0Raw.ok)
+            cfRequestFailed: Boolean((shouldFetchCf0 && !mopsCf0Raw.ok) || (shouldFetchCf1 && !mopsCf1Raw.ok)),
+            bsRequestFailed: Boolean(shouldFetchBs0 && !mopsBs0Raw.ok),
+            isRequestFailed: Boolean((shouldFetchIs0 && !mopsIs0Raw.ok) || (shouldFetchIsPrev && !mopsIsPrevYearRaw.ok)),
+            wafBlocked: Boolean(mopsRunScope.wafBlocked || (majorEventsRes && majorEventsRes.wafBlocked))
         };
 
 
@@ -3068,6 +3720,9 @@ function initMainApp() {
             dividendMeta,
             capReduction,
             majorEvents: majorEventsRes,
+            mopsBsDetail: mopsBs0.ok ? mopsBs0.detail : null,
+            mopsCfInvestDetail,
+            mopsIncomeSummary,
             mopsStatus,
             marketMeta: {
                 companyName: marketMeta?.companyName || "",
@@ -3107,11 +3762,36 @@ function initMainApp() {
         const isFin = Boolean(fmData.marketMeta && fmData.marketMeta.isFinancialIndustry);
         const finSub5 = (fmData.finStatements || []).slice(0, 5);
         const cfByQKey = new Map(((fmData.cashFlow && fmData.cashFlow.quarters) || []).map(q => [q.qKey, q]));
+        const mStatus = fmData.mopsStatus || null;
+        const mopsInc = fmData.mopsIncomeSummary || null;
 
 
-        if (!isFin && finSub5.length > 0) {
-            const hasInterestFallback = finSub5.some(r => {
+        if (mStatus && mStatus.wafBlocked) {
+            warnings.push("🚫 【MOPS WAF 警示】：偵測到 MOPS 安全性阻擋頁，本次已中止後續 MOPS 請求並降級輸出。");
+        }
+
+
+        if (mStatus && mStatus.isRequestFailed) {
+            warnings.push("⚠️ 【MOPS 損益端點降級】：損益表財務成本實值未取得，維持現流補位口徑。");
+        }
+
+
+        const q0 = (fmData.cashFlow && Array.isArray(fmData.cashFlow.quarters) && fmData.cashFlow.quarters[0]) || null;
+        const bsMeta = fmData.balanceSheetMeta || {};
+        if (mStatus
+            ? (mStatus.cfRequestFailed || mStatus.bsRequestFailed)
+            : (q0 !== null && (!q0.mopsSupplemented || bsMeta.leaseLiabTotal === null || bsMeta.leaseLiabTotal === undefined))
+        ) {
+            warnings.push("⚠️ 【MOPS 端點降級】：租賃負債或單季借償細項未取得，維持估算口徑。");
+        }
+
+
+        if (!isFin && (mopsInc === null || mopsInc.ltmFinanceCost === null || mopsInc.ltmFinanceCost === undefined) && finSub5.length > 0) {
+            const hasInterestFallback = finSub5.some((r, idx) => {
                 if (r.interestExpense !== null && r.interestExpense !== undefined) return false;
+                if (idx === 0 && mopsInc && r.qKey === mopsInc.qKey && mopsInc.curSingleFinanceCost !== null && mopsInc.curSingleFinanceCost !== undefined) {
+                    return false;
+                }
                 const cfRow = cfByQKey.get(r.qKey);
                 return Boolean(cfRow && cfRow.interestExpense !== null && cfRow.interestExpense !== undefined);
             });
@@ -3126,20 +3806,6 @@ function initMainApp() {
             if (cleanedCff) {
                 warnings.push(`⚠️ 【籌資勾稽提醒】：${cleanedCff}`);
             }
-        }
-
-
-        const q0 = (fmData.cashFlow && Array.isArray(fmData.cashFlow.quarters) && fmData.cashFlow.quarters[0]) || null;
-        const bsMeta = fmData.balanceSheetMeta || {};
-        const mStatus = fmData.mopsStatus || null;
-
-
-        if (
-            (q0 !== null && !q0.mopsSupplemented) ||
-            (q0 !== null && (bsMeta.leaseLiabTotal === null || bsMeta.leaseLiabTotal === undefined)) ||
-            Boolean(mStatus && (mStatus.cfRequestFailed || mStatus.bsRequestFailed))
-        ) {
-            warnings.push("⚠️ 【MOPS 端點降級】：租賃負債或單季借償細項未取得，維持估算口徑。");
         }
 
 
@@ -3252,7 +3918,7 @@ function initMainApp() {
         };
 
 
-        // 錨點 1：損益表 (income-statement) — BN-DATA-03 擴展檢核近 4 季共同期
+        // 錨點 1：損益表 (income-statement) — HF-3103-06 興櫃轉板缺奇數季三態分流
         if (isCmSuccess('income-statement')) {
             const parsed = parseCmTableRows(cmResults['income-statement']);
             const fmList = fmData.finStatements || [];
@@ -3274,11 +3940,53 @@ function initMainApp() {
                 const commonKeys = Array.from(cmMap.keys()).filter(k => fmMap.has(k)).sort((a, b) => quarterKeyToSortNum(b) - quarterKeyToSortNum(a));
                 if (commonKeys.length > 0) {
                     const targetQuarters = commonKeys.slice(0, 4);
+                    const verifiedQuarters = [];
                     let anyFinFormat = false;
                     targetQuarters.forEach(targetQ => {
                         const cmRow = cmMap.get(targetQ);
                         const fmRow = fmMap.get(targetQ);
-                        if (fmRow.isFinancialFormat || (fmRow.revenue === null && fmRow.opIncome === null)) {
+                        const isFinFmt = fmRow.isFinancialFormat || (fmRow.revenue === null && fmRow.opIncome === null);
+
+
+                        const evenMatch = targetQ.match(/^(\d{4})\/Q([24])$/);
+                        if (evenMatch) {
+                            const qNum = parseInt(evenMatch[2], 10);
+                            const prevOddQ = `${evenMatch[1]}/Q${qNum - 1}`;
+                            if (!fmMap.has(prevOddQ)) {
+                                if (cmMap.has(prevOddQ)) {
+                                    const cmPrev = cmMap.get(prevOddQ);
+                                    const fmNet = fmRow.netIncome !== null ? fmRow.netIncome : fmRow.parentNetIncome;
+                                    const pairs = isFinFmt
+                                        ? [[cmPrev.netIncome, cmRow.netIncome, fmNet]]
+                                        : [
+                                            [cmPrev.revenue, cmRow.revenue, fmRow.revenue],
+                                            [cmPrev.opIncome, cmRow.opIncome, fmRow.opIncome],
+                                            [cmPrev.netIncome, cmRow.netIncome, fmRow.netIncome]
+                                          ];
+                                    const allAligned = pairs.every(([c1, c2, fVal]) => {
+                                        if (c1 === null || c2 === null || fVal === null) return false;
+                                        const cSum = c1 + c2;
+                                        if ((cSum > 0 && fVal < 0) || (cSum < 0 && fVal > 0)) return false;
+                                        const absDiff = Math.abs(cSum - fVal);
+                                        const relDiff = absDiff / Math.max(Math.abs(fVal), 1);
+                                        return absDiff <= 5 || relDiff <= 0.02;
+                                    });
+                                    if (allAligned) {
+                                        if (isFinFmt) anyFinFormat = true;
+                                        notes.push(`半年報期別切分自動對齊（${targetQ} FinMind 實為 ${qNum === 4 ? 'H2' : 'H1'} 累計口徑，與 CMoney ${prevOddQ}+${targetQ} 合計一致）`);
+                                        verifiedQuarters.push(targetQ);
+                                        return;
+                                    }
+                                } else {
+                                    notes.push(`興櫃轉板期別口徑不一致（${targetQ} FinMind 實為 ${qNum === 4 ? 'H2' : 'H1'} 累計口徑，CMoney 缺 ${prevOddQ} 無法比對已略過）`);
+                                    return;
+                                }
+                            }
+                        }
+
+
+                        verifiedQuarters.push(targetQ);
+                        if (isFinFmt) {
                             anyFinFormat = true;
                             const fmNet = fmRow.netIncome !== null ? fmRow.netIncome : fmRow.parentNetIncome;
                             checkField("損益", targetQ, "稅後淨利", cmRow.netIncome, fmNet, false);
@@ -3289,7 +3997,9 @@ function initMainApp() {
                         }
                     });
                     if (anyFinFormat) notes.push("金融業損益略過營收/營益口徑，僅核對稅後淨利");
-                    passedItems.push(`損益 ${targetQuarters.join(',')}`);
+                    if (verifiedQuarters.length > 0) {
+                        passedItems.push(`損益 ${verifiedQuarters.join(',')}`);
+                    }
                     if (cmLatest && fmLatest && cmLatest !== fmLatest) {
                         notes.push(`損益最新期別差異(CM:${cmLatest}/FM:${fmLatest}，已對齊${targetQuarters[0]})`);
                     }
@@ -3403,7 +4113,7 @@ function initMainApp() {
         }
 
 
-        // 錨點 3：現金流量表 OCF (cash-flow) — BN-DATA-03 擴展檢核近 4 季共同期，嚴禁比對自由現金流
+        // 錨點 3：現金流量表 OCF (cash-flow) — HF-3103-06 興櫃轉板缺奇數季三態分流，嚴禁比對自由現金流
         if (isCmSuccess('cash-flow')) {
             const parsed = parseCmTableRows(cmResults['cash-flow']);
             const fmQuarters = (fmData.cashFlow && fmData.cashFlow.quarters) || [];
@@ -3424,10 +4134,40 @@ function initMainApp() {
                     const commonKeys = Array.from(cmMap.keys()).filter(k => fmMap.has(k)).sort((a, b) => quarterKeyToSortNum(b) - quarterKeyToSortNum(a));
                     if (commonKeys.length > 0) {
                         const targetQuarters = commonKeys.slice(0, 4);
+                        const verifiedQuarters = [];
                         targetQuarters.forEach(targetQ => {
+                            const evenMatch = targetQ.match(/^(\d{4})\/Q([24])$/);
+                            if (evenMatch) {
+                                const qNum = parseInt(evenMatch[2], 10);
+                                const prevOddQ = `${evenMatch[1]}/Q${qNum - 1}`;
+                                if (!fmMap.has(prevOddQ)) {
+                                    if (cmMap.has(prevOddQ)) {
+                                        const c1 = cmMap.get(prevOddQ).ocf;
+                                        const c2 = cmMap.get(targetQ).ocf;
+                                        const fVal = fmMap.get(targetQ).ocf;
+                                        if (c1 !== null && c2 !== null && fVal !== null) {
+                                            const cSum = c1 + c2;
+                                            const sameSign = !((cSum > 0 && fVal < 0) || (cSum < 0 && fVal > 0));
+                                            const absDiff = Math.abs(cSum - fVal);
+                                            const relDiff = absDiff / Math.max(Math.abs(fVal), 1);
+                                            if (sameSign && (absDiff <= 5 || relDiff <= 0.02)) {
+                                                notes.push(`半年報期別切分自動對齊（${targetQ} FinMind 實為 ${qNum === 4 ? 'H2' : 'H1'} 累計口徑，與 CMoney ${prevOddQ}+${targetQ} 合計一致）`);
+                                                verifiedQuarters.push(targetQ);
+                                                return;
+                                            }
+                                        }
+                                    } else {
+                                        notes.push(`興櫃轉板期別口徑不一致（${targetQ} FinMind 實為 ${qNum === 4 ? 'H2' : 'H1'} 累計口徑，CMoney 缺 ${prevOddQ} 無法比對已略過）`);
+                                        return;
+                                    }
+                                }
+                            }
+                            verifiedQuarters.push(targetQ);
                             checkField("現流", targetQ, "營業活動現金流(OCF)", cmMap.get(targetQ).ocf, fmMap.get(targetQ).ocf, false);
                         });
-                        passedItems.push(`現流 ${targetQuarters.join(',')}`);
+                        if (verifiedQuarters.length > 0) {
+                            passedItems.push(`現流 ${verifiedQuarters.join(',')}`);
+                        }
                         if (cmLatest && fmLatest && cmLatest !== fmLatest) {
                             notes.push(`現流最新期別差異(CM:${cmLatest}/FM:${fmLatest}，已對齊${targetQuarters[0]})`);
                         }
@@ -3532,20 +4272,21 @@ function initMainApp() {
         }
 
 
+        const uniqueNotes = Array.from(new Set(notes));
         const outLines = [];
         if (anomalies.length > 0) {
             outLines.push("🚨 【雙源校驗異常警告 — 請 AI 主動於報告最前方提醒用戶人工核查】");
             anomalies.forEach(a => {
                 outLines.push(`- [${a.moduleLabel} ${a.period}] ${a.field}：CMoney = ${a.cmDisplay} vs FinMind = ${a.fmDisplay}（${a.reason}）`);
             });
-            if (notes.length > 0) {
-                outLines.push(`ℹ️ 期別說明：${notes.join('；')}`);
+            if (uniqueNotes.length > 0) {
+                outLines.push(`ℹ️ 期別說明：${uniqueNotes.join('；')}`);
             }
         } else if (passedItems.length > 0) {
-            const noteStr = notes.length > 0 ? `；${notes.join('；')}` : "";
+            const noteStr = uniqueNotes.length > 0 ? `；${uniqueNotes.join('；')}` : "";
             outLines.push(`🛡️ 【雙源自動校驗】：PASS（CMoney 與 FinMind MOPS 近4季/最新共同期 ${passedItems.join('、')} 核對一致，誤差 < 2%${noteStr}）`);
         } else {
-            const noteStr = notes.length > 0 ? `（${notes.join('；')}）` : "（無可核對之 CMoney 財報/股利模組）";
+            const noteStr = uniqueNotes.length > 0 ? `（${uniqueNotes.join('；')}）` : "（無可核對之 CMoney 財報/股利模組）";
             outLines.push(`ℹ️ 【雙源自動校驗】：已略過${noteStr}`);
         }
 
@@ -3572,7 +4313,7 @@ function initMainApp() {
         }
 
 
-        // v3.10.2 全域表頭三大品質警示彙整（單抓與雙引擎批次皆適用）
+        // v3.10.2 / v3.10.3 全域表頭品質警示彙整（單抓與雙引擎批次皆適用）
         const headerQualityWarnings = collectFinMindQualityWarnings(fmData);
         if (headerQualityWarnings.length > 0) {
             out.push(...headerQualityWarnings);
@@ -3617,14 +4358,15 @@ function initMainApp() {
         }
 
 
-        // 1.1 損益表白箱補充細項 (近5季)
+        // 1.1 損益表白箱補充細項 (近5季) + BN-3103-03 MOPS sb04 財務成本/利息收入/稀釋 EPS 實測
         out.push("");
         out.push("[MOPS 損益表白箱補充細項 (近5季單季 | 單位: 仟元)]");
         out.push("季度\t營業成本\t營業毛利\t利息費用");
         const finSub5 = (fmData.finStatements || []).slice(0, 5);
         const cfByQKey = new Map(((fmData.cashFlow && fmData.cashFlow.quarters) || []).map(q => [q.qKey, q]));
+        const mopsInc = fmData.mopsIncomeSummary || null;
         if (finSub5.length > 0) {
-            finSub5.forEach(r => {
+            finSub5.forEach((r, idx) => {
                 if (isFin) {
                     out.push(`${r.qKey}\t-\t-\t-`);
                 } else {
@@ -3633,6 +4375,8 @@ function initMainApp() {
                     let intTxt = "-";
                     if (r.interestExpense !== null && r.interestExpense !== undefined) {
                         intTxt = fmtThousand(r.interestExpense);
+                    } else if (idx === 0 && mopsInc && r.qKey === mopsInc.qKey && mopsInc.curSingleFinanceCost !== null && mopsInc.curSingleFinanceCost !== undefined) {
+                        intTxt = `${fmtThousand(mopsInc.curSingleFinanceCost)}(MOPS損益實測)`;
                     } else {
                         const cfRow = cfByQKey.get(r.qKey);
                         if (cfRow && cfRow.interestExpense !== null && cfRow.interestExpense !== undefined) {
@@ -3642,6 +4386,19 @@ function initMainApp() {
                     out.push(`${r.qKey}\t${cogsTxt}\t${gpTxt}\t${intTxt}`);
                 }
             });
+            if (isFin) {
+                out.push("MOPS sb04 損益實測摘要（財務成本/利息收入/基本及稀釋EPS）：- (金融業不適用)");
+            } else if (mopsInc && (
+                mopsInc.ltmFinanceCost !== null ||
+                mopsInc.ltmInterestIncome !== null ||
+                mopsInc.basicEpsQ !== null ||
+                mopsInc.dilutedEpsQ !== null ||
+                mopsInc.ltmDilutedEps !== null
+            )) {
+                const ltmMethodHint = mopsInc.isQ4 ? "" : "（本期累計 ＋ 上年全年 － 去年同期）";
+                const fmtEps = (v) => (v !== null && Number.isFinite(v)) ? v.toFixed(2) : "-";
+                out.push(`MOPS sb04 損益實測摘要 (${mopsInc.qKey})：LTM 財務成本淨額 = ${fmtThousand(mopsInc.ltmFinanceCost)} 仟元${ltmMethodHint} | LTM 利息收入 = ${fmtThousand(mopsInc.ltmInterestIncome)} 仟元 | 當季基本 EPS = ${fmtEps(mopsInc.basicEpsQ)} | 當季稀釋 EPS = ${fmtEps(mopsInc.dilutedEpsQ)} | LTM 稀釋 EPS = ${fmtEps(mopsInc.ltmDilutedEps)}`);
+            }
             out.push("ℹ️ 註：所得稅費用與歸母淨利已列於上方損益表（已相容上游 TAX 鍵名）。");
         } else {
             out.push("(查無損益表白箱補充細項資料)");
@@ -3679,7 +4436,7 @@ function initMainApp() {
         }
 
 
-        // 2.1 資產負債表白箱補充細項 (近5季)
+        // 2.1 資產負債表白箱補充細項 (近5季，嚴格維持 11 欄結構不變)
         out.push("");
         out.push("[MOPS 資產負債表白箱補充細項 (近5季季末 | 單位: 仟元)]");
         out.push("季度\t其他金融資產-流動\tFVOCI非流動\tFVTPL非流動\tAC非流動\t其他非流動資產\t應付票據及帳款\t商譽\t使用權資產\t遞延所得稅資產\t採用權益法之投資");
@@ -3691,8 +4448,26 @@ function initMainApp() {
         } else {
             out.push("(查無資產負債表白箱補充細項資料)");
         }
-        out.push("ℹ️ 註：AC 流動（按攤銷後成本衡量之金融資產）、其他應收款與無形資產請見上方 14 欄主表；投資性不動產與預付設備款 FinMind 上游未單獨收錄，若有需要請以 MOPS 或聯網人工補件。");
+        out.push("ℹ️ 註：AC 流動（按攤銷後成本衡量之金融資產）、其他應收款與無形資產請見上方 14 欄主表；投資性不動產與預付設備款 FinMind 上游未單獨收錄，若有需要請併看下方 MOPS 實測補件或以財報附註補查。");
         out.push('ℹ️ 符號說明："0" 代表財報列報為零；"-" 代表該端點未單獨收錄或無資料。');
+
+
+        // 2.2 BN-3103-04: MOPS 資負主表實測補件 (零額外請求複用 sb03)
+        const mBs = fmData.mopsBsDetail;
+        if (mBs) {
+            out.push("");
+            out.push("[MOPS 資負主表實測補件 (單位: 仟元)]");
+            out.push(`科目\t${mBs.qKey}\t去年同季`);
+            const maskFinBs = (v) => isFin ? "- (金融業不適用)" : fmtThousand(v);
+            out.push(`流動資產合計\t${maskFinBs(mBs.currentAssetsTotal)}\t${maskFinBs(mBs.currentAssetsTotalYoY)}`);
+            out.push(`流動負債合計\t${maskFinBs(mBs.currentLiabTotal)}\t${maskFinBs(mBs.currentLiabTotalYoY)}`);
+            out.push(`不動產、廠房及設備(PPE)\t${fmtThousand(mBs.ppeNet)}\t${fmtThousand(mBs.ppeNetYoY)}`);
+            out.push(`投資性不動產淨額\t${fmtThousand(mBs.investmentProperty)}\t${fmtThousand(mBs.investmentPropertyYoY)}`);
+            out.push(`合約資產－流動\t${fmtThousand(mBs.contractAssetsCurr)}\t${fmtThousand(mBs.contractAssetsCurrYoY)}`);
+            out.push(`合約資產－非流動\t${fmtThousand(mBs.contractAssetsNonCurr)}\t-`);
+            out.push(`其他應付款\t${fmtThousand(mBs.otherPayables)}\t${fmtThousand(mBs.otherPayablesYoY)}`);
+            out.push("ℹ️ 註：以上由 MOPS sb03 資負主表實測補件；存出保證金期末餘額與預付設備款期末餘額於 sb03 均併入「其他非流動資產」，該兩項期末餘額與受限制現金／質押資產明細仍須由財報 PDF 附註或 AI 聯網補查。");
+        }
 
 
         // 3. 現金流量表 (最近 8 季單季拆算 + LTM + MOPS 雙源補齊 + ΔDebt 防呆 + 假警報抑制 + 發息備援)
@@ -3706,7 +4481,8 @@ function initMainApp() {
             const ltmCovTag = validLtmQ === 4 ? "(4季完整)" : `(覆蓋 ${validLtmQ} 季)`;
             const ltmCapexTxt = isFin ? "- (金融業不適用)" : fmtThousand(cf.ltm.capex);
             const ltmFcfTxt = isFin ? "- (金融業不適用)" : fmtThousand(cf.ltm.fcf);
-            out.push(`近${cf.ltmCount}季(LTM)彙總 ${ltmCovTag}：真實OCF = ${fmtThousand(cf.ltm.ocf)} | 真實Capex = ${ltmCapexTxt} | 真實FCF = ${ltmFcfTxt} | 籌資現金流(CFF) = ${fmtThousand(cf.ltm.cff)} | 租賃本金償還 = ${fmtThousand(cf.ltm.leasePrincipal)}`);
+            const ltmIntPaidTxt = isFin ? "- (金融業不適用)" : fmtThousand(cf.ltm.ltmInterestPaid);
+            out.push(`近${cf.ltmCount}季(LTM)彙總 ${ltmCovTag}：真實OCF = ${fmtThousand(cf.ltm.ocf)} | 真實Capex = ${ltmCapexTxt} | 真實FCF = ${ltmFcfTxt} | 籌資現金流(CFF) = ${fmtThousand(cf.ltm.cff)} | 租賃本金償還 = ${fmtThousand(cf.ltm.leasePrincipal)} | 支付之利息 = ${ltmIntPaidTxt} | 攤銷費用 = ${fmtThousand(cf.ltm.ltmAmortization)}`);
             if (cf.cffCheckWarning) {
                 out.push(cf.cffCheckWarning);
             }
@@ -3763,6 +4539,20 @@ function initMainApp() {
             out.push("(查無投資活動現金流白箱檢核資料)");
         }
         out.push('ℹ️ 符號說明："0" 代表財報列報為零；"-" 代表該端點未單獨收錄或無資料。');
+
+
+        // 3.2 BN-3103-04: MOPS sb05 未裁剪投資與押金明細 (零額外請求複用 sb05)
+        const mCfInv = fmData.mopsCfInvestDetail;
+        if (mCfInv) {
+            out.push("");
+            out.push(`[MOPS sb05 未裁剪投資與押金明細 (${mCfInv.periodLabel} | 單位: 仟元)]`);
+            const maskFinCf = (v) => isFin ? "- (金融業不適用)" : fmtThousand(v);
+            out.push(`預付設備款增加\t${maskFinCf(mCfInv.prepayEquipInc)}`);
+            out.push(`處分不動產、廠房及設備\t${maskFinCf(mCfInv.disposalPpe)}`);
+            out.push(`取得無形資產\t${maskFinCf(mCfInv.acquireIntangible)}`);
+            out.push(`存出保證金淨變動\t${maskFinCf(mCfInv.depositPaidNet)}`);
+            out.push("ℹ️ 註：存出保證金期末餘額、預付設備款期末餘額（兩者於 sb03 均併入其他非流動資產）與資本化利息精確金額，仍須由財報 PDF 附註或 AI 聯網補查。");
+        }
 
 
         // 4. 股利政策與公積配息判定 (含 X/Z/Y 摘要與 SCRIPT-FIX-07 櫃轉市年資回退防禦)
@@ -4216,7 +5006,7 @@ function initMainApp() {
 
                     const minMatch = tText.match(/最低目標價[\s\n\r]*([0-9.,]+)(?:[\s\n\r]*(\([+-]?[0-9.]+%\)|[+-]?[0-9.]+%))?/);
                     if (minMatch) {
-                        minTarget = minMatch[2] ? `${midMatch ? minMatch[1] : minMatch[1]} (${minMatch[2].replace(/[()]/g, '')})` : minMatch[1];
+                        minTarget = minMatch[2] ? `${minMatch[1]} (${minMatch[2].replace(/[()]/g, '')})` : minMatch[1];
                     }
                 }
 
@@ -4992,7 +5782,14 @@ function initMainApp() {
             const codeMatch = window.location.pathname.match(/\/stock\/([A-Za-z0-9]+)(?:[\/\?#]|$)/);
             const curCode = codeMatch ? codeMatch[1].toUpperCase() : "";
             const stockName = doc.querySelector('.stockData__name')?.innerText || "";
-            const profileIndustryText = Array.from(doc.querySelectorAll('.profile__item')).map(el => el.innerText || "").join(" ");
+            // BN-3103-05: 僅讀取「產業」或「產業別」欄位，徹底隔離「經營項目」避免軟體股誤判金融業
+            const profileIndustryText = Array.from(doc.querySelectorAll('.profile__item')).map(el => {
+                const titleEl = el.querySelector('.profile__itemTitle');
+                const title = (titleEl?.innerText || "").replace(/[\u00A0\t\r\n ]+/g, '').trim();
+                if (title !== '產業' && title !== '產業別') return "";
+                const contentEl = el.querySelector('.profile__itemContent');
+                return contentEl ? (contentEl.innerText || "") : (el.innerText || "").replace(titleEl?.innerText || "", '');
+            }).join(" ");
             let isFinIndustry = getCachedIsFinancialFromMarket(curCode)
                 || FINANCIAL_INDUSTRY_REGEX.test(profileIndustryText)
                 || FINANCIAL_INDUSTRY_REGEX.test(stockName);
@@ -5334,7 +6131,14 @@ function initMainApp() {
             if (sb) sb.innerText = "⏳ 背景抓取 FinMind API...";
 
 
-            fetchAllFinMindData(stockId).then((fmRes) => {
+            fetchAllFinMindData(stockId, {
+                onPhase: (phase) => {
+                    if (activeBatchRunId !== runId || !sb) return;
+                    sb.innerText = phase === 'phase1'
+                        ? "⏳ 背景抓取 FinMind + MOPS (Phase 1)..."
+                        : "⏳ 背景抓取 MOPS 後段補件 (Phase 2)...";
+                }
+            }).then((fmRes) => {
                 if (activeBatchRunId !== runId) return;
                 isStandaloneFinMindRunning = false;
                 if (btn) {
@@ -5401,7 +6205,7 @@ function initMainApp() {
         }
 
 
-        // 情境 3 & 4：純 CMoney 或 雙引擎平行模式
+        // 情境 3 & 4：純 CMoney 或 雙引擎平行錯峰模式
         isStandaloneFinMindRunning = false;
         const btnInit = document.getElementById('cm-btn-batch-exec');
         if (btnInit) {
@@ -5444,20 +6248,44 @@ function initMainApp() {
         window.open(targetUrl, "CMScrapeWorker");
 
 
-        // 妥協案 F: 主分頁閉包維護 fmState，絕不寫入 cm_batch_task
+        // 妥協案 F & BN-3103-02: 主分頁閉包維護 fmState 與 Phase 2 錯峰閘門，絕不寫入 cm_batch_task
         const fmState = {
             enabled: finmindChecked,
             done: !finmindChecked,
             startedAt: Date.now(),
+            phase2Triggered: false,
+            phase2StartedAt: 0,
+            phase2Cancelled: false,
+            triggerPhase2: null,
             data: null,
             errorMsg: null
         };
 
 
+        const cancelPhase2 = () => {
+            fmState.phase2Cancelled = true;
+            if (typeof fmState.triggerPhase2 === 'function') {
+                const fn = fmState.triggerPhase2;
+                fmState.triggerPhase2 = null;
+                try { fn(false); } catch (e) {}
+            }
+        };
+        activePhase2Cancel = cancelPhase2;
+
+
         if (finmindChecked) {
-            fetchAllFinMindData(stockId).then((fmRes) => {
+            fetchAllFinMindData(stockId, {
+                waitForPhase2: () => {
+                    if (fmState.phase2Cancelled) return Promise.resolve(false);
+                    if (fmState.phase2Triggered) return Promise.resolve(true);
+                    return new Promise((resolve) => {
+                        fmState.triggerPhase2 = resolve;
+                    });
+                }
+            }).then((fmRes) => {
                 if (activeBatchRunId !== taskId || fmState.done) return;
                 fmState.done = true;
+                if (activePhase2Cancel === cancelPhase2) activePhase2Cancel = null;
                 if (fmRes && fmRes.ok) {
                     fmState.data = fmRes;
                 } else {
@@ -5466,6 +6294,7 @@ function initMainApp() {
             }).catch(() => {
                 if (activeBatchRunId !== taskId || fmState.done) return;
                 fmState.done = true;
+                if (activePhase2Cancel === cancelPhase2) activePhase2Cancel = null;
                 fmState.errorMsg = "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
             });
         }
@@ -5484,6 +6313,8 @@ function initMainApp() {
 
             // 判定順位 1：任務已清除或被新批次指紋取代
             if (!task || task.id !== taskId) {
+                cancelPhase2();
+                if (activePhase2Cancel === cancelPhase2) activePhase2Cancel = null;
                 if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = !location.pathname.includes('/stock/'); }
                 setQuickButtonsDisabled(false);
                 clearInterval(batchMonitorTimer);
@@ -5503,6 +6334,8 @@ function initMainApp() {
             if (task.active && (Date.now() - lastProgressAt > 180000)) {
                 clearInterval(batchMonitorTimer);
                 batchMonitorTimer = null;
+                cancelPhase2();
+                if (activePhase2Cancel === cancelPhase2) activePhase2Cancel = null;
                 if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = !location.pathname.includes('/stock/'); }
                 setQuickButtonsDisabled(false);
                 task.active = false;
@@ -5516,31 +6349,46 @@ function initMainApp() {
             // 判定順位 4 (終態 2)：Worker 正常完賽 (!task.active 或 task.queue.length === 0)
             if (!task.active || task.queue.length === 0) {
                 if (fmState.enabled && !fmState.done) {
-                    if (Date.now() - fmState.startedAt < 15000) {
-                        if (btn) btn.innerText = "⏳ 等待 FinMind/MOPS 補件與校驗...";
-                        if (sb) sb.innerText = "⏳ 等待 FinMind/MOPS API 回傳...";
+                    if (!fmState.phase2Triggered) {
+                        fmState.phase2Triggered = true;
+                        fmState.phase2StartedAt = Date.now();
+                        if (typeof fmState.triggerPhase2 === 'function') {
+                            const triggerFn = fmState.triggerPhase2;
+                            fmState.triggerPhase2 = null;
+                            try { triggerFn(true); } catch (e) {}
+                        }
+                    }
+                    if (Date.now() - fmState.phase2StartedAt < 25000) {
+                        if (btn) btn.innerText = "⏳ 等待 MOPS 後段補件與校驗...";
+                        if (sb) sb.innerText = "⏳ 等待 MOPS Phase 2 完成...";
                         return;
                     } else {
                         fmState.done = true;
-                        fmState.errorMsg = "(FinMind 維護中、額度已達上限或暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
+                        fmState.errorMsg = "(MOPS 後段補件逾時或 FinMind 暫無回應，本次略過雙源校驗，維持人工/AI 聯網補件)";
                     }
                 }
 
 
                 clearInterval(batchMonitorTimer);
                 batchMonitorTimer = null;
+                if (activePhase2Cancel === cancelPhase2) activePhase2Cancel = null;
                 if (btn) { btn.innerText = "⚡ 自動開頁彙整勾選資料"; btn.disabled = !location.pathname.includes('/stock/'); }
                 setQuickButtonsDisabled(false);
 
 
-                // 批次金融業識別保底遮罩與基本資料掛牌年數擷取
+                // 批次金融業識別保底遮罩與基本資料掛牌年數擷取 (BN-3103-05: 僅讀取產業欄位)
                 const profileLines = task.results ? task.results['profile'] : null;
                 const profileListingYears = extractListingYearsFromProfileLines(profileLines);
-                const profileText = Array.isArray(profileLines) ? profileLines.join('\n') : "";
+                const profileIndustryLineVal = Array.isArray(profileLines)
+                    ? profileLines
+                        .filter(l => typeof l === 'string' && /^(?:產業類別|產業別|產業)\t/.test(l))
+                        .map(l => l.split('\t')[1] || "")
+                        .join(" ")
+                    : "";
                 const isBatchFinIndustry = Boolean(
                     (fmState.data && fmState.data.ok && fmState.data.marketMeta && fmState.data.marketMeta.isFinancialIndustry) ||
                     (fmState.data && fmState.data.ok && Array.isArray(fmState.data.finStatements) && fmState.data.finStatements.some(r => r.isFinancialFormat)) ||
-                    FINANCIAL_INDUSTRY_REGEX.test(profileText) ||
+                    FINANCIAL_INDUSTRY_REGEX.test(profileIndustryLineVal) ||
                     FINANCIAL_INDUSTRY_REGEX.test(stockNameSnapshot) ||
                     getCachedIsFinancialFromMarket(task.stockId)
                 );
@@ -5897,7 +6745,7 @@ function initMainApp() {
     }
 
 
-    // [SYNC-01] Google 試算表 CSV URL 轉譯與 HTML 防禦
+    // [SYNC-01] Google 試算表 CSV URL 轉譯與 HTML 防禦 (OFF-03: 未匹配時原樣回傳 url)
     function getGoogleSheetsCsvUrl(url) {
         if (!url) return '';
         const idMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
@@ -6039,7 +6887,6 @@ function initMainApp() {
         const panel = document.createElement('div'); panel.id = 'cm-main-panel';
 
 
-        // v3.10.2: 雙欄 + 通欄 3 欄財務矩陣、頂部即時五檔[⚡單抓]、#acc-tech雙[⚡單抓] 與 FinMind獨立單抓按鈕
         const cbHtml = `
             <div class="cm-checkbox-area-grid">
                 <!-- 頂部通欄 -->
@@ -6049,6 +6896,7 @@ function initMainApp() {
                         <button type="button" id="cm-btn-realtime-single" class="cm-btn-rename" style="height: auto; padding: 2px 6px; font-size: ${ui.f11}px; background: #17a2b8; color: #fff; border-color: #17a2b8; white-space: nowrap; flex-shrink: 0;" title="立即抓取即時五檔與內外盤比並複製（主頁籤原地抓取，子頁籤背景跳轉抓取）">⚡單抓</button>
                     </div>
                 </div>
+
 
                 <!-- 左欄：技術分析 -->
                 <div class="cm-grid-left">
@@ -6083,6 +6931,7 @@ function initMainApp() {
                     </details>
                 </div>
 
+
                 <!-- 右欄：基本分析 + 籌碼分析 + ETF專區 -->
                 <div class="cm-grid-right">
                     <details id="acc-basic" ${ACC_STATE['acc-basic'] ? 'open' : ''}>
@@ -6096,12 +6945,14 @@ function initMainApp() {
                         </div>
                     </details>
 
+
                     <details id="acc-chip" ${ACC_STATE['acc-chip'] ? 'open' : ''}>
                         <summary>籌碼分析</summary>
                         <div class="cm-checkbox-grid">
                             <label class="cm-cb-label"><input type="checkbox" class="cm-cb-input cm-module-cb" value="shareholding"> 大戶散戶</label>
                         </div>
                     </details>
+
 
                     <details id="acc-etf" ${ACC_STATE['acc-etf'] ? 'open' : ''}>
                         <summary>ETF 專區</summary>
@@ -6115,6 +6966,7 @@ function initMainApp() {
                         </div>
                     </details>
                 </div>
+
 
                 <!-- 底部通欄：財務分析 3 欄矩陣 (個股顯示 / ETF 隱藏) -->
                 <div class="cm-grid-full">
@@ -6143,9 +6995,10 @@ function initMainApp() {
         panel.innerHTML = `
             <div id="cm-panel-head">
                 <button id="cm-toggle-left" class="cm-toggle-btn">◀ 設定</button>
-                <span>數據助手 v3.10.2</span>
+                <span>數據助手 v3.10.3</span>
                 <button id="cm-toggle-right" class="cm-toggle-btn">參數 ▶</button>
             </div>
+
 
             <div class="cc-drawer-row">
                 <!-- 左抽屜：系統與全域設定 -->
@@ -6157,14 +7010,17 @@ function initMainApp() {
                         <div class="cm-conf-row">側邊吸附位置: <select id="cfg-drawer-side" class="cm-conf-select"><option value="left" ${CONFIG.drawer_side === 'left' ? 'selected' : ''}>左側</option><option value="right" ${CONFIG.drawer_side === 'right' ? 'selected' : ''}>右側</option></select></div>
                         <div class="cm-conf-row">K線數據排序: <select id="cfg-kline-sort" class="cm-conf-select"><option value="desc" ${CONFIG.kline_sort === 'desc' ? 'selected' : ''}>倒序(新➔舊)</option><option value="asc" ${CONFIG.kline_sort === 'asc' ? 'selected' : ''}>正序(舊➔新)</option></select></div>
 
+
                         <div class="cm-json-title">🎯 智慧路由預設組合</div>
                         <div class="cm-conf-row">個股預設組合: <select id="cfg-def-stock-prof" class="cm-conf-select"></select></div>
                         <div class="cm-conf-row">ETF 預設組合: <select id="cfg-def-etf-prof" class="cm-conf-select"></select></div>
+
 
                         <div class="cm-json-title">☁️ 雲端名單同步</div>
                         <div style="font-size: ${ui.f12}px; color: #aaa;">Google 試算表位址 (CSV):</div>
                         <input type="text" id="cfg-sync-sheet-url" class="cm-conf-input" style="width: 100%; text-align: left; margin-top: 3px; box-sizing: border-box;" value="${escapeHtml(CONFIG.sync_sheet_url)}">
                         <button id="cm-btn-sync-sheet" class="cm-btn" style="background: #17a2b8; color: #fff; margin-top: 6px;">🔄 立即同步雲端名單</button>
+
 
                         <div class="cm-json-title">🔑 FinMind API 授權</div>
                         <div style="font-size: ${ui.f12}px; color: #aaa;">免費註冊 finmindtrade.com 可提升額度至 600次/時（留空則以匿名 300次/時執行）<a href="https://finmindtrade.com/" target="_blank" rel="noopener noreferrer" style="color:#17a2b8;">註冊/取得 Token</a></div>
@@ -6173,12 +7029,15 @@ function initMainApp() {
                             <button type="button" id="cm-btn-toggle-fm-token" class="cm-btn-rename" title="顯示/隱藏 Token">👁️</button>
                         </div>
 
+
                         <div style="font-size: ${ui.f12}px; color: #aaa; margin: 12px 0 2px 0;">熱鍵組合：^=Ctrl, +=Shift, !=Alt</div>
                         <div class="cm-conf-row">單頁抓取熱鍵: <input type="text" id="cfg-hk-single" class="cm-conf-input" style="width: 5.5em; min-width: 5.5em;" value="${escapeHtml(CONFIG.hotkey_single)}"></div>
                         <div class="cm-conf-row">批量彙整熱鍵: <input type="text" id="cfg-hk-batch" class="cm-conf-input" style="width: 5.5em; min-width: 5.5em;" value="${escapeHtml(CONFIG.hotkey_batch)}"></div>
                         <div class="cm-conf-row">重新複製熱鍵: <input type="text" id="cfg-hk-recopy" class="cm-conf-input" style="width: 5.5em; min-width: 5.5em;" value="${escapeHtml(CONFIG.hotkey_recopy)}"></div>
 
+
                         <button id="cm-cfg-save-sys" class="cm-btn cm-btn-save" style="margin-top: 12px;">💾 儲存系統設定並重整</button>
+
 
                         <div class="cm-json-title">🔄 雙腳本共用互通</div>
                         <textarea id="cm-json-io-shared" class="cm-list-area" placeholder="貼上共用 JSON..."></textarea>
@@ -6188,6 +7047,7 @@ function initMainApp() {
                             <button id="cm-btn-exp-cp-sh" class="cm-json-btn">匯出並複製</button>
                             <button id="cm-btn-imp-ap-sh" class="cm-json-btn">匯入並重整</button>
                         </div>
+
 
                         <div class="cm-json-title">💾 數據助手全設定備份</div>
                         <textarea id="cm-json-io-full" class="cm-list-area" placeholder="貼上完整備份 JSON..."></textarea>
@@ -6199,6 +7059,7 @@ function initMainApp() {
                         </div>
                     </div>
                 </div>
+
 
                 <!-- 中央舞台 -->
                 <div class="cc-center-stage">
@@ -6217,20 +7078,25 @@ function initMainApp() {
                         <button id="cm-btn-save-profile" class="cm-btn cm-btn-save" style="margin-bottom:0;">💾 儲存組合勾選狀態</button>
                     </div>
 
+
                     <button id="cm-btn-batch-exec" class="cm-btn cm-btn-batch">⚡ 自動開頁彙整勾選資料</button>
                     <button id="cm-btn-recopy" class="cm-btn" style="background: #17a2b8; color: #fff; margin-bottom: 8px;">📋 重新複製上次數據</button>
 
+
                     <hr style="border: 0.5px solid #444; margin: 5px 0 10px 0; width:100%;">
                     <div id="cm-smart-info" style="color: #00ff00; font-size: ${ui.f12}px; text-align: center; margin-bottom: 8px;"></div>
+
 
                     <div id="cm-single-wrapper" style="display: flex; gap: 8px; margin-bottom: 8px;">
                         <input type="number" id="cm-override-limit" placeholder="自訂筆數" style="width: 5.5em; min-width: 5.5em; background:#444; color:#fff; border:1px solid #666; border-radius:4px; text-align:center; font-size: ${ui.f13}px; box-sizing: border-box;">
                         <button id="cm-btn-single-exec" class="cm-btn cm-btn-single" style="margin-bottom:0; flex:1;">🎯 抓取當前單一頁面</button>
                     </div>
 
+
                     <button id="cm-panel-close-btn" class="cm-btn" style="background:#444; color:#fff;">✖ 隱藏助手面板</button>
                     <div id="cm-status-bar">Ready</div>
                 </div>
+
 
                 <!-- 右抽屜：抓取筆數與名單參數 (徹底解耦左抽屜 Storage Key) -->
                 <div id="drawer-right" class="cc-drawer">
@@ -6266,9 +7132,11 @@ function initMainApp() {
                             </div>
                         </details>
 
+
                         <div class="cm-json-title">📋 股利頻率名單</div>
                         <div style="font-size: ${ui.f12}px; color: #aaa;">季/月配白名單 (ETF預設為此):</div><textarea id="cfg-white" class="cm-list-area">${escapeHtml(CONFIG.white_list)}</textarea>
                         <div style="font-size: ${ui.f12}px; color: #aaa; margin-top: 5px;">年配黑名單:</div><textarea id="cfg-black" class="cm-list-area">${escapeHtml(CONFIG.black_list)}</textarea>
+
 
                         <button id="cm-cfg-save" class="cm-btn cm-btn-save" style="margin-top: 12px;">💾 儲存抓取參數並重整</button>
                     </div>
@@ -6377,7 +7245,14 @@ function initMainApp() {
                 if (sb) sb.innerText = "⏳ 背景抓取 FinMind API...";
 
 
-                fetchAllFinMindData(stockId).then((fmRes) => {
+                fetchAllFinMindData(stockId, {
+                    onPhase: (phase) => {
+                        if (activeStandaloneFmRunId !== fmRunId || !sb) return;
+                        sb.innerText = phase === 'phase1'
+                            ? "⏳ 背景抓取 FinMind + MOPS (Phase 1)..."
+                            : "⏳ 背景抓取 MOPS 後段補件 (Phase 2)...";
+                    }
+                }).then((fmRes) => {
                     if (activeStandaloneFmRunId !== fmRunId) return;
                     isFinMindSingleBtnRunning = false;
                     fmSingleBtn.disabled = false;
@@ -7232,75 +8107,104 @@ function initMainApp() {
     }
 
 
-    // BN-FIX-01: Worker 分頁僅注入遮罩樣式與執行任務，嚴禁建置 UI、熱鍵、Observer 與 applyAutoRoute
-    if (window.name === 'CMScrapeWorker') {
-        injectStyles();
-        checkAndExecuteWorkerTask();
-        return;
-    }
-
-
-    // 8th RISK-01: 主視窗冷啟動自動清理逾 180 秒之孤兒批次任務，並註冊手動解鎖選單命令
-    const orphanTask = GM_getValue("cm_batch_task", null);
-    if (orphanTask && orphanTask.active && (!orphanTask.startedAt || (Date.now() - orphanTask.startedAt > 180000))) {
-        GM_setValue("cm_batch_task", null);
-    }
-
-
-    GM_registerMenuCommand("🔄 重置面板位置 (尋回 UI)", function() {
-        const defaultPos = { top: 150, left: 200 };
-        GM_setValue("panel_pos", defaultPos);
-        GM_setValue("drawer_top", 200);
-
-
-        const panel = document.getElementById('cm-main-panel');
-        if (panel) {
-            panel.style.top = defaultPos.top + 'px';
-            panel.style.left = defaultPos.left + 'px';
-        }
-        const btn = document.getElementById('cm-drawer-btn');
-        if (btn) btn.style.top = '200px';
-        showToast("✅ 面板位置已重置為預設座標");
-    });
-
-
-    GM_registerMenuCommand("🔓 清除卡住的批次任務", function() {
-        GM_setValue("cm_batch_task", null);
-        if (batchMonitorTimer) {
-            clearInterval(batchMonitorTimer);
-            batchMonitorTimer = null;
-        }
-        if (singleScrapePoller) {
-            clearInterval(singleScrapePoller);
-            singleScrapePoller = null;
-        }
-        isStandaloneFinMindRunning = false;
-        isQuickKlineRunning = false;
-        isFinMindSingleBtnRunning = false;
-        activeBatchRunId = "";
-        activeQuickKlineRunId = "";
-        activeStandaloneFmRunId = "";
-
-
-        const batchBtn = document.getElementById('cm-btn-batch-exec');
-        if (batchBtn) batchBtn.innerText = "⚡ 自動開頁彙整勾選資料";
-        const rtBtn = document.getElementById('cm-btn-realtime-single');
-        if (rtBtn) rtBtn.innerText = "⚡單抓";
-        const kBtn = document.getElementById('cm-btn-kline-single');
-        if (kBtn) kBtn.innerText = "⚡單抓";
-        const mBtn = document.getElementById('cm-btn-market-kline-single');
-        if (mBtn) mBtn.innerText = "⚡單抓";
-        const fmBtn = document.getElementById('cm-btn-finmind-single');
-        if (fmBtn) {
-            fmBtn.disabled = false;
-            fmBtn.innerText = "⚡單抓";
-        }
-        updateVisibility();
-        showToast("✅ 已清除卡住的批次任務");
-    });
-
-
+    // R2-OBS-02: 將前段組態讀取/校驗/自癒與主初始化流程全面包覆於 try ... catch 防護區塊
     try {
+        const rawPanelPos = GM_getValue("panel_pos", { top: 150, left: 200 });
+        const safePanelPos = (rawPanelPos && typeof rawPanelPos === 'object' && Number.isFinite(rawPanelPos.top) && Number.isFinite(rawPanelPos.left))
+            ? { top: rawPanelPos.top, left: rawPanelPos.left }
+            : { top: 150, left: 200 };
+
+
+        const rawFinMindToken = GM_getValue("cm_finmind_token", "");
+        const safeFinMindToken = typeof rawFinMindToken === 'string' ? rawFinMindToken.trim() : "";
+
+
+        const rawWhiteList = GM_getValue("white_list", undefined);
+        const rawDivWhiteList = GM_getValue("cm_div_whitelist", null);
+        const safeWhiteList = rawWhiteList !== undefined
+            ? rawWhiteList
+            : ((Array.isArray(rawDivWhiteList) && rawDivWhiteList.length > 0) ? rawDivWhiteList.join(',') : "2330,2317");
+
+
+        CONFIG = {
+            eps: safeInt(GM_getValue("limit_eps", 12), 12),
+            revenue: safeInt(GM_getValue("limit_rev", 12), 12),
+            income: safeInt(GM_getValue("limit_income", 8), 8),
+            balance: safeInt(GM_getValue("limit_balance", 8), 8),
+            cashflow: safeInt(GM_getValue("limit_cashflow", 12), 12),
+            div_stock: safeInt(GM_getValue("limit_div_stock", 7), 7),
+            div_etf: safeInt(GM_getValue("limit_div_etf", 24), 24),
+            pepb: safeInt(GM_getValue("limit_pepb", 60), 60),
+            constituents: safeInt(GM_getValue("limit_const", 10), 10),
+            discount: safeInt(GM_getValue("limit_discount", 10), 10),
+            drawdown: safeInt(GM_getValue("limit_drawdown", 10), 10),
+            shareholding: safeInt(GM_getValue("limit_share", 20), 20),
+            stockfindetail: safeInt(GM_getValue("limit_fin", 12), 12),
+            div_comp: safeInt(GM_getValue("limit_divcomp", 12), 12),
+            kline_days: safeInt(GM_getValue("limit_kline", 60), 60),
+            market_kline_days: safeInt(GM_getValue("limit_market_kline", 60), 60),
+            kline_type: GM_getValue("cm_kline_type", "week"),
+            kline_sort: GM_getValue("cm_kline_sort", "desc"),
+            white_list: safeWhiteList,
+            black_list: GM_getValue("black_list", "0050,006208"),
+            font_offset: safeInt(GM_getValue("font_offset", 0), 0),
+            drawer_top: safeInt(GM_getValue("drawer_top", 200), 200),
+            drawer_side: GM_getValue("cm_drawer_side", "right"),
+            panel_pos: safePanelPos,
+            is_panel_open: GM_getValue("is_panel_open", false),
+            left_open: GM_getValue("cm_left_open", false),
+            right_open: GM_getValue("cm_right_open", false),
+            current_cat_id: safeInt(GM_getValue("cm_current_cat_id", 0), 0),
+            current_profile_id: safeInt(GM_getValue("cm_current_profile_id", 4), 4),
+            hotkey_single: GM_getValue("cm_hk_single", "F7"),
+            hotkey_batch: GM_getValue("cm_hk_batch", "F8"),
+            hotkey_recopy: GM_getValue("cm_hk_recopy", "F9"),
+            sync_sheet_url: GM_getValue("cm_sync_sheet_url", DEFAULT_SHEET_URL),
+            default_stock_prof: safeInt(GM_getValue("cm_default_stock_prof", 4), 4),
+            default_etf_prof: safeInt(GM_getValue("cm_default_etf_prof", 10), 10),
+            finmind_token: safeFinMindToken
+        };
+
+
+        const storedAccState = GM_getValue("cm_acc_state", null);
+        ACC_STATE = (storedAccState && typeof storedAccState === 'object' && !Array.isArray(storedAccState))
+            ? { ...DEFAULT_ACC_STATE, ...storedAccState }
+            : { ...DEFAULT_ACC_STATE };
+
+
+        const storedCategories = GM_getValue("cm_scrape_categories", undefined);
+        if (storedCategories === undefined) {
+            CATEGORIES = JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
+        } else if (!isValidCategoriesStructure(storedCategories)) {
+            console.warn("CM Scraper: 初始化偵測到 cm_scrape_categories 結構異常，已自動以預設配置覆寫自癒");
+            CATEGORIES = JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
+            GM_setValue("cm_scrape_categories", CATEGORIES);
+        } else {
+            CATEGORIES = storedCategories;
+            if (sanitizeCategoryModules(CATEGORIES)) {
+                GM_setValue("cm_scrape_categories", CATEGORIES);
+            }
+        }
+
+
+        isExpanded = GM_getValue("isExpanded", true);
+
+
+        // BN-FIX-01: Worker 分頁僅注入遮罩樣式與執行任務，嚴禁建置 UI、熱鍵、Observer 與 applyAutoRoute
+        if (window.name === 'CMScrapeWorker') {
+            injectStyles();
+            checkAndExecuteWorkerTask();
+            return;
+        }
+
+
+        // 8th RISK-01: 主視窗冷啟動自動清理逾 180 秒之孤兒批次任務
+        const orphanTask = GM_getValue("cm_batch_task", null);
+        if (orphanTask && orphanTask.active && (!orphanTask.startedAt || (Date.now() - orphanTask.startedAt > 180000))) {
+            GM_setValue("cm_batch_task", null);
+        }
+
+
         injectStyles();
         createUI();
         setupHotkeySystem();
