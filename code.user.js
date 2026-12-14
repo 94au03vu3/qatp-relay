@@ -57,12 +57,25 @@
     const MAX_CARD_WIDTH = 450;
 
 
+    // HF-04：網址安全協定白名單校驗器 [BOUNDARY: SINGLE_LINE]
+    const SAFE_HTTP_URL_RE = /^https?:\/\//i;
+    const isSafeHttpUrl = (url) => typeof url === 'string' && SAFE_HTTP_URL_RE.test(url.trim());
+
+
+    // HF-03：純物件型別過濾器 (排除 null、原始值與陣列)
+    const isPlainObject = (item) => !!(item && typeof item === 'object' && !Array.isArray(item));
+
+
     // SPA 異步水合延遲防早產降級計數器 (以 Hostname 為鍵)
     const mountRetryMap = {};
 
 
     // 執行期降級自由懸浮旗標 (FIX-11：僅記於記憶體，不污染 sitePositions 持久字典)
     let runtimeFallbackFloatingHost = null;
+
+
+    // HF-02：遠端水合通知管理面板之回呼掛鉤
+    let onRemoteConfigHydrated = null;
 
 
     // 備份原生 DOM 方法，防範 Zone.js 攔截與 Firefox Xray 沙盒相容性問題 (嚴禁破壞)
@@ -188,7 +201,17 @@
         };
 
 
-        // 向後相容與安全補全 (深拷貝隔離防指針污染)
+        // HF-03：預設組態初始化與救援選單優先註冊 (早於 GM_getValue 與 sanitizeConfig)
+        let config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+
+
+        if (typeof GM_registerMenuCommand !== 'undefined') {
+            GM_registerMenuCommand("⚙️ 雙軌範本管理面板", () => openManager());
+            GM_registerMenuCommand("⚙️ 📍 僅重置插字工具位置與寬度", () => resetUiPosition());
+        }
+
+
+        // 向後相容與安全補全 (深拷貝隔離防指針污染 + HF-03 損壞陣列元素過濾)
         function sanitizeConfig(loaded) {
             if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) {
                 return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
@@ -247,12 +270,16 @@
             if (!loaded.siteCollapsed || typeof loaded.siteCollapsed !== 'object' || Array.isArray(loaded.siteCollapsed)) loaded.siteCollapsed = {};
 
 
-            // 深拷貝隔離，杜絕指針污染
+            // HF-03：過濾非純物件並標準化陣列元素
             if (!Array.isArray(loaded.templates)) {
                 loaded.templates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.templates));
+            } else {
+                loaded.templates = loaded.templates.filter(isPlainObject);
             }
             loaded.templates.forEach(t => {
                 if (!t.id) t.id = generateId();
+                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
+                if (typeof t.content !== 'string') t.content = t.content != null ? String(t.content) : '';
                 if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
                 else t.category = t.category.trim();
             });
@@ -260,8 +287,12 @@
 
             if (!Array.isArray(loaded.cloudTemplates)) {
                 loaded.cloudTemplates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.cloudTemplates));
+            } else {
+                loaded.cloudTemplates = loaded.cloudTemplates.filter(isPlainObject);
             }
             loaded.cloudTemplates.forEach(t => {
+                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
+                if (typeof t.url !== 'string') t.url = t.url != null ? String(t.url) : '';
                 if (!t.mode) t.mode = 'text';
                 if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
                 else t.category = t.category.trim();
@@ -271,7 +302,11 @@
             if (!Array.isArray(loaded.customLinks)) {
                 loaded.customLinks = JSON.parse(JSON.stringify(DEFAULT_CONFIG.customLinks));
             } else {
-                loaded.customLinks = loaded.customLinks.slice(0, 3);
+                loaded.customLinks = loaded.customLinks.filter(isPlainObject).slice(0, 3);
+                loaded.customLinks.forEach(l => {
+                    if (typeof l.name !== 'string') l.name = l.name != null ? String(l.name) : '';
+                    if (typeof l.url !== 'string') l.url = l.url != null ? String(l.url) : '';
+                });
                 while (loaded.customLinks.length < 3) {
                     loaded.customLinks.push({ name: `自訂連結 ${loaded.customLinks.length + 1}`, url: "" });
                 }
@@ -288,13 +323,26 @@
         }
 
 
-        const rawInitialConfig = GM_getValue('gas_quick_insert_config', null);
-        let config = sanitizeConfig(rawInitialConfig ? JSON.parse(JSON.stringify(rawInitialConfig)) : null);
+        // HF-03：局部 try-catch 包覆初始化讀取與校驗，防範損毀 Storage 阻斷腳本載入
+        let rawInitialConfig = null;
+        try {
+            rawInitialConfig = GM_getValue('gas_quick_insert_config', null);
+            config = sanitizeConfig(rawInitialConfig ? JSON.parse(JSON.stringify(rawInitialConfig)) : null);
+        } catch (storageInitErr) {
+            console.error('[GAS Quick Insert] 本機組態讀取或清洗異常，已安全回退預設組態:', storageInitErr);
+            rawInitialConfig = null;
+            config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+        }
 
 
         // --- 寫前讀取定點合併持久化核心引擎 (FIX-01：跨分頁防競態覆寫) ---
         function mutateAndPersistConfig(mutator) {
-            const latestRaw = GM_getValue('gas_quick_insert_config', null);
+            let latestRaw = null;
+            try {
+                latestRaw = GM_getValue('gas_quick_insert_config', null);
+            } catch (e) {
+                latestRaw = null;
+            }
             const base = latestRaw ? JSON.parse(JSON.stringify(latestRaw)) : JSON.parse(JSON.stringify(config));
             const latest = sanitizeConfig(base);
             mutator(latest);
@@ -492,12 +540,18 @@
         }
 
 
-        // 排序校驗（純運算與記憶體校驗分離，防止 Listener 迴圈寫入）
+        // 排序校驗 (HF-03：過濾非純物件元素)
         function ensureIdsAndOrdersOnConfig(targetConfig) {
             let changed = false;
             if (!Array.isArray(targetConfig.templates)) {
                 targetConfig.templates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.templates));
                 changed = true;
+            } else {
+                const filtered = targetConfig.templates.filter(isPlainObject);
+                if (filtered.length !== targetConfig.templates.length) {
+                    targetConfig.templates = filtered;
+                    changed = true;
+                }
             }
             targetConfig.templates.forEach(t => {
                 if (!t.id) {
@@ -1750,7 +1804,7 @@
         }
 
 
-        // --- 跨框架字串寫入器 (FIX-02 可寫性守門 + FIX-04 Lexical 後驗降級 + FIX-08 Range 歸屬校驗) ---
+        // --- 跨框架字串寫入器 (FIX-02/04/08 + HF-05 選區置換後驗兼容) ---
         function writeToTargetInput(textToInsert) {
             const target = getTargetInput();
             if (!target) {
@@ -1774,10 +1828,25 @@
 
 
             if (isEditable) {
-                const beforeLen = (target.textContent || '').length;
+                const beforeText = target.textContent || '';
+                const beforeLen = beforeText.length;
 
 
-                // FIX-04：Lexical 前置攔截 + 長度後驗，未生效時降級至通用三防線
+                // HF-05：檢驗 target 內是否存在非折疊選取置換範圍
+                const selCheck = typeof window.getSelection === 'function' ? window.getSelection() : null;
+                const hasReplacingSelection = !!(
+                    selCheck &&
+                    selCheck.rangeCount > 0 &&
+                    !selCheck.isCollapsed &&
+                    target.contains(selCheck.getRangeAt(0).commonAncestorContainer)
+                );
+                const isWriteSucceeded = () => {
+                    const curText = target.textContent || '';
+                    return hasReplacingSelection ? (curText !== beforeText) : (curText.length > beforeLen);
+                };
+
+
+                // FIX-04：Lexical 前置攔截 + 後驗，未生效時降級至通用三防線
                 const isLexical = (typeof target.getAttribute === 'function' && target.getAttribute('data-lexical-editor') === 'true') || target.id === 'ask-input';
                 if (isLexical) {
                     let lexicalOk = false;
@@ -1789,8 +1858,7 @@
                             cancelable: true,
                             clipboardData: dt
                         }));
-                        const afterLexicalLen = (target.textContent || '').length;
-                        if (afterLexicalLen > beforeLen) {
+                        if (isWriteSucceeded()) {
                             lexicalOk = true;
                         }
                     } catch (err) {
@@ -1799,12 +1867,11 @@
                     if (lexicalOk) {
                         return true;
                     }
-                    console.warn('[GAS Quick Insert] Lexical paste 事件後長度未增加，自動降級至通用三防線...');
+                    console.warn('[GAS Quick Insert] Lexical paste 事件後文字狀態未變化，自動降級至通用三防線...');
                 }
 
 
                 // 通用第一防線：execCommand('insertText')
-                const initialLen = (target.textContent || '').length;
                 let execSuccess = false;
                 try {
                     execSuccess = document.execCommand('insertText', false, textToInsert);
@@ -1813,8 +1880,7 @@
                 }
 
 
-                const postLen = (target.textContent || '').length;
-                let inserted = execSuccess && postLen > initialLen;
+                let inserted = execSuccess && isWriteSucceeded();
 
 
                 // 通用第二防線：DataTransfer 合成剪貼簿 paste 事件
@@ -1828,7 +1894,7 @@
                             clipboardData: dt
                         });
                         target.dispatchEvent(pasteEvent);
-                        inserted = (target.textContent || '').length > initialLen;
+                        inserted = isWriteSucceeded();
                     } catch (e) {
                         inserted = false;
                     }
@@ -1977,7 +2043,7 @@
         }
 
 
-        // --- 指針捕捉拖曳引擎與邊界約束 (5px 動靜分離防誤觸) ---
+        // --- 指針捕捉拖曳引擎與邊界約束 (5px 動靜分離防誤觸 + HF-05 clickKiller 超時保險) ---
         function clampContainerToViewport(x, y, w, h) {
             const minX = 10;
             const maxX = Math.max(10, window.innerWidth - w - 10);
@@ -2053,6 +2119,9 @@
                         clickEvent.preventDefault();
                     };
                     window.addEventListener('click', clickKiller, { capture: true, once: true });
+                    setTimeout(() => {
+                        window.removeEventListener('click', clickKiller, { capture: true });
+                    }, 100);
 
 
                     const rect = element.getBoundingClientRect();
@@ -2578,7 +2647,7 @@
         }
 
 
-        // --- 建立收納態組件 ---
+        // --- 建立收納態組件 (HF-05：dockUp clickKiller 超時保險) ---
         function createCollapsedComponentDOM() {
             if (config.collapseMode === 'orb') {
                 const orb = document.createElement('div');
@@ -2643,10 +2712,14 @@
                     isTracking = false;
                     if (isDragging) {
                         isDragging = false;
-                        window.addEventListener('click', (ev) => {
+                        const clickKiller = (ev) => {
                             ev.stopImmediatePropagation();
                             ev.preventDefault();
-                        }, { capture: true, once: true });
+                        };
+                        window.addEventListener('click', clickKiller, { capture: true, once: true });
+                        setTimeout(() => {
+                            window.removeEventListener('click', clickKiller, { capture: true });
+                        }, 100);
 
 
                         persistFloatingSubPos('dock', { top: dock.getBoundingClientRect().top });
@@ -3455,35 +3528,41 @@
         }
 
 
-        // --- 快取與寫前合併儲存發送 (FIX-01) ---
-        function saveAllDataExternally(localTemplates, cloudTemplates, localSheetUrl, localJsonSyncUrl, localShowPrefix, localCustomLinks, newPrefs = {}, hostPatches = {}) {
+        // --- 快取與寫前合併粒度分離儲存發送 (FIX-01 + HF-02) ---
+        function saveAllDataExternally(localTemplates, cloudTemplates, localSheetUrl, localJsonSyncUrl, localShowPrefix, localCustomLinks, newPrefs = {}, scopeOpts = {}) {
             mutateAndPersistConfig((latest) => {
-                latest.templates = JSON.parse(JSON.stringify(localTemplates));
-                latest.cloudTemplates = JSON.parse(JSON.stringify(cloudTemplates));
-                latest.sheetUrl = localSheetUrl;
-                latest.jsonSyncUrl = localJsonSyncUrl;
-                latest.showPrefix = localShowPrefix;
-                if (localCustomLinks) {
-                    latest.customLinks = JSON.parse(JSON.stringify(localCustomLinks.slice(0, 3)));
+                if (scopeOpts.updateLocal) {
+                    latest.templates = JSON.parse(JSON.stringify(localTemplates));
+                }
+                if (scopeOpts.updateCloud) {
+                    latest.cloudTemplates = JSON.parse(JSON.stringify(cloudTemplates));
+                }
+                if (scopeOpts.updateMeta) {
+                    latest.sheetUrl = localSheetUrl;
+                    latest.jsonSyncUrl = localJsonSyncUrl;
+                    latest.showPrefix = localShowPrefix;
+                    if (localCustomLinks) {
+                        latest.customLinks = JSON.parse(JSON.stringify(localCustomLinks.slice(0, 3)));
+                    }
+
+
+                    if (newPrefs.collapseMode) latest.collapseMode = newPrefs.collapseMode;
+                    if (newPrefs.dockSide) latest.dockSide = newPrefs.dockSide;
+                    if (typeof newPrefs.globalCollapseSync === 'boolean') latest.globalCollapseSync = newPrefs.globalCollapseSync;
+                    if (typeof newPrefs.autoCollapseOnInsert === 'boolean') latest.autoCollapseOnInsert = newPrefs.autoCollapseOnInsert;
+
+
+                    if (typeof newPrefs.showCategoryCount === 'boolean') latest.showCategoryCount = newPrefs.showCategoryCount;
+                    if (typeof newPrefs.miniBtnFontSize === 'number') latest.miniBtnFontSize = newPrefs.miniBtnFontSize;
+                    if (typeof newPrefs.enableSelectLoop === 'boolean') latest.enableSelectLoop = newPrefs.enableSelectLoop;
+                    if (newPrefs.categoryLayoutMode) latest.categoryLayoutMode = newPrefs.categoryLayoutMode;
+                    if (newPrefs.categoryColors) latest.categoryColors = JSON.parse(JSON.stringify(newPrefs.categoryColors));
                 }
 
 
-                if (newPrefs.collapseMode) latest.collapseMode = newPrefs.collapseMode;
-                if (newPrefs.dockSide) latest.dockSide = newPrefs.dockSide;
-                if (typeof newPrefs.globalCollapseSync === 'boolean') latest.globalCollapseSync = newPrefs.globalCollapseSync;
-                if (typeof newPrefs.autoCollapseOnInsert === 'boolean') latest.autoCollapseOnInsert = newPrefs.autoCollapseOnInsert;
-
-
-                if (typeof newPrefs.showCategoryCount === 'boolean') latest.showCategoryCount = newPrefs.showCategoryCount;
-                if (typeof newPrefs.miniBtnFontSize === 'number') latest.miniBtnFontSize = newPrefs.miniBtnFontSize;
-                if (typeof newPrefs.enableSelectLoop === 'boolean') latest.enableSelectLoop = newPrefs.enableSelectLoop;
-                if (newPrefs.categoryLayoutMode) latest.categoryLayoutMode = newPrefs.categoryLayoutMode;
-                if (newPrefs.categoryColors) latest.categoryColors = JSON.parse(JSON.stringify(newPrefs.categoryColors));
-
-
-                if (hostPatches && Array.isArray(hostPatches.siteOrder)) {
+                if (scopeOpts && Array.isArray(scopeOpts.siteOrder)) {
                     if (!latest.siteOrders || typeof latest.siteOrders !== 'object') latest.siteOrders = {};
-                    latest.siteOrders[currentHost] = [...hostPatches.siteOrder];
+                    latest.siteOrders[currentHost] = [...scopeOpts.siteOrder];
                 }
 
 
@@ -3568,6 +3647,7 @@
 
 
             const closeModalWithBlurGuard = () => {
+                onRemoteConfigHydrated = null;
                 if (document.activeElement && typeof document.activeElement.blur === 'function') {
                     try { document.activeElement.blur(); } catch (e) {}
                 }
@@ -3731,7 +3811,8 @@
             nativeAppend.call(modalContainer, modalBody);
 
 
-            function saveAllData(hostOrderOverride = null) {
+            // HF-02：粒度分離存檔輔助函式
+            function saveAllData(scopeOpts = {}) {
                 saveAllDataExternally(
                     localTemplates,
                     cloudTemplates,
@@ -3750,7 +3831,7 @@
                         categoryLayoutMode: localCategoryLayoutMode,
                         categoryColors: localCategoryColors
                     },
-                    hostOrderOverride ? { siteOrder: hostOrderOverride } : {}
+                    scopeOpts
                 );
             }
 
@@ -3936,7 +4017,7 @@
                                 t.category = finalCategory;
                             }
                         });
-                        saveAllData();
+                        saveAllData({ updateLocal: true });
                         renderListA();
                     } else {
                         selectedKeys.forEach(idxStr => {
@@ -3945,7 +4026,7 @@
                                 cloudTemplates[i].category = finalCategory;
                             }
                         });
-                        saveAllData();
+                        saveAllData({ updateCloud: true });
                         renderListB();
                     }
 
@@ -4084,7 +4165,7 @@
                     });
 
 
-                    saveAllData(sortedData.map(d => d.id));
+                    saveAllData({ siteOrder: sortedData.map(d => d.id) });
                     renderListSite();
                     showToast('順序已更新！');
                 };
@@ -4110,7 +4191,17 @@
             syncLink.target = '_blank';
             syncLink.style.cssText = 'color:#8ab4f8; font-size:12px; text-decoration:none; font-weight:normal; cursor:pointer;';
             syncLink.textContent = '🔗 試算表編輯 ↗';
-            const updateSyncLink = () => { syncLink.href = localSheetUrl || DEFAULT_CONFIG.sheetUrl; };
+            // HF-04：白名單協定校驗
+            const updateSyncLink = () => {
+                const candidate = (localSheetUrl || DEFAULT_CONFIG.sheetUrl || '').trim();
+                if (isSafeHttpUrl(candidate)) {
+                    syncLink.href = candidate;
+                    syncLink.classList.remove('disabled');
+                } else {
+                    syncLink.href = '#';
+                    syncLink.classList.add('disabled');
+                }
+            };
             updateSyncLink();
 
 
@@ -4123,10 +4214,11 @@
             sheetInput.placeholder = '貼上個人 Google 試算表共用連結';
             sheetInput.value = localSheetUrl;
             sheetInput.style.cssText = 'width:100%; box-sizing:border-box; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:6px 10px; border-radius:4px; font-size:12px; margin-bottom:10px;';
+            // HF-02：單鍵 Patch 化，嚴禁觸碰 templates / cloudTemplates
             sheetInput.onchange = (e) => {
                 localSheetUrl = e.target.value.trim();
                 updateSyncLink();
-                saveAllData();
+                persistConfigPatch({ sheetUrl: localSheetUrl });
             };
             nativeAppend.call(syncSection, sheetInput);
 
@@ -4224,7 +4316,7 @@
                 if (editingIdxA === -1) {
                     localTemplates.push({ id: generateId(), title, content, category });
                 } else {
-                    const originalId = localTemplates[editingIdxA].id;
+                    const originalId = localTemplates[editingIdxA] ? localTemplates[editingIdxA].id : null;
                     localTemplates[editingIdxA] = { id: originalId || generateId(), title, content, category };
                     editingIdxA = -1;
                     submitA.textContent = '新增本機短語';
@@ -4232,7 +4324,7 @@
                 formTitleA.value = '';
                 formCategoryA.value = '';
                 formContentA.value = '';
-                saveAllData(localTemplates.map(t => t.id));
+                saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
                 renderListA();
             };
             nativeAppend.call(paneLocal, submitA);
@@ -4313,15 +4405,17 @@
             formUrlB.style.cssText = 'width:100%; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; margin-bottom:6px; font-size:13px;';
 
 
+            // HF-04：白名單協定校驗
             const updateCloudDirectLink = () => {
                 const urlVal = formUrlB.value.trim();
-                cloudDirectLink.href = urlVal || '#';
-                if (urlVal) {
+                if (isSafeHttpUrl(urlVal)) {
+                    cloudDirectLink.href = urlVal;
                     cloudDirectLink.classList.remove('disabled');
                     cloudDirectLink.title = '於新分頁開啟此雲端文件 ↗';
                 } else {
+                    cloudDirectLink.href = '#';
                     cloudDirectLink.classList.add('disabled');
-                    cloudDirectLink.title = '請先輸入或載入有效連結';
+                    cloudDirectLink.title = urlVal ? '網址協定不安全，僅支援 http/https' : '請先輸入或載入有效連結';
                 }
             };
             formUrlB.oninput = updateCloudDirectLink;
@@ -4365,13 +4459,13 @@
                 formUrlB.value = '';
                 formModeB.value = 'text';
                 updateCloudDirectLink();
-                saveAllData();
+                saveAllData({ updateCloud: true });
                 renderListB();
             };
             nativeAppend.call(paneCloud, submitB);
 
 
-            // --- Tab 4: 介面設定 ---
+            // --- Tab 4: 介面設定 (HF-02：所有控制項全面單鍵 Patch 化) ---
             function renderPaneInterface() {
                 paneInterface.textContent = '';
                 const paneInterfaceContainer = document.createElement('div');
@@ -4473,7 +4567,8 @@
                 collapseSelect.value = localCollapseMode;
                 collapseSelect.onchange = (e) => {
                     localCollapseMode = e.target.value;
-                    saveAllData();
+                    persistConfigPatch({ collapseMode: localCollapseMode });
+                    injectUI(true);
                 };
                 nativeAppend.call(collapseModeRow, collapseLabel);
                 nativeAppend.call(collapseModeRow, collapseSelect);
@@ -4502,7 +4597,8 @@
                 dockSideSelect.value = localDockSide;
                 dockSideSelect.onchange = (e) => {
                     localDockSide = e.target.value;
-                    saveAllData();
+                    persistConfigPatch({ dockSide: localDockSide });
+                    injectUI(true);
                 };
                 nativeAppend.call(dockSideRow, dockSideLabel);
                 nativeAppend.call(dockSideRow, dockSideSelect);
@@ -4531,7 +4627,8 @@
                 catLayoutSelect.value = localCategoryLayoutMode;
                 catLayoutSelect.onchange = (e) => {
                     localCategoryLayoutMode = e.target.value;
-                    saveAllData();
+                    persistConfigPatch({ categoryLayoutMode: localCategoryLayoutMode });
+                    injectUI(true);
                 };
                 nativeAppend.call(catLayoutRow, catLayoutLabel);
                 nativeAppend.call(catLayoutRow, catLayoutSelect);
@@ -4547,7 +4644,8 @@
                 autoCollapseCb.checked = localAutoCollapseOnInsert;
                 autoCollapseCb.onchange = (e) => {
                     localAutoCollapseOnInsert = e.target.checked;
-                    saveAllData();
+                    persistConfigPatch({ autoCollapseOnInsert: localAutoCollapseOnInsert });
+                    injectUI(true);
                 };
                 const autoCollapseLbl = document.createElement('label');
                 autoCollapseLbl.htmlFor = 'gas-chk-auto-collapse';
@@ -4566,7 +4664,8 @@
                 globalSyncCb.checked = localGlobalCollapseSync;
                 globalSyncCb.onchange = (e) => {
                     localGlobalCollapseSync = e.target.checked;
-                    saveAllData();
+                    persistConfigPatch({ globalCollapseSync: localGlobalCollapseSync });
+                    injectUI(true);
                 };
                 const globalSyncLbl = document.createElement('label');
                 globalSyncLbl.htmlFor = 'gas-chk-global-sync';
@@ -4586,7 +4685,8 @@
                 prefixCheckbox.checked = localShowPrefix;
                 prefixCheckbox.onchange = (e) => { 
                     localShowPrefix = e.target.checked; 
-                    saveAllData(); 
+                    persistConfigPatch({ showPrefix: localShowPrefix });
+                    injectUI(true);
                 };
                 const prefixLabel = document.createElement('label');
                 prefixLabel.htmlFor = 'gas-checkbox-prefix';
@@ -4606,7 +4706,8 @@
                 catCountCb.checked = localShowCategoryCount;
                 catCountCb.onchange = (e) => {
                     localShowCategoryCount = e.target.checked;
-                    saveAllData();
+                    persistConfigPatch({ showCategoryCount: localShowCategoryCount });
+                    injectUI(true);
                 };
                 const catCountLbl = document.createElement('label');
                 catCountLbl.htmlFor = 'gas-chk-cat-count';
@@ -4626,7 +4727,8 @@
                 selectLoopCb.checked = localEnableSelectLoop;
                 selectLoopCb.onchange = (e) => {
                     localEnableSelectLoop = e.target.checked;
-                    saveAllData();
+                    persistConfigPatch({ enableSelectLoop: localEnableSelectLoop });
+                    injectUI(true);
                 };
                 const selectLoopLbl = document.createElement('label');
                 selectLoopLbl.htmlFor = 'gas-chk-select-loop';
@@ -4713,7 +4815,8 @@
                             } else {
                                 delete localCategoryColors[cat];
                             }
-                            saveAllData();
+                            persistConfigPatch({ categoryColors: localCategoryColors });
+                            injectUI(true);
                         };
 
 
@@ -4865,16 +4968,22 @@
 
 
                 const jsonSyncLink = document.createElement('a');
-                jsonSyncLink.className = 'gas-floating-link-btn' + (localJsonSyncUrl ? '' : ' disabled');
+                jsonSyncLink.className = 'gas-floating-link-btn disabled';
                 jsonSyncLink.target = '_blank';
-                jsonSyncLink.href = localJsonSyncUrl || '#';
+                jsonSyncLink.href = '#';
                 jsonSyncLink.textContent = '🔗 雲端 Doc ↗';
 
 
+                // HF-04：白名單協定校驗
                 const updateDocLinkHref = () => {
-                    jsonSyncLink.href = localJsonSyncUrl || '#';
-                    if (!localJsonSyncUrl) jsonSyncLink.classList.add('disabled');
-                    else jsonSyncLink.classList.remove('disabled');
+                    const candidate = (localJsonSyncUrl || '').trim();
+                    if (isSafeHttpUrl(candidate)) {
+                        jsonSyncLink.href = candidate;
+                        jsonSyncLink.classList.remove('disabled');
+                    } else {
+                        jsonSyncLink.href = '#';
+                        jsonSyncLink.classList.add('disabled');
+                    }
                 };
                 updateDocLinkHref();
 
@@ -4892,10 +5001,11 @@
                     localJsonSyncUrl = e.target.value.trim();
                     updateDocLinkHref();
                 };
+                // HF-02：單鍵 Patch 化，嚴禁觸碰 templates / cloudTemplates
                 jsonSyncInput.onchange = (e) => {
                     localJsonSyncUrl = e.target.value.trim();
                     updateDocLinkHref();
-                    saveAllData();
+                    persistConfigPatch({ jsonSyncUrl: localJsonSyncUrl });
                 };
                 nativeAppend.call(syncCard, jsonSyncInput);
 
@@ -4983,16 +5093,17 @@
                     nameInput.className = 'gas-link-name-input';
                     nameInput.placeholder = `連結名稱 ${i + 1}`;
                     nameInput.value = linkSlot.name;
+                    // HF-02：單鍵 Patch 化
                     nameInput.onchange = (e) => {
                         localCustomLinks[i].name = e.target.value.trim();
-                        saveAllData();
+                        persistConfigPatch({ customLinks: localCustomLinks.slice(0, 3) });
                     };
 
 
                     const openBtn = document.createElement('a');
-                    openBtn.className = 'gas-floating-link-btn' + (linkSlot.url ? '' : ' disabled');
+                    openBtn.className = 'gas-floating-link-btn disabled';
                     openBtn.target = '_blank';
-                    openBtn.href = linkSlot.url || '#';
+                    openBtn.href = '#';
                     openBtn.textContent = '🔗 開啟 ↗';
 
 
@@ -5013,22 +5124,29 @@
                     urlInput.value = linkSlot.url;
 
 
+                    // HF-04：白名單協定校驗
                     const updateSlotBtn = () => {
                         const currentUrl = urlInput.value.trim();
-                        openBtn.href = currentUrl || '#';
-                        if (currentUrl) openBtn.classList.remove('disabled');
-                        else openBtn.classList.add('disabled');
+                        if (isSafeHttpUrl(currentUrl)) {
+                            openBtn.href = currentUrl;
+                            openBtn.classList.remove('disabled');
+                        } else {
+                            openBtn.href = '#';
+                            openBtn.classList.add('disabled');
+                        }
                     };
+                    updateSlotBtn();
 
 
                     urlInput.oninput = () => {
                         localCustomLinks[i].url = urlInput.value.trim();
                         updateSlotBtn();
                     };
+                    // HF-02：單鍵 Patch 化
                     urlInput.onchange = (e) => {
-                        localCustomLinks[i].url = urlInput.value.trim();
+                        localCustomLinks[i].url = e.target.value.trim();
                         updateSlotBtn();
-                        saveAllData();
+                        persistConfigPatch({ customLinks: localCustomLinks.slice(0, 3) });
                     };
 
 
@@ -5133,7 +5251,7 @@
                     topBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
                     topBtn.onclick = () => {
                         localTemplates.unshift(localTemplates.splice(index, 1)[0]);
-                        saveAllData(localTemplates.map(t => t.id));
+                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
                         renderListA();
                     };
 
@@ -5146,7 +5264,7 @@
                         const temp = localTemplates[index];
                         localTemplates[index] = localTemplates[index - 1];
                         localTemplates[index - 1] = temp;
-                        saveAllData(localTemplates.map(t => t.id));
+                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
                         renderListA();
                     };
 
@@ -5159,7 +5277,7 @@
                         const temp = localTemplates[index];
                         localTemplates[index] = localTemplates[index + 1];
                         localTemplates[index + 1] = temp;
-                        saveAllData(localTemplates.map(t => t.id));
+                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
                         renderListA();
                     };
 
@@ -5170,7 +5288,7 @@
                     btmBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
                     btmBtn.onclick = () => {
                         localTemplates.push(localTemplates.splice(index, 1)[0]);
-                        saveAllData(localTemplates.map(t => t.id));
+                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
                         renderListA();
                     };
 
@@ -5192,7 +5310,7 @@
                     del.style.cssText = 'background:#c5221f; border:none; color:#fff; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
                     del.onclick = () => {
                         localTemplates.splice(index, 1);
-                        saveAllData(localTemplates.map(t => t.id));
+                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
                         renderListA();
                     };
 
@@ -5255,7 +5373,7 @@
                     topBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
                     topBtn.onclick = () => {
                         cloudTemplates.unshift(cloudTemplates.splice(index, 1)[0]);
-                        saveAllData();
+                        saveAllData({ updateCloud: true });
                         renderListB();
                     };
 
@@ -5268,7 +5386,7 @@
                         const temp = cloudTemplates[index];
                         cloudTemplates[index] = cloudTemplates[index - 1];
                         cloudTemplates[index - 1] = temp;
-                        saveAllData();
+                        saveAllData({ updateCloud: true });
                         renderListB();
                     };
 
@@ -5281,7 +5399,7 @@
                         const temp = cloudTemplates[index];
                         cloudTemplates[index] = cloudTemplates[index + 1];
                         cloudTemplates[index + 1] = temp;
-                        saveAllData();
+                        saveAllData({ updateCloud: true });
                         renderListB();
                     };
 
@@ -5292,45 +5410,47 @@
                     btmBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
                     btmBtn.onclick = () => {
                         cloudTemplates.push(cloudTemplates.splice(index, 1)[0]);
-                        saveAllData();
+                        saveAllData({ updateCloud: true });
                         renderListB();
                     };
 
 
-                    // [達] 按鈕：一鍵直達雲端文件
+                    // [達] 按鈕：一鍵直達雲端文件 (HF-04：白名單協定校驗)
                     const btnReach = document.createElement('button');
                     btnReach.textContent = '達';
-                    const hasValidUrl = !!(item.url && item.url.trim());
+                    const rawReachUrl = (item.url || '').trim();
+                    const hasSafeReachUrl = isSafeHttpUrl(rawReachUrl);
                     btnReach.title = '達 (左鍵/中鍵: 新分頁開啟雲端文件)';
-                    if (hasValidUrl) {
+                    if (hasSafeReachUrl) {
                         btnReach.style.cssText = 'background: #1a73e8; border: none; color: #fff; font-size: 11px; padding: 2px 4px; border-radius: 3px; cursor: pointer;';
-                        btnReach.onclick = (e) => {
+                        const handleSafeOpen = (e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            window.open(item.url, '_blank');
-                        };
-                        btnReach.addEventListener('auxclick', (e) => {
-                            if (e.button === 1) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                window.open(item.url, '_blank');
+                            if (!isSafeHttpUrl(item.url)) {
+                                showToast('網址協定不安全，已攔截開啟！', 'error');
+                                return;
                             }
+                            window.open(item.url.trim(), '_blank');
+                        };
+                        btnReach.onclick = handleSafeOpen;
+                        btnReach.addEventListener('auxclick', (e) => {
+                            if (e.button === 1) handleSafeOpen(e);
                         });
                     } else {
                         btnReach.style.cssText = 'background: #1a73e8; border: none; color: #fff; font-size: 11px; padding: 2px 4px; border-radius: 3px; opacity: 0.4; cursor: not-allowed;';
-                        const handleEmptyUrl = (e) => {
+                        const handleInvalidUrl = (e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            showToast('該項目無有效網址！', 'error');
+                            showToast(rawReachUrl ? '網址協定不安全，已攔截開啟！' : '該項目無有效網址！', 'error');
                         };
-                        btnReach.onclick = handleEmptyUrl;
+                        btnReach.onclick = handleInvalidUrl;
                         btnReach.addEventListener('auxclick', (e) => {
-                            if (e.button === 1) handleEmptyUrl(e);
+                            if (e.button === 1) handleInvalidUrl(e);
                         });
                     }
 
 
-                    // [修] 按鈕：左鍵編輯 / 中鍵直達
+                    // [修] 按鈕：左鍵編輯 / 中鍵直達 (HF-04：白名單協定校驗)
                     const edit = document.createElement('button');
                     edit.textContent = '修';
                     edit.style.cssText = 'background:#3c4043; border:none; color:#8ab4f8; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
@@ -5350,10 +5470,13 @@
                         if (e.button === 1) {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (item.url && item.url.trim()) {
-                                window.open(item.url, '_blank');
-                            } else {
+                            const targetUrl = (item.url || '').trim();
+                            if (!targetUrl) {
                                 showToast('該項目無有效網址！', 'error');
+                            } else if (!isSafeHttpUrl(targetUrl)) {
+                                showToast('網址協定不安全，已攔截開啟！', 'error');
+                            } else {
+                                window.open(targetUrl, '_blank');
                             }
                         }
                     });
@@ -5364,7 +5487,7 @@
                     del.style.cssText = 'background:#c5221f; border:none; color:#fff; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
                     del.onclick = () => {
                         cloudTemplates.splice(index, 1);
-                        saveAllData();
+                        saveAllData({ updateCloud: true });
                         renderListB();
                     };
 
@@ -5381,6 +5504,53 @@
                     nativeAppend.call(listB, row);
                 });
             }
+
+
+            // HF-02：遠端水合閉包無損同步 (刷新未處於編輯鎖定態之列表快照與 DOM，嚴禁重置或覆蓋表單輸入框)
+            onRemoteConfigHydrated = () => {
+                if (!document.getElementById('gas-modal-overlay')) return;
+
+
+                if (editingIdxA === -1) {
+                    localTemplates = JSON.parse(JSON.stringify(config.templates || []));
+                    renderListA();
+                    renderListSite();
+                }
+                if (editingIdxB === -1) {
+                    cloudTemplates = JSON.parse(JSON.stringify(config.cloudTemplates || []));
+                    cloudTemplates.forEach(t => {
+                        if (!t.mode) t.mode = 'text';
+                        if (!t.category) t.category = '一般';
+                    });
+                    renderListB();
+                }
+
+
+                localShowPrefix = config.showPrefix !== false;
+                localCollapseMode = config.collapseMode || 'orb';
+                localDockSide = config.dockSide || 'left';
+                localGlobalCollapseSync = !!config.globalCollapseSync;
+                localAutoCollapseOnInsert = !!config.autoCollapseOnInsert;
+                localShowCategoryCount = !!config.showCategoryCount;
+                localMiniBtnFontSize = getMiniBtnFontSize();
+                localEnableSelectLoop = config.enableSelectLoop !== false;
+                localCategoryLayoutMode = config.categoryLayoutMode || 'wrap';
+                localCategoryColors = JSON.parse(JSON.stringify(config.categoryColors || {}));
+                localPosition = getEffectivePosition();
+
+
+                if (document.activeElement !== sheetInput) {
+                    localSheetUrl = config.sheetUrl || '';
+                    sheetInput.value = localSheetUrl;
+                    updateSyncLink();
+                }
+                if (!document.activeElement || document.activeElement.id !== 'gas-json-sync-input') {
+                    localJsonSyncUrl = config.jsonSyncUrl || '';
+                }
+                if (!paneExport.contains(document.activeElement)) {
+                    localCustomLinks = JSON.parse(JSON.stringify(config.customLinks || DEFAULT_CONFIG.customLinks)).slice(0, 3);
+                }
+            };
 
 
             // 試算表 CSV 下載同步
@@ -5411,7 +5581,7 @@
                             return;
                         }
                     }
-                    saveAllData(localTemplates.map(t => t.id));
+                    saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
                     renderListA();
                 } catch (err) {
                     console.error(err);
@@ -5421,7 +5591,7 @@
             }
 
 
-            // Google Docs 一鍵 JSON 配置同步 (FIX-03 / FIX-09 / FIX-10 全量還原閉環)
+            // Google Docs 一鍵 JSON 配置同步 (HF-01 + HF-03 + FIX-03/09/10)
             async function syncFromJsonDoc() {
                 if (!localJsonSyncUrl) {
                     showToast('請先填入 Google Doc 連結。', 'error');
@@ -5458,24 +5628,33 @@
                         const isValidDict = (obj) => !!(obj && typeof obj === 'object' && !Array.isArray(obj));
 
 
+                        // HF-03：解析陣列時過濾非純物件元素
                         if (parsed.templates && Array.isArray(parsed.templates)) {
-                            localTemplates = JSON.parse(JSON.stringify(parsed.templates));
+                            localTemplates = JSON.parse(JSON.stringify(parsed.templates.filter(isPlainObject)));
                             localTemplates.forEach(t => {
                                 if (!t.id) t.id = generateId();
+                                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
+                                if (typeof t.content !== 'string') t.content = t.content != null ? String(t.content) : '';
                                 if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
                                 else t.category = t.category.trim();
                             });
                         }
                         if (parsed.cloudTemplates && Array.isArray(parsed.cloudTemplates)) {
-                            cloudTemplates = JSON.parse(JSON.stringify(parsed.cloudTemplates));
+                            cloudTemplates = JSON.parse(JSON.stringify(parsed.cloudTemplates.filter(isPlainObject)));
                             cloudTemplates.forEach(t => {
+                                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
+                                if (typeof t.url !== 'string') t.url = t.url != null ? String(t.url) : '';
                                 if (!t.mode) t.mode = 'text';
                                 if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
                                 else t.category = t.category.trim();
                             });
                         }
                         if (parsed.customLinks && Array.isArray(parsed.customLinks)) {
-                            localCustomLinks = JSON.parse(JSON.stringify(parsed.customLinks.slice(0, 3)));
+                            localCustomLinks = JSON.parse(JSON.stringify(parsed.customLinks.filter(isPlainObject).slice(0, 3)));
+                            localCustomLinks.forEach(l => {
+                                if (typeof l.name !== 'string') l.name = l.name != null ? String(l.name) : '';
+                                if (typeof l.url !== 'string') l.url = l.url != null ? String(l.url) : '';
+                            });
                             while (localCustomLinks.length < 3) {
                                 localCustomLinks.push({ name: `自訂連結 ${localCustomLinks.length + 1}`, url: "" });
                             }
@@ -5485,8 +5664,9 @@
                             sheetInput.value = localSheetUrl;
                             updateSyncLink();
                         }
-                        // FIX-10：補齊 jsonSyncUrl 還原
-                        if (typeof parsed.jsonSyncUrl === 'string') {
+                        // HF-01：若匯入包含 jsonSyncUrl 字串，更新閉包變數；否則保留既有 localJsonSyncUrl
+                        const hasImportedJsonSyncUrl = typeof parsed.jsonSyncUrl === 'string';
+                        if (hasImportedJsonSyncUrl) {
                             localJsonSyncUrl = parsed.jsonSyncUrl;
                         }
                         if (typeof parsed.showCategoryCount === 'boolean') {
@@ -5539,6 +5719,10 @@
                             const hadHostMiniBtnFontSize = !!(latest.siteMiniBtnFontSizes && typeof latest.siteMiniBtnFontSizes[currentHost] === 'number' && latest.siteMiniBtnFontSizes[currentHost] > 0);
 
 
+                            // HF-01：顯式持久化匯入之 jsonSyncUrl
+                            if (hasImportedJsonSyncUrl) {
+                                latest.jsonSyncUrl = parsed.jsonSyncUrl;
+                            }
                             if (['footer', 'sidebar', 'floating'].includes(parsed.position)) {
                                 latest.position = parsed.position;
                             }
@@ -5562,7 +5746,6 @@
                             if (typeof parsed.fontSize === 'number' && parsed.fontSize > 0) {
                                 latest.fontSize = parsed.fontSize;
                                 if (!hasImportedSiteFontSizes && !hadHostFontSize) {
-                                    // 無分站字典且該站原本無覆寫時，由全域 fontSize 自然接管生效，不主動污染他站
                                     delete latest.siteFontSizes[currentHost];
                                 }
                             }
@@ -5573,7 +5756,6 @@
                                 }
                             }
                             if (typeof parsed.miniBtnFontSize === 'number' && parsed.miniBtnFontSize >= 9 && parsed.miniBtnFontSize <= 24) {
-                                localMiniBtnFontSize = parsed.miniBtnFontSize;
                                 latest.miniBtnFontSize = parsed.miniBtnFontSize;
                                 if (!hasImportedSiteMiniBtnFontSizes && !hadHostMiniBtnFontSize) {
                                     delete latest.siteMiniBtnFontSizes[currentHost];
@@ -5587,14 +5769,18 @@
                         });
 
 
-                        // 同步管理面板閉包暫存變數至最新 config，防止舊閉包覆蓋新還原之站點狀態
+                        // HF-01：同步管理面板閉包暫存變數至最新有效值，嚴禁反向覆寫 localJsonSyncUrl
                         runtimeFallbackFloatingHost = null;
                         localPosition = getEffectivePosition();
-                        localJsonSyncUrl = config.jsonSyncUrl || localJsonSyncUrl;
+                        localMiniBtnFontSize = getMiniBtnFontSize();
 
 
-                        // 套用基礎內容陣列與偏好並重繪 UI
-                        saveAllData();
+                        const syncInputEl = document.getElementById('gas-json-sync-input');
+                        if (syncInputEl) syncInputEl.value = localJsonSyncUrl;
+
+
+                        // HF-02：Tab 5 JSON 同步時完整覆寫雙軌與中繼資料
+                        saveAllData({ updateLocal: true, updateCloud: true, updateMeta: true });
 
 
                         // 更新即時面板 CSS 變數與字級顯示
@@ -5621,7 +5807,7 @@
             }
 
 
-            // 模組化備份精靈彈窗 (FIX-13：文案去歧義與欄位分組校正)
+            // 模組化備份精靈彈窗 (FIX-13 + HF-05 chk3 文案調整)
             function openBackupWizard() {
                 const wizardOverlay = document.createElement('div');
                 wizardOverlay.id = 'gas-backup-wizard-overlay';
@@ -5685,7 +5871,7 @@
                 chk3.type = 'checkbox';
                 chk3.checked = false;
                 const txt3 = document.createElement('span');
-                txt3.textContent = '包含各站點專屬排序、字型偏好、膠囊色彩與佈局 (Site Preferences & Colors)';
+                txt3.textContent = '包含各站點專屬排序與全系列字型偏好 (Site Orders & Font Preferences)';
                 nativeAppend.call(row3, chk3);
                 nativeAppend.call(row3, txt3);
                 nativeAppend.call(wizBody, row3);
@@ -5835,7 +6021,7 @@
         }
 
 
-        // 跨分頁即時水合監聽器 (FIX-01)
+        // 跨分頁即時水合監聽器 (FIX-01 + HF-02 無損通知管理面板更新列表 DOM)
         if (typeof GM_addValueChangeListener === 'function') {
             GM_addValueChangeListener('gas_quick_insert_config', (name, oldVal, newVal, remote) => {
                 if (!remote || !newVal || typeof newVal !== 'object') return;
@@ -5851,19 +6037,17 @@
                     }
 
 
-                    // 不論管理面板是否開啟，僅靜默重建背景主卡片與選單，嚴禁破壞 #gas-modal-overlay 表單狀態
                     injectUI(true);
+
+
+                    // 若管理面板正開啟中，透過回呼同步刷新未編輯鎖定之清單 DOM，絕不重置輸入表單
+                    if (typeof onRemoteConfigHydrated === 'function') {
+                        onRemoteConfigHydrated();
+                    }
                 } catch (err) {
                     console.warn('[GAS Quick Insert] 跨分頁遠端水合異常:', err);
                 }
             });
-        }
-
-
-        // 註冊油猴功能表
-        if (typeof GM_registerMenuCommand !== 'undefined') {
-            GM_registerMenuCommand("⚙️ 雙軌範本管理面板", openManager);
-            GM_registerMenuCommand("⚙️ 📍 僅重置插字工具位置與寬度", resetUiPosition);
         }
 
 
