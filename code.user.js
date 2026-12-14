@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         股市爆料同學會-自選股狙擊戰情室
 // @namespace    http://tampermonkey.net/
-// @version      2.2.7.3
-// @description  全群組自選股盤後戰情看板、未除息(未來日程)嚴格過濾、原位微氣泡就近雙軌反饋、雙模視角切換(狙擊目標/殖利率分析)、A/B測試5/6欄多型適配Diff匯入、模組化群組匯出/匯入精靈、自訂群組數值化重排管理、自訂群組批量管理與刪除、條件式智慧勾選器、今日除息時態與後目標自動切換、除息日即時局部刷新(含殖利率即時連動)、CSV報表匯出(RFC4180防禦)、7天快取清理、多行策略筆記全景Markdown雙模系統、全站快捷鍵呼出、純記憶體視覺排序、即時搜尋、零摩擦筆記輸入流 (終極生產版)
+// @version      2.2.8
+// @description  全群組自選股盤後戰情看板、未除息(未來日程)嚴格過濾、原位微氣泡就近雙軌反饋、雙模視角切換(狙擊目標/殖利率分析)、A/B測試5/6欄多型適配Diff匯入、模組化群組匯出/匯入精靈、自訂群組數值化重排管理與更名、自訂群組批量管理與刪除、條件式智慧勾選器、今日除息時態與後目標自動切換、除息日即時局部刷新(含殖利率即時連動)、CSV報表匯出(RFC4180防禦)、7天快取清理、多行策略筆記全景Markdown雙模系統、全站快捷鍵呼出、純記憶體視覺排序、即時搜尋、零摩擦筆記輸入流、跨分頁互斥鎖與逐檔讀改寫防覆蓋
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/*
 // @icon         https://pic.imgdd.cc/item/698340fcd9c88c98816d3f74.png
@@ -11,7 +11,6 @@
 // @grant        GM_getValue
 // @grant        GM_setClipboard
 // @grant        GM_registerMenuCommand
-// @grant        unsafeWindow
 // @run-at       document-idle
 // @license      MIT
 // @downloadURL https://update.greasyfork.org/scripts/591377/%E8%82%A1%E5%B8%82%E7%88%86%E6%96%99%E5%90%8C%E5%AD%B8%E6%9C%83-%E8%87%AA%E9%81%B8%E8%82%A1%E7%8B%99%E6%93%8A%E6%88%B0%E6%83%85%E5%AE%A4.user.js
@@ -24,12 +23,15 @@
 
 
     /* ==========================================================================
-       1. 常數定義、Schema 升級與資料庫初始化 (Schema v2.2.7.3)
+       1. 常數定義、Schema 升級與資料庫初始化 (Schema v2.2.8)
        ========================================================================== */
     const DB_KEY = 'ws_sniper_database_v200';
     const EX_CACHE_KEY = 'ws_exdate_cache_v130';
     const POS_KEY = 'ws_btn_pos';
     const VIEW_STATE_KEY = 'ws_view_state_v200';
+    const WS_UPDATE_LOCK_KEY = 'ws_update_lock';
+    const WS_UPDATE_LOCK_TTL = 60000;
+    const CURRENT_TAB_ID = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
 
     const DEFAULT_DB = {
@@ -72,6 +74,7 @@
     let isNotePreviewMode = false; // 大筆記彈窗雙模狀態：false=編輯模式, true=預覽模式
     let currentDiffData = null;
     let pendingImportBundle = null; // 暫存匯入精靈解析之策略包
+    let cachedHotkeyObj = null; // 模組級已解析熱鍵快取
 
 
     /* ==========================================================================
@@ -99,7 +102,9 @@
             font-size: var(--ws-font-size-note) !important;
         }
 
-        /* 💥 核心防禦：主面板與所有子彈窗隱藏權重防禦 (坑 #4 與坑 #5) */
+
+        /* 💥 核心防禦：通用隱藏規則與所有彈窗/工具列隱藏權重防禦 */
+        .ws-hidden,
         #ws-main-panel.ws-hidden,
         .ws-modal-card.ws-hidden,
         #ws-settings-modal.ws-hidden,
@@ -114,6 +119,7 @@
         #ws-btn-clear-search.ws-hidden {
             display: none !important;
         }
+
 
         /* 懸浮按鈕 */
         #ws-float-btn {
@@ -139,6 +145,7 @@
             box-shadow: 0 6px 20px rgba(56, 189, 248, 0.4);
         }
         #ws-float-btn:active { transform: scale(0.95); }
+
 
         /* Toast 訊息 */
         #ws-toast-container {
@@ -169,6 +176,7 @@
             opacity: 0;
             transform: translateY(-8px);
         }
+
 
         /* 原位微氣泡通知 (In-Place Contextual Toast, 妥協案 20) */
         .ws-inplace-toast {
@@ -209,6 +217,7 @@
                 transform: translateY(-12px) scale(0.96);
             }
         }
+
 
         /* 智能視口防溢出懸浮預覽氣泡 */
         #ws-note-hover-preview {
@@ -256,6 +265,7 @@
             text-align: right;
         }
 
+
         /* 背景遮罩 */
         #ws-modal-overlay {
             position: fixed;
@@ -266,6 +276,7 @@
             z-index: 999998;
         }
         #ws-modal-overlay.ws-hidden { display: none !important; }
+
 
         /* 戰情室主面板 */
         #ws-main-panel {
@@ -284,6 +295,7 @@
             overflow: hidden;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
+
 
         /* 工具列 */
         .ws-panel-header {
@@ -365,6 +377,7 @@
         }
         .ws-close-btn:hover { color: #f8fafc; }
 
+
         /* 全庫更新按鈕 Loading 狀態 */
         .ws-btn-loading {
             animation: ws-btn-pulse 1.5s infinite ease-in-out !important;
@@ -372,6 +385,7 @@
             cursor: wait !important;
             pointer-events: none !important;
         }
+
 
         @keyframes ws-btn-pulse {
             0% {
@@ -390,6 +404,7 @@
                 box-shadow: 0 0 0 0 rgba(2, 132, 199, 0);
             }
         }
+
 
         /* 視角切換器按鈕群 */
         .ws-view-switch-group {
@@ -420,6 +435,7 @@
             color: #ffffff;
             font-weight: 600;
         }
+
 
         /* 頂部即時搜尋框 */
         .ws-search-wrap {
@@ -456,6 +472,7 @@
         }
         #ws-btn-clear-search:hover { color: #f8fafc; }
 
+
         /* 批量操作懸浮工具列 (v2.2.7.3: 負下外距 -1px 咬合消除表頭穿透微隙) */
         .ws-batch-bar {
             background: #1e293b;
@@ -474,7 +491,8 @@
         }
         .ws-batch-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .ws-batch-divider { color: #475569; margin: 0 4px; }
-        
+
+
         .ws-btn-filter-today {
             color: #f59e0b !important;
             border-color: #78350f !important;
@@ -485,6 +503,7 @@
             color: #fbbf24 !important;
             border-color: #f59e0b !important;
         }
+
 
         .ws-btn-filter-near {
             color: #facc15 !important;
@@ -497,6 +516,7 @@
             border-color: #facc15 !important;
         }
 
+
         .ws-btn-filter-passed {
             color: #94a3b8 !important;
             border-color: #334155 !important;
@@ -507,6 +527,7 @@
             color: #f8fafc !important;
             border-color: #64748b !important;
         }
+
 
         .ws-btn-filter-buy {
             color: #4ade80 !important;
@@ -519,6 +540,7 @@
             border-color: #4ade80 !important;
         }
 
+
         .ws-select-mini {
             min-height: 2.2em;
             height: auto !important;
@@ -527,11 +549,12 @@
             font-size: 12px;
         }
 
-        /* 表格區與排序表頭 (v2.2.7+: 修復滾動遮罩破版) */
+
+        /* 表格區與排序表頭 (Sleipnir 4.x 16px 天幕遮罩與防折行) */
         .ws-table-container {
             flex: 1;
             overflow-y: auto;
-            padding: 0 20px 10px 20px !important; /* 頂部內邊距歸零，消除透穿縫隙 */
+            padding: 0 20px 10px 20px !important;
             background: #0f172a;
             position: relative;
         }
@@ -542,16 +565,30 @@
             font-size: 13px;
         }
         .ws-table th {
-            background: #1e293b !important; /* 實色深灰背景，禁止透明透光 */
+            background: #1e293b !important;
             color: #94a3b8;
             font-weight: 600;
             padding: 10px 8px;
             position: sticky !important;
-            top: 0 !important;              /* 精確錨定於容器最頂部 */
-            z-index: 20 !important;        /* 高於所有滾動列內容 */
+            top: 0 !important;
+            z-index: 20 !important;
             border-bottom: 2px solid #334155;
             white-space: nowrap;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4); /* 產生輕微立體遮擋陰影 */
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+        }
+        .ws-table th::before {
+            content: "";
+            position: absolute;
+            top: -16px;
+            left: 0;
+            right: 0;
+            height: 16px;
+            background: #1e293b !important;
+            z-index: 25 !important;
+            pointer-events: none;
+        }
+        .ws-cell-exstatus {
+            white-space: nowrap;
         }
         .ws-sortable-th {
             cursor: pointer;
@@ -567,6 +604,7 @@
             color: #38bdf8;
         }
 
+
         .ws-table td {
             padding: 6px 8px;
             border-bottom: 1px solid #1e293b;
@@ -577,6 +615,7 @@
             background: rgba(51, 65, 85, 0.45);
         }
 
+
         /* 標的連結 */
         .ws-stock-link {
             color: #38bdf8;
@@ -585,21 +624,25 @@
         }
         .ws-stock-link:hover { text-decoration: underline; }
 
+
         /* 漲跌與殖利率動態顏色 */
         .ws-price-up { color: #ef4444 !important; font-weight: 600; }
         .ws-price-down { color: #22c55e !important; font-weight: 600; }
         .ws-price-flat { color: #94a3b8 !important; }
+
 
         .ws-yield-high { color: var(--ws-yield-high-color) !important; font-weight: 700; }
         .ws-yield-mid  { color: var(--ws-yield-mid-color) !important; font-weight: 600; }
         .ws-yield-norm { color: var(--ws-yield-norm-color) !important; }
         .ws-yield-zero { color: var(--ws-yield-zero-color) !important; }
 
+
         .ws-yield-past {
             opacity: 0.65 !important;
             font-style: normal;
             letter-spacing: -0.2px;
         }
+
 
         /* 輸入框 */
         .ws-input {
@@ -661,6 +704,7 @@
             max-width: 110px;
         }
 
+
         /* 警示徽章 */
         .ws-badge {
             display: inline-flex;
@@ -675,6 +719,7 @@
         .ws-badge-buy { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.3); }
         .ws-badge-near { background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.3); }
         .ws-badge-wait { background: rgba(148, 163, 184, 0.15); color: #94a3b8; }
+
 
         /* 排序操作按鈕 */
         .ws-order-btn-group {
@@ -695,6 +740,7 @@
             opacity: 0.25;
             cursor: not-allowed;
         }
+
 
         /* 彈窗卡片通用 */
         .ws-modal-card {
@@ -731,11 +777,13 @@
         }
         .ws-custom-input:focus { border-color: #38bdf8; }
 
+
         #ws-add-modal {
             top: 55px;
             right: 180px;
             width: 360px;
         }
+
 
         /* 現代化頁籤式設定面板 */
         #ws-settings-modal {
@@ -800,6 +848,7 @@
         .ws-settings-section { display: none; }
         .ws-settings-section.active { display: flex; flex-direction: column; gap: 12px; }
 
+
         .ws-theme-row {
             display: flex;
             justify-content: space-between;
@@ -860,6 +909,7 @@
             text-align: right;
         }
 
+
         .ws-font-stepper {
             display: inline-flex;
             align-items: center;
@@ -881,6 +931,7 @@
         .ws-font-stepper button:hover {
             color: #ffffff;
         }
+
 
         .ws-sort-item-row {
             display: flex;
@@ -920,6 +971,18 @@
             text-overflow: ellipsis;
             white-space: nowrap;
         }
+        .ws-btn-rename-group {
+            background: none;
+            border: none;
+            color: #38bdf8;
+            cursor: pointer;
+            font-size: 14px;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+        .ws-btn-rename-group:hover {
+            background: rgba(56, 189, 248, 0.2);
+        }
         .ws-btn-del-group {
             background: none;
             border: none;
@@ -932,6 +995,7 @@
         .ws-btn-del-group:hover {
             background: rgba(239, 68, 68, 0.2);
         }
+
 
         /* Diff 彈窗 */
         .ws-diff-modal {
@@ -995,6 +1059,7 @@
         .ws-diff-tag-same { color: #94a3b8; }
         .ws-diff-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
+
         /* 策略筆記全景自適應視窗 */
         .ws-note-zoom-modal {
             position: fixed;
@@ -1050,7 +1115,8 @@
             box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
         }
 
-        /* 筆記 Markdown 雙模預覽展示區與擴充語法 (v2.2.7+: 研報級排版擴充) */
+
+        /* 筆記 Markdown 雙模預覽展示區與擴充語法 (研報級排版擴充) */
         #ws-note-zoom-preview {
             flex: 1;
             min-height: 480px;
@@ -1096,7 +1162,8 @@
             margin: 10px 0;
         }
 
-        /* Markdown 階梯決策表格 (v2.2.7+) */
+
+        /* Markdown 階梯決策表格 */
         .ws-md-table-wrap {
             width: 100%;
             overflow-x: auto;
@@ -1133,7 +1200,8 @@
             background: rgba(56, 189, 248, 0.08);
         }
 
-        /* 區塊引言 / 機構審查放行重點框 (v2.2.7+) */
+
+        /* 區塊引言 / 機構審查放行重點框 */
         .ws-md-quote {
             border-left: 3px solid #38bdf8;
             background: rgba(15, 23, 42, 0.7);
@@ -1145,7 +1213,8 @@
             line-height: 1.55;
         }
 
-        /* 情境壓力測試 / 數學估值公式卡片 (v2.2.7+) */
+
+        /* 情境壓力測試 / 數學估值公式卡片 */
         .ws-md-math-block {
             background: #0f172a;
             border: 1px solid #1e293b;
@@ -1159,6 +1228,7 @@
             overflow-x: auto;
             line-height: 1.6;
         }
+
 
         .ws-note-zoom-footer {
             display: flex;
@@ -1222,7 +1292,7 @@
 
 
     function sanitizeConfig(db) {
-        if (!db) db = { ...DEFAULT_DB };
+        if (!db) db = JSON.parse(JSON.stringify(DEFAULT_DB));
         if (!db.customGroups || !Array.isArray(db.customGroups)) db.customGroups = [...DEFAULT_DB.customGroups];
         if (!db.customGroupStocks || typeof db.customGroupStocks !== 'object') db.customGroupStocks = {};
         db.customGroups.forEach(g => {
@@ -1249,15 +1319,30 @@
 
         Object.keys(db.stocks).forEach(code => {
             const s = db.stocks[code];
+            if (!s.code) s.code = code;
+            if (!s.name) s.name = code;
+            if (typeof s.price !== 'number' || isNaN(s.price)) s.price = 0;
+            if (typeof s.change !== 'number' || isNaN(s.change)) s.change = 0;
+            if (typeof s.changePercent !== 'number' || isNaN(s.changePercent)) s.changePercent = 0;
             if (!s.volume) s.volume = '-';
             if (!s.pe) s.pe = '-';
-            if (!s.groups) s.groups = [];
+            if (!Array.isArray(s.groups)) s.groups = [];
             if (s.targetPre == null) s.targetPre = 0;
             if (s.targetPost == null) s.targetPost = 0;
             if (s.note == null) s.note = '';
             if (s.exDate == null) s.exDate = '';
             if (s.dividendCash == null) s.dividendCash = 0;
             if (s.dividendStock == null) s.dividendStock = 0;
+
+
+            if (s.customGroup && db.customGroups.includes(s.customGroup)) {
+                if (!Array.isArray(db.customGroupStocks[s.customGroup])) {
+                    db.customGroupStocks[s.customGroup] = [];
+                }
+                if (!db.customGroupStocks[s.customGroup].includes(code)) {
+                    db.customGroupStocks[s.customGroup].push(code);
+                }
+            }
         });
         return db;
     }
@@ -1268,7 +1353,7 @@
         if (!db) {
             const v130Db = GM_getValue('ws_sniper_database_v130', null);
             const oldDb = GM_getValue('ws_sniper_database', null);
-            db = v130Db || oldDb || DEFAULT_DB;
+            db = v130Db || oldDb || JSON.parse(JSON.stringify(DEFAULT_DB));
         }
         return sanitizeConfig(db);
     }
@@ -1289,20 +1374,55 @@
     }
 
 
+    function isValidGroupFilter(groupFilter, db) {
+        if (!groupFilter || groupFilter === 'ALL') return true;
+        if (groupFilter.startsWith('custom_')) {
+            const gName = groupFilter.slice(7);
+            return Array.isArray(db.customGroups) && db.customGroups.includes(gName);
+        }
+        if (groupFilter.startsWith('cm_')) {
+            const gName = groupFilter.slice(3);
+            return !!(db.groups && db.groups[gName]);
+        }
+        return false;
+    }
+
+
+    function healCurrentGroupFilter(db) {
+        if (!isValidGroupFilter(currentGroupFilter, db)) {
+            currentGroupFilter = 'ALL';
+            saveViewState('ALL', currentStatusFilter, currentViewMode);
+        }
+    }
+
+
     function saveViewState(group, status, viewMode) {
         GM_setValue(VIEW_STATE_KEY, { group, status, viewMode });
     }
 
 
     function loadViewState() {
-        return GM_getValue(VIEW_STATE_KEY, { group: 'ALL', status: 'ALL', viewMode: 'target' });
+        const state = GM_getValue(VIEW_STATE_KEY, { group: 'ALL', status: 'ALL', viewMode: null });
+        const db = getDB();
+        if (!isValidGroupFilter(state.group, db)) {
+            state.group = 'ALL';
+            saveViewState('ALL', state.status || 'ALL', state.viewMode || null);
+        }
+        return state;
     }
 
 
-    // AHK 語法熱鍵解析器
+    const AHK_ALLOWED_SPECIAL_KEYS = new Set([
+        'escape', 'tab', 'enter', 'space', 'backspace', 'delete',
+        'insert', 'home', 'end', 'pageup', 'pagedown',
+        'arrowup', 'arrowdown', 'arrowleft', 'arrowright'
+    ]);
+
+
+    // AHK 語法熱鍵解析器 (嚴格鍵名校驗)
     function parseAhkHotkey(hotkeyStr) {
         if (!hotkeyStr || typeof hotkeyStr !== 'string') return null;
-        let s = hotkeyStr.trim();
+        const s = hotkeyStr.trim();
         let ctrl = false;
         let alt = false;
         let shift = false;
@@ -1313,11 +1433,26 @@
         if (s.includes('+')) shift = true;
 
 
-        let cleanKey = s.replace(/[\^!+]/g, '').trim().toLowerCase();
+        const cleanKey = s.replace(/[\^!+]/g, '').trim().toLowerCase();
         if (!cleanKey) return null;
 
 
+        const isSingleAlphaNum = /^[a-z0-9]$/.test(cleanKey);
+        const isFunctionKey = /^(?:f[1-9]|f1[0-2])$/.test(cleanKey);
+        const isAllowedSpecial = AHK_ALLOWED_SPECIAL_KEYS.has(cleanKey);
+
+
+        if (!isSingleAlphaNum && !isFunctionKey && !isAllowedSpecial) {
+            return null;
+        }
+
+
         return { ctrl, alt, shift, key: cleanKey };
+    }
+
+
+    function refreshCachedHotkey(hotkeyStr) {
+        cachedHotkeyObj = parseAhkHotkey(hotkeyStr || '!w') || parseAhkHotkey('!w');
     }
 
 
@@ -1417,7 +1552,7 @@
 
 
     /* ==========================================================================
-       4. 網路退避防護與股利解析引擎
+       4. 網路退避防護、跨分頁互斥鎖與股利解析引擎
        ========================================================================== */
     async function fetchWithRetry(url, options = {}, retries = 2) {
         for (let i = 0; i <= retries; i++) {
@@ -1432,7 +1567,7 @@
                 return res;
             } catch (err) {
                 if (i === retries) throw err;
-                await sleep(1000);
+                await sleep(1000 * Math.pow(2, i));
             }
         }
         return null;
@@ -1447,8 +1582,13 @@
             const doc = new DOMParser().parseFromString(html, 'text/html');
 
 
-            const name = doc.querySelector('.stockData__name')?.innerText.trim() || code;
-            const price = parseNumeric(doc.querySelector('.stockData__price')?.innerText);
+            const priceEl = doc.querySelector('.stockData__price');
+            if (!priceEl) return null;
+            const price = parseNumeric(priceEl.innerText);
+            if (!(price > 0)) return null;
+
+
+            const name = doc.querySelector('.stockData__name')?.innerText.trim() || '';
             const quotePrice = parseNumeric(doc.querySelector('.stockData__quotePrice')?.innerText);
             const quotePercent = parseNumeric(doc.querySelector('.stockData__quote')?.innerText);
             const volume = doc.querySelector('.stockData__vol')?.innerText.trim() || '-';
@@ -1475,34 +1615,31 @@
 
         try {
             const res = await fetchWithRetry(`https://www.cmoney.tw/forum/stock/${code}?s=dividend`);
-            if (!res || !res.ok) return cache[code] || { exDate: '', dividendCash: 0, dividendStock: 0 };
+            if (!res || !res.ok) return cache[code] || null;
             const html = await res.text();
             const doc = new DOMParser().parseFromString(html, 'text/html');
 
 
             const firstRow = doc.querySelector('.dividend__wrapper--table tbody tr, .stockPanel__view table tbody tr');
+            if (!firstRow) return cache[code] || null;
+
+
+            const cells = Array.from(firstRow.querySelectorAll('td')).map(td => td.innerText.trim());
+            if (cells.length < 3) return cache[code] || null;
+
+
+            const foundCash = parseNumeric(cells[1]);
             let foundDate = '';
-            let foundCash = 0;
+            const dateMatch = cells[2].match(/\d{4}[\/\-]\d{2}[\/\-]\d{2}/);
+            if (dateMatch) {
+                foundDate = dateMatch[0].replace(/\//g, '-');
+            }
+
+
             let foundStock = 0;
-
-
-            if (firstRow) {
-                const cells = Array.from(firstRow.querySelectorAll('td')).map(td => td.innerText.trim());
-                if (cells.length >= 3) {
-                    foundCash = parseNumeric(cells[1]);
-
-
-                    const dateMatch = cells[2].match(/\d{4}[\/\-]\d{2}[\/\-]\d{2}/);
-                    if (dateMatch) {
-                        foundDate = dateMatch[0].replace(/\//g, '-');
-                    }
-
-
-                    const isETF = code.startsWith('00');
-                    if (!isETF && cells.length >= 10) {
-                        foundStock = parseNumeric(cells[6]);
-                    }
-                }
+            const isETF = code.startsWith('00');
+            if (!isETF && cells.length >= 10) {
+                foundStock = parseNumeric(cells[6]);
             }
 
 
@@ -1510,34 +1647,45 @@
                 exDate: foundDate,
                 dividendCash: Number(foundCash.toFixed(3)),
                 dividendStock: Number(foundStock.toFixed(3)),
-                cachedAt: now
+                cachedAt: Date.now()
             };
 
 
-            cache[code] = resultObj;
-            saveExCache(cache);
+            const latestCache = getExCache();
+            latestCache[code] = resultObj;
+            saveExCache(latestCache);
             return resultObj;
         } catch (e) {
             console.warn(`[WS] 抓取 ${code} 股利明細失敗:`, e);
-            return cache[code] || { exDate: '', dividendCash: 0, dividendStock: 0 };
+            return cache[code] || null;
         }
     }
 
 
     async function runAllBackgroundQuoteUpdate() {
         if (isScraping) return;
-        const db = getDB();
-        const codes = Object.keys(db.stocks);
+
+
+        const existingLock = GM_getValue(WS_UPDATE_LOCK_KEY, null);
+        if (existingLock && existingLock.tabId !== CURRENT_TAB_ID && (Date.now() - existingLock.lockedAt < WS_UPDATE_LOCK_TTL)) {
+            wsShowToast('⚠️ 其他分頁正在執行全庫報價更新，請稍後再試', true);
+            return;
+        }
+
+
+        const initialDb = getDB();
+        const codes = Object.keys(initialDb.stocks || {});
         if (codes.length === 0) {
             wsShowToast('⚠️ 資料庫目前無標的，請先新增或比對匯入自選清單', true);
             return;
         }
 
 
+        GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
         isScraping = true;
         const fetchBtn = document.getElementById('ws-fetch-btn');
         const updateText = document.getElementById('ws-last-update-text');
-        const origLastUpdate = db.lastUpdateDate;
+        const origLastUpdate = initialDb.lastUpdateDate;
 
 
         if (fetchBtn) {
@@ -1549,6 +1697,9 @@
 
         try {
             let updatedCount = 0;
+            let failedCount = 0;
+
+
             for (let i = 0; i < codes.length; i++) {
                 const code = codes[i];
                 const pct = Math.round(((i + 1) / codes.length) * 100);
@@ -1558,15 +1709,24 @@
 
 
                 const quote = await fetchSingleStockQuote(code);
-                if (quote) {
-                    db.stocks[code].name = quote.name || db.stocks[code].name;
-                    db.stocks[code].price = quote.price;
-                    db.stocks[code].change = quote.change;
-                    db.stocks[code].changePercent = quote.changePercent;
-                    db.stocks[code].volume = quote.volume;
-                    db.stocks[code].updatedAt = new Date().toLocaleDateString();
+                if (quote && quote.price > 0) {
+                    const latestDb = getDB();
+                    if (latestDb.stocks[code]) {
+                        if ((!latestDb.stocks[code].name || latestDb.stocks[code].name === code) && quote.name) {
+                            latestDb.stocks[code].name = quote.name;
+                        }
+                        latestDb.stocks[code].price = quote.price;
+                        latestDb.stocks[code].change = quote.change;
+                        latestDb.stocks[code].changePercent = quote.changePercent;
+                        latestDb.stocks[code].volume = quote.volume;
+                        latestDb.stocks[code].updatedAt = new Date().toLocaleDateString();
+                        saveDB(latestDb);
+                    }
                     updatedCount++;
+                } else {
+                    failedCount++;
                 }
+                GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
                 await sleep(150);
             }
 
@@ -1575,30 +1735,55 @@
             const chunkSize = 3;
             for (let i = 0; i < codes.length; i += chunkSize) {
                 const chunk = codes.slice(i, i + chunkSize);
-                await Promise.all(chunk.map(async (code) => {
+                const results = await Promise.all(chunk.map(async (code) => {
                     const details = await fetchDividendDetails(code);
-                    if (details && db.stocks[code]) {
-                        db.stocks[code].exDate = details.exDate || '';
-                        db.stocks[code].dividendCash = details.dividendCash || 0;
-                        db.stocks[code].dividendStock = details.dividendStock || 0;
-                    }
+                    return { code, details };
                 }));
+
+
+                const latestDb = getDB();
+                let hasDivUpdate = false;
+                results.forEach(({ code, details }) => {
+                    if (details && latestDb.stocks[code]) {
+                        latestDb.stocks[code].exDate = details.exDate || '';
+                        latestDb.stocks[code].dividendCash = details.dividendCash || 0;
+                        latestDb.stocks[code].dividendStock = details.dividendStock || 0;
+                        hasDivUpdate = true;
+                    }
+                });
+                if (hasDivUpdate) {
+                    saveDB(latestDb);
+                }
+                GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
                 await sleep(400);
             }
 
 
-            const now = new Date();
-            db.lastUpdateDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-            saveDB(db);
+            if (updatedCount === 0) {
+                wsShowToast(`❌ 更新失敗：0 檔成功 / ${failedCount} 檔失敗，已保留既有報價`, true);
+            } else {
+                const now = new Date();
+                const latestDb = getDB();
+                latestDb.lastUpdateDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                saveDB(latestDb);
 
 
-            wsShowToast(`✅ 報價與除息日程更新完成！共更新 ${updatedCount} 檔標的`);
+                if (failedCount > 0) {
+                    wsShowToast(`⚠️ 報價更新完成：成功 ${updatedCount} 檔 / 失敗 ${failedCount} 檔`, true);
+                } else {
+                    wsShowToast(`✅ 報價與除息日程更新完成！共更新 ${updatedCount} 檔標的`);
+                }
+            }
             renderDashboardTable();
         } catch (error) {
             console.error('[WS] 背景更新異常:', error);
             wsShowToast('❌ 更新過程發生錯誤', true);
             if (updateText) updateText.innerText = `最後更新: ${origLastUpdate || '無紀錄'}`;
         } finally {
+            const currentLock = GM_getValue(WS_UPDATE_LOCK_KEY, null);
+            if (currentLock && currentLock.tabId === CURRENT_TAB_ID) {
+                GM_setValue(WS_UPDATE_LOCK_KEY, null);
+            }
             isScraping = false;
             if (fetchBtn) {
                 fetchBtn.classList.remove('ws-btn-loading');
@@ -1981,6 +2166,11 @@
 
                 if (!db.stocks[code].groups.includes(groupName)) db.stocks[code].groups.push(groupName);
             });
+            Object.keys(db.stocks).forEach(code => {
+                if (!siteCodes.includes(code) && Array.isArray(db.stocks[code].groups)) {
+                    db.stocks[code].groups = db.stocks[code].groups.filter(g => g !== groupName);
+                }
+            });
         });
 
 
@@ -2045,7 +2235,8 @@
         if (isExPassed) {
             if (useBrackets) formattedText = `(${formattedText})`;
             if (useDimming) finalClass += ' ws-yield-past';
-            
+
+
             const displayExDate = exDate ? exDate.replace(/-/g, '/') : '';
             titleText = `⭕ ${stockName} 已於 ${displayExDate} 除息完畢。此數值為已發放股利之歷史試算，供下年度評估參考。`;
         }
@@ -2060,7 +2251,7 @@
 
 
     /* ==========================================================================
-       8. 數值化群組管理、模組化精靈與 CSV 報表管線 (含 Tab 3 批量管理)
+       8. 數值化群組管理、更名、模組化精靈與 CSV 報表管線 (含 Tab 3 批量管理)
        ========================================================================== */
     function renderCustomGroupsSortList() {
         const db = getDB();
@@ -2083,11 +2274,65 @@
                     <input type="checkbox" class="ws-group-item-check" data-group="${escapeHtml(gName)}">
                     <input type="number" class="ws-sort-number-input" value="${index + 1}" min="1" max="999">
                     <span class="ws-sort-group-name">${escapeHtml(gName)} <span style="font-size:11px; color:#94a3b8;">(${count}檔)</span></span>
+                    <button class="ws-btn-rename-group" data-group="${escapeHtml(gName)}" title="更名此自訂群組">✏️</button>
                     <button class="ws-btn-del-group" data-group="${escapeHtml(gName)}" title="刪除此自訂群組">🗑️</button>
                 </div>
             `;
         });
         listContainer.innerHTML = html;
+
+
+        listContainer.querySelectorAll('.ws-btn-rename-group').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const anchor = e.currentTarget;
+                const oldName = anchor.getAttribute('data-group');
+                const input = prompt(`請輸入自訂群組 [${oldName}] 的新名稱：`, oldName);
+                if (input === null) return;
+
+
+                const trimmed = input.trim();
+                if (!trimmed) {
+                    wsFeedback(anchor, '⚠️ 群組名稱不可為空', true);
+                    return;
+                }
+                if (trimmed === oldName) return;
+
+
+                const currentDb = getDB();
+                if (currentDb.customGroups.includes(trimmed)) {
+                    wsFeedback(anchor, `⚠️ 群組 [${trimmed}] 已存在`, true);
+                    return;
+                }
+
+
+                // 4 點資料流閉環
+                const idx = currentDb.customGroups.indexOf(oldName);
+                if (idx !== -1) {
+                    currentDb.customGroups[idx] = trimmed;
+                }
+                currentDb.customGroupStocks[trimmed] = currentDb.customGroupStocks[oldName] || [];
+                delete currentDb.customGroupStocks[oldName];
+
+
+                Object.keys(currentDb.stocks).forEach(code => {
+                    if (currentDb.stocks[code].customGroup === oldName) {
+                        currentDb.stocks[code].customGroup = trimmed;
+                    }
+                });
+
+
+                if (currentGroupFilter === `custom_${oldName}`) {
+                    currentGroupFilter = `custom_${trimmed}`;
+                    saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+                }
+
+
+                saveDB(currentDb);
+                renderCustomGroupsSortList();
+                renderDashboardTable();
+                wsFeedback(anchor, `✏️ 已將自訂分組 [${oldName}] 更名為 [${trimmed}]`);
+            });
+        });
 
 
         listContainer.querySelectorAll('.ws-btn-del-group').forEach(btn => {
@@ -2105,6 +2350,7 @@
                     }
                 });
                 saveDB(currentDb);
+                healCurrentGroupFilter(currentDb);
                 renderCustomGroupsSortList();
                 renderDashboardTable();
                 wsShowToast(`🗑️ 已刪除自訂分組 [${g}]`);
@@ -2177,6 +2423,7 @@
 
 
         saveDB(db);
+        healCurrentGroupFilter(db);
         renderCustomGroupsSortList();
         renderDashboardTable();
         wsFeedback(anchor, `🗑️ 已批量刪除 ${selectedGroups.length} 個自訂分組！`);
@@ -2188,7 +2435,8 @@
         const modal = document.getElementById('ws-export-wizard-modal');
         const listContainer = document.getElementById('ws-export-wizard-list');
         const countText = document.getElementById('ws-export-wizard-count');
-        
+
+
         document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
         if (modal) modal.classList.remove('ws-hidden');
 
@@ -2309,6 +2557,8 @@
         document.getElementById('ws-import-wizard-step2')?.classList.add('ws-hidden');
         const rawEl = document.getElementById('ws-import-wizard-raw');
         if (rawEl) rawEl.value = '';
+        const overwriteCheck = document.getElementById('ws-import-overwrite-check');
+        if (overwriteCheck) overwriteCheck.checked = true;
         document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
         if (modal) modal.classList.remove('ws-hidden');
     }
@@ -2380,18 +2630,20 @@
         }
 
 
+        const overwriteCheck = document.getElementById('ws-import-overwrite-check');
+        const shouldOverwrite = overwriteCheck ? overwriteCheck.checked : true;
+
+
         const selectedGroupNames = checkedBoxes.map(cb => cb.getAttribute('data-name'));
         const db = getDB();
 
 
-        let addedGroupCount = 0;
-        let mergedStockCodes = new Set();
+        const mergedStockCodes = new Set();
 
 
         selectedGroupNames.forEach(gName => {
             if (!db.customGroups.includes(gName)) {
                 db.customGroups.push(gName);
-                addedGroupCount++;
             }
             if (!db.customGroupStocks[gName]) db.customGroupStocks[gName] = [];
 
@@ -2412,14 +2664,38 @@
             if (!db.stocks[code]) {
                 db.stocks[code] = createInitialStock(code, inc.name || code, '');
             }
-            if (inc.name && db.stocks[code].name === code) db.stocks[code].name = inc.name;
-            if (inc.customGroup && selectedGroupNames.includes(inc.customGroup)) db.stocks[code].customGroup = inc.customGroup;
-            if (inc.targetPre !== undefined && inc.targetPre > 0) db.stocks[code].targetPre = inc.targetPre;
-            if (inc.targetPost !== undefined && inc.targetPost > 0) db.stocks[code].targetPost = inc.targetPost;
-            if (inc.note) db.stocks[code].note = inc.note;
-            if (inc.exDate) db.stocks[code].exDate = inc.exDate;
-            if (inc.dividendCash) db.stocks[code].dividendCash = inc.dividendCash;
-            if (inc.dividendStock) db.stocks[code].dividendStock = inc.dividendStock;
+            const local = db.stocks[code];
+            if (inc.name && (!local.name || local.name === code)) local.name = inc.name;
+
+
+            if (inc.customGroup && selectedGroupNames.includes(inc.customGroup)) {
+                const oldGroup = local.customGroup;
+                if (oldGroup && oldGroup !== inc.customGroup && Array.isArray(db.customGroupStocks[oldGroup])) {
+                    db.customGroupStocks[oldGroup] = db.customGroupStocks[oldGroup].filter(c => c !== code);
+                }
+                local.customGroup = inc.customGroup;
+                if (!db.customGroupStocks[inc.customGroup]) db.customGroupStocks[inc.customGroup] = [];
+                if (!db.customGroupStocks[inc.customGroup].includes(code)) {
+                    db.customGroupStocks[inc.customGroup].push(code);
+                }
+            }
+
+
+            if (shouldOverwrite) {
+                if (inc.targetPre !== undefined && inc.targetPre > 0) local.targetPre = inc.targetPre;
+                if (inc.targetPost !== undefined && inc.targetPost > 0) local.targetPost = inc.targetPost;
+                if (inc.note) local.note = inc.note;
+                if (inc.exDate) local.exDate = inc.exDate;
+                if (inc.dividendCash) local.dividendCash = inc.dividendCash;
+                if (inc.dividendStock) local.dividendStock = inc.dividendStock;
+            } else {
+                if (!local.targetPre && inc.targetPre > 0) local.targetPre = inc.targetPre;
+                if (!local.targetPost && inc.targetPost > 0) local.targetPost = inc.targetPost;
+                if (!local.note && inc.note) local.note = inc.note;
+                if (!local.exDate && inc.exDate) local.exDate = inc.exDate;
+                if (!local.dividendCash && inc.dividendCash) local.dividendCash = inc.dividendCash;
+                if (!local.dividendStock && inc.dividendStock) local.dividendStock = inc.dividendStock;
+            }
         });
 
 
@@ -2453,12 +2729,14 @@
         if (parsed.stocks && typeof parsed.stocks === 'object') {
             if (!confirm('⚠️ 警告：您即將匯入【全庫完整備份】！\n這將完全覆蓋當前瀏覽器的所有群組、UI 設定與標的資料，確定執行？')) return;
             saveDB(parsed);
-            applyFontSizes(parsed.fontSizeBase || 13, parsed.fontSizeNote || 14);
-            applyYieldTheme(parsed);
+            const updatedDb = getDB();
+            applyFontSizes(updatedDb.fontSizeBase || 13, updatedDb.fontSizeNote || 14);
+            applyYieldTheme(updatedDb);
+            refreshCachedHotkey(updatedDb.hotkeyToggle || '!w');
             // 自動關閉設定視窗並同步 UI
             const settingsModal = document.getElementById('ws-settings-modal');
             if (settingsModal) settingsModal.classList.add('ws-hidden');
-            syncSettingsUIWithDB(getDB());
+            syncSettingsUIWithDB(updatedDb);
             wsShowToast('✅ 全庫資料庫成功匯入還原！');
             renderDashboardTable();
             return;
@@ -2525,7 +2803,8 @@
 
 
             const cmGroupsStr = (s.groups || []).join(';');
-            
+
+
             const row = [
                 sanitizeCsvCell(s.code),
                 sanitizeCsvCell(s.name || s.code),
@@ -2588,7 +2867,8 @@
         safe = safe.replace(/(?:^|\n)(?:&gt;|\*\s*(?=\([^\n]+\)|審查結論[^\n]+))([^\n]+)/g, '<div class="ws-md-quote">$1</div>');
 
 
-        // 4. Markdown 表格區塊解析 (Table Block Parser，含單元格行內格式化)
+        // 4. Markdown 表格區塊解析 (Table Block Parser，含單元格行內格式化與 nonce 防碰撞)
+        const tableNonce = Math.random().toString(36).slice(2, 10);
         const tableTokens = [];
         const lines = safe.split(/\r?\n/);
         const outputLines = [];
@@ -2607,12 +2887,12 @@
         };
 
 
-        // 單元格專屬行內渲染輔助邏輯 (金色粗體、水藍色標籤、清理單個 $ 符號)
+        // 單元格專屬行內渲染輔助邏輯 (金色粗體、水藍色標籤、僅剝離含數學特徵之成對 $...$)
         const formatTableCell = (cellText) => {
             let t = cellText.trim();
             t = t.replace(/\*\*([^\n*]+)\*\*/g, '<strong class="ws-md-bold">$1</strong>');
             t = t.replace(/`([^\n`]+)`/g, '<code class="ws-md-code">$1</code>');
-            t = t.replace(/\$/g, '');
+            t = t.replace(/(^|[\s(])\$([^$\r\n]*[\\_{}^][^$\r\n]*)\$(?=$|[\s).,;])/g, '$1$2');
             return t;
         };
 
@@ -2655,7 +2935,7 @@
                 currentTableRows.push(line);
             } else {
                 if (inTable) {
-                    const token = `@@@WS_TABLE_${tableTokens.length}@@@`;
+                    const token = `@@@WS_TBL_${tableNonce}_${tableTokens.length}@@@`;
                     tableTokens.push(renderTableBlock(currentTableRows));
                     outputLines.push(token);
                     currentTableRows = [];
@@ -2665,7 +2945,7 @@
             }
         }
         if (inTable) {
-            const token = `@@@WS_TABLE_${tableTokens.length}@@@`;
+            const token = `@@@WS_TBL_${tableNonce}_${tableTokens.length}@@@`;
             tableTokens.push(renderTableBlock(currentTableRows));
             outputLines.push(token);
         }
@@ -2707,9 +2987,10 @@
         safe = safe.replace(/\r?\n/g, '<br>');
 
 
-        // 7. 還原表格 Token (避免 table 標籤內部被常規換行污染)
+        // 7. 還原表格 Token (使用 split/join 徹底避免 $& 替換碰撞)
         tableTokens.forEach((tblHtml, idx) => {
-            safe = safe.replace(`@@@WS_TABLE_${idx}@@@`, tblHtml);
+            const token = `@@@WS_TBL_${tableNonce}_${idx}@@@`;
+            safe = safe.split(token).join(tblHtml);
         });
 
 
@@ -2782,9 +3063,6 @@
 
 
     function initUI() {
-        if (document.getElementById('ws-float-btn')) return;
-
-
         const db = getDB();
         const viewState = loadViewState();
         currentGroupFilter = viewState.group || 'ALL';
@@ -2794,1257 +3072,1325 @@
 
         applyFontSizes(db.fontSizeBase, db.fontSizeNote);
         applyYieldTheme(db);
+        refreshCachedHotkey(db.hotkeyToggle || '!w');
 
 
-        // 1. 懸浮按鈕
-        const btn = document.createElement('div');
-        btn.id = 'ws-float-btn';
-        btn.innerText = '🎯';
-        btn.title = '自選股狙擊戰情室 (v2.2.7.3)';
+        // 1. 懸浮按鈕 (SPA 重繪被移除時自動重建)
+        if (!document.getElementById('ws-float-btn')) {
+            const btn = document.createElement('div');
+            btn.id = 'ws-float-btn';
+            btn.innerText = '🎯';
+            btn.title = '自選股狙擊戰情室 (v2.2.8)';
 
 
-        const savedPos = GM_getValue(POS_KEY, { bottom: '30px', right: '30px' });
-        if (savedPos.top) btn.style.top = savedPos.top;
-        if (savedPos.bottom) btn.style.bottom = savedPos.bottom;
-        if (savedPos.left) btn.style.left = savedPos.left;
-        if (savedPos.right) btn.style.right = savedPos.right;
+            const savedPos = GM_getValue(POS_KEY, { bottom: '30px', right: '30px' });
+            if (savedPos.top) btn.style.top = savedPos.top;
+            if (savedPos.bottom) btn.style.bottom = savedPos.bottom;
+            if (savedPos.left) btn.style.left = savedPos.left;
+            if (savedPos.right) btn.style.right = savedPos.right;
 
 
-        let isDragging = false;
-        let startX, startY, origX, origY;
+            let isDragging = false;
+            let startX, startY, origX, origY;
 
 
-        btn.addEventListener('mousedown', (e) => {
-            isDragging = false;
-            startX = e.clientX;
-            startY = e.clientY;
-            const rect = btn.getBoundingClientRect();
-            origX = rect.left;
-            origY = rect.top;
+            btn.addEventListener('mousedown', (e) => {
+                isDragging = false;
+                startX = e.clientX;
+                startY = e.clientY;
+                const rect = btn.getBoundingClientRect();
+                origX = rect.left;
+                origY = rect.top;
 
 
-            const onMouseMove = (moveEvent) => {
-                if (Math.abs(moveEvent.clientX - startX) > 4 || Math.abs(moveEvent.clientY - startY) > 4) {
-                    isDragging = true;
-                }
-                const btnW = btn.offsetWidth || 48;
-                const btnH = btn.offsetHeight || 48;
+                const onMouseMove = (moveEvent) => {
+                    if (Math.abs(moveEvent.clientX - startX) > 4 || Math.abs(moveEvent.clientY - startY) > 4) {
+                        isDragging = true;
+                    }
+                    const btnW = btn.offsetWidth || 48;
+                    const btnH = btn.offsetHeight || 48;
 
 
-                let nextX = origX + (moveEvent.clientX - startX);
-                let nextY = origY + (moveEvent.clientY - startY);
-                nextX = Math.max(8, Math.min(window.innerWidth - btnW - 8, nextX));
-                nextY = Math.max(8, Math.min(window.innerHeight - btnH - 8, nextY));
+                    let nextX = origX + (moveEvent.clientX - startX);
+                    let nextY = origY + (moveEvent.clientY - startY);
+                    nextX = Math.max(8, Math.min(window.innerWidth - btnW - 8, nextX));
+                    nextY = Math.max(8, Math.min(window.innerHeight - btnH - 8, nextY));
 
 
-                btn.style.top = `${nextY}px`;
-                btn.style.left = `${nextX}px`;
-                btn.style.bottom = 'auto';
-                btn.style.right = 'auto';
-            };
+                    btn.style.top = `${nextY}px`;
+                    btn.style.left = `${nextX}px`;
+                    btn.style.bottom = 'auto';
+                    btn.style.right = 'auto';
+                };
 
 
-            const onMouseUp = () => {
-                document.removeEventListener('mousemove', onMouseMove);
-                document.removeEventListener('mouseup', onMouseUp);
-                if (isDragging) {
-                    GM_setValue(POS_KEY, { top: btn.style.top, left: btn.style.left });
-                }
-            };
+                const onMouseUp = () => {
+                    document.removeEventListener('mousemove', onMouseMove);
+                    document.removeEventListener('mouseup', onMouseUp);
+                    if (isDragging) {
+                        GM_setValue(POS_KEY, { top: btn.style.top, left: btn.style.left });
+                    }
+                };
 
 
-            document.addEventListener('mousemove', onMouseMove);
-            document.addEventListener('mouseup', onMouseUp);
-        });
+                document.addEventListener('mousemove', onMouseMove);
+                document.addEventListener('mouseup', onMouseUp);
+            });
 
 
-        btn.addEventListener('click', () => {
-            if (!isDragging) toggleDashboard();
-        });
+            btn.addEventListener('click', () => {
+                if (!isDragging) toggleDashboard();
+            });
 
 
-        document.body.appendChild(btn);
+            document.body.appendChild(btn);
+        }
 
 
-        // 2. 背景遮罩
-        const overlay = document.createElement('div');
-        overlay.id = 'ws-modal-overlay';
-        overlay.className = 'ws-hidden';
-        overlay.addEventListener('click', toggleDashboard);
-        document.body.appendChild(overlay);
+        // 2. 背景遮罩、主面板與懸浮預覽氣泡 (僅於不存在時建立並綁定)
+        if (!document.getElementById('ws-main-panel')) {
+            if (!document.getElementById('ws-modal-overlay')) {
+                const overlay = document.createElement('div');
+                overlay.id = 'ws-modal-overlay';
+                overlay.className = 'ws-hidden';
+                overlay.addEventListener('click', toggleDashboard);
+                document.body.appendChild(overlay);
+            }
 
 
-        // 3. 戰情室主面板
-        const panel = document.createElement('div');
-        panel.id = 'ws-main-panel';
-        panel.className = 'ws-hidden';
-        panel.innerHTML = `
-            <div class="ws-panel-header">
-                <div class="ws-title-wrap">
-                    <div class="ws-title">🎯 自選股狙擊戰情室 <span style="font-size:12px; color:#38bdf8; font-weight:normal;">v2.2.7.3</span></div>
-                    <div class="ws-last-update" id="ws-last-update-text">最後更新: -</div>
-                </div>
-                <div class="ws-controls">
-                    <div class="ws-view-switch-group">
-                        <button class="ws-btn ws-btn-switch active" id="ws-view-target-btn" data-view="target" title="切換至目標入手價與策略筆記視角">🎯 目標追蹤</button>
-                        <button class="ws-btn ws-btn-switch" id="ws-view-yield-btn" data-view="yield" title="切換至股利與權息殖利率分析視角">📊 殖利率分析</button>
+            const panel = document.createElement('div');
+            panel.id = 'ws-main-panel';
+            panel.className = 'ws-hidden';
+            panel.innerHTML = `
+                <div class="ws-panel-header">
+                    <div class="ws-title-wrap">
+                        <div class="ws-title">🎯 自選股狙擊戰情室 <span style="font-size:12px; color:#38bdf8; font-weight:normal;">v2.2.8</span></div>
+                        <div class="ws-last-update" id="ws-last-update-text">最後更新: -</div>
                     </div>
-                    <div class="ws-search-wrap">
-                        <input type="text" id="ws-search-input" placeholder="🔍 搜尋代碼/名稱..." autocomplete="off">
-                        <button id="ws-btn-clear-search" class="ws-hidden" title="清空搜尋">&times;</button>
-                    </div>
-                    <select class="ws-select" id="ws-group-filter">
-                        <option value="ALL">全部分組 (總覽)</option>
-                    </select>
-                    <select class="ws-select" id="ws-status-filter">
-                        <option value="ALL">全部狀態</option>
-                        <option value="UPCOMING">🕒 未除息 (未來日程)</option>
-                        <option value="BUY">🟢 可入手 (現價 <= 目標)</option>
-                        <option value="NEAR">🟡 接近中 (3%內)</option>
-                        <option value="NEAR_EX">🔺 近除息 (含今日)</option>
-                        <option value="PASSED_EX">⭕ 已除息 (含今日)</option>
-                        <option value="WAIT">⚪ 觀望中</option>
-                    </select>
-                    <button class="ws-btn" id="ws-diff-sync-btn" title="比對並匯入 CMoney 網站自選股清單">📥 比對匯入</button>
-                    <button class="ws-btn" id="ws-add-stock-btn">➕ 新增標的</button>
-                    <button class="ws-btn" id="ws-toggle-edit-btn">🛠️ 編輯/排序</button>
-                    <button class="ws-btn ws-btn-danger ws-hidden" id="ws-batch-delete-btn">🗑️ 批量刪除</button>
-                    <button class="ws-btn ws-btn-primary" id="ws-fetch-btn">🔄 全庫報價更新</button>
-                    <button class="ws-btn" id="ws-settings-btn">⚙️ 設定</button>
-                    <button class="ws-close-btn" id="ws-close-btn">&times;</button>
-                </div>
-            </div>
-
-            <!-- 批量操作懸浮工具列 -->
-            <div id="ws-batch-bar" class="ws-batch-bar ws-hidden">
-                <span id="ws-batch-count-text" style="font-weight:600; color:#38bdf8;">已選取 0 檔標的</span>
-                <div class="ws-batch-actions">
-                    <button class="ws-btn ws-btn-mini" id="ws-batch-select-all">全選</button>
-                    <button class="ws-btn ws-btn-mini" id="ws-batch-select-none">全不選</button>
-                    <button class="ws-btn ws-btn-mini" id="ws-batch-select-invert">反選</button>
-                    <span class="ws-batch-divider">|</span>
-                    <button class="ws-btn ws-btn-mini ws-btn-filter-today" id="ws-batch-select-today" title="快速勾選今日除息標的">⚡ 選今日</button>
-                    <button class="ws-btn ws-btn-mini ws-btn-filter-near" id="ws-batch-select-near-ex" title="快速勾選 5 天內近除息標的 (含今日)">🔺 選近除息</button>
-                    <button class="ws-btn ws-btn-mini ws-btn-filter-passed" id="ws-batch-select-passed-ex" title="快速勾選已除息標的 (含今日)">⭕ 選已除息</button>
-                    <button class="ws-btn ws-btn-mini ws-btn-filter-buy" id="ws-batch-select-buy" title="快速勾選現價 <= 目標價之可入手標的">🟢 選可入手</button>
-                    <span class="ws-batch-divider">|</span>
-                    <select class="ws-select ws-select-mini" id="ws-batch-group-select"></select>
-                    <button class="ws-btn ws-btn-mini" id="ws-batch-apply-group">套用分組</button>
-                    <button class="ws-btn ws-btn-mini" id="ws-batch-shift-target" title="將選中標的的【除息後目標】轉移至【除息前目標】並清空後者">🎯 後轉前目標</button>
-                    <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-batch-clear-target">清空目標價</button>
-                    <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-batch-clear-notes">清空筆記</button>
-                </div>
-            </div>
-
-            <!-- 自選股 Diff 比對匯入彈窗 -->
-            <div id="ws-diff-modal" class="ws-modal-card ws-diff-modal ws-hidden">
-                <div class="ws-modal-title">
-                    <span>📥 CMoney 自選清單 Diff 比對匯入</span>
-                    <button class="ws-close-btn" id="ws-diff-close-btn">&times;</button>
-                </div>
-                <div id="ws-diff-status-text" style="font-size:12px; color:#38bdf8; font-weight:600;">正在準備掃描站點自選清單...</div>
-                <div class="ws-diff-top-toolbar">
-                    <span style="font-size:12px; color:#94a3b8;">請勾選欲同步之群組：</span>
-                    <div style="display:flex; gap:6px;">
-                        <button class="ws-btn ws-btn-mini" id="ws-diff-check-all">全選</button>
-                        <button class="ws-btn ws-btn-mini" id="ws-diff-check-none">全不選</button>
-                        <button class="ws-btn ws-btn-mini" id="ws-diff-check-invert">反選</button>
-                    </div>
-                </div>
-                <div class="ws-diff-list-container" id="ws-diff-list"></div>
-                <div class="ws-diff-footer">
-                    <button class="ws-btn" id="ws-diff-cancel-btn">取消</button>
-                    <button class="ws-btn ws-btn-primary" id="ws-diff-merge-btn">➕ 增量新增 (勾選群組)</button>
-                    <button class="ws-btn ws-btn-danger" id="ws-diff-overwrite-btn">⚠️ 完全覆蓋 (勾選群組)</button>
-                </div>
-            </div>
-
-            <!-- 全景自適應 Markdown 雙模策略筆記大視窗 -->
-            <div id="ws-note-zoom-modal" class="ws-modal-card ws-note-zoom-modal ws-hidden">
-                <div class="ws-note-zoom-header">
-                    <span id="ws-note-zoom-title" style="font-weight:700; font-size:14px; color:#38bdf8;">📝 策略筆記</span>
-                    <div class="ws-note-zoom-tools">
-                        <button class="ws-btn ws-btn-mini" id="ws-note-zoom-mode-btn" style="border-color:#38bdf8; color:#38bdf8; font-weight:600;">📖 切換預覽</button>
-                        <div class="ws-font-stepper" title="筆記專屬即時字級縮放 (12px ~ 24px)">
-                            <span style="font-size:11px; color:#94a3b8; margin-right:2px;">字級:</span>
-                            <button id="ws-note-zoom-font-dec">−</button>
-                            <span id="ws-note-zoom-font-val" style="font-size:12px; color:#f8fafc; min-width:32px; text-align:center;">14px</span>
-                            <button id="ws-note-zoom-font-inc">+</button>
+                    <div class="ws-controls">
+                        <div class="ws-view-switch-group">
+                            <button class="ws-btn ws-btn-switch active" id="ws-view-target-btn" data-view="target" title="切換至目標入手價與策略筆記視角">🎯 目標追蹤</button>
+                            <button class="ws-btn ws-btn-switch" id="ws-view-yield-btn" data-view="yield" title="切換至股利與權息殖利率分析視角">📊 殖利率分析</button>
                         </div>
-                        <span class="ws-note-zoom-hint">(Shift+Enter 換行 / Ctrl+Enter 保存)</span>
-                        <button class="ws-close-btn" id="ws-note-zoom-close-btn">&times;</button>
+                        <div class="ws-search-wrap">
+                            <input type="text" id="ws-search-input" placeholder="🔍 搜尋代碼/名稱..." autocomplete="off">
+                            <button id="ws-btn-clear-search" class="ws-hidden" title="清空搜尋">&times;</button>
+                        </div>
+                        <select class="ws-select" id="ws-group-filter">
+                            <option value="ALL">全部分組 (總覽)</option>
+                        </select>
+                        <select class="ws-select" id="ws-status-filter">
+                            <option value="ALL">全部狀態</option>
+                            <option value="UPCOMING">🕒 未除息 (未來日程)</option>
+                            <option value="BUY">🟢 可入手 (現價 <= 目標)</option>
+                            <option value="NEAR">🟡 接近中 (3%內)</option>
+                            <option value="NEAR_EX">🔺 近除息 (含今日)</option>
+                            <option value="PASSED_EX">⭕ 已除息 (含今日)</option>
+                            <option value="WAIT">⚪ 觀望中</option>
+                        </select>
+                        <button class="ws-btn" id="ws-diff-sync-btn" title="比對並匯入 CMoney 網站自選股清單">📥 比對匯入</button>
+                        <button class="ws-btn" id="ws-add-stock-btn">➕ 新增標的</button>
+                        <button class="ws-btn" id="ws-toggle-edit-btn">🛠️ 編輯/排序</button>
+                        <button class="ws-btn ws-btn-danger ws-hidden" id="ws-batch-delete-btn">🗑️ 批量刪除</button>
+                        <button class="ws-btn ws-btn-primary" id="ws-fetch-btn">🔄 全庫報價更新</button>
+                        <button class="ws-btn" id="ws-settings-btn">⚙️ 設定</button>
+                        <button class="ws-close-btn" id="ws-close-btn">&times;</button>
                     </div>
                 </div>
-                <textarea id="ws-note-zoom-textarea" placeholder="輸入詳細買進策略、分批點位、AI 分析筆記 (支援 Markdown 標題、粗體、清單、行內代碼、分隔線、決策表格、情境算式)..."></textarea>
-                <div id="ws-note-zoom-preview" class="ws-hidden"></div>
-                <div class="ws-note-zoom-footer">
-                    <button class="ws-btn ws-btn-mini" id="ws-note-zoom-cancel">取消</button>
-                    <button class="ws-btn ws-btn-mini ws-btn-primary" id="ws-note-zoom-save">保存 (Ctrl+Enter)</button>
-                </div>
-            </div>
 
-            <!-- 新增標的彈窗 -->
-            <div id="ws-add-modal" class="ws-modal-card ws-hidden">
-                <div class="ws-modal-title">➕ 批量新增標的</div>
-                <div>
-                    <label style="font-size: 12px; color:#94a3b8;">目標自訂群組：</label>
-                    <select class="ws-select" id="ws-target-custom-group" style="width: 100%; margin-top: 4px;"></select>
-                </div>
-                <div>
-                    <label style="font-size: 12px; color:#94a3b8;">輸入代碼 (支援多行/逗號/分號/空格分隔)：</label>
-                    <textarea id="ws-bulk-import-input" class="ws-custom-input" rows="4" placeholder="例：2330 00878, 2542\n1101; 1537"></textarea>
-                </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px;">
-                    <button class="ws-btn" id="ws-cancel-add-btn">取消</button>
-                    <button class="ws-btn ws-btn-primary" id="ws-confirm-add-btn">確定新增</button>
-                </div>
-            </div>
 
-            <!-- 群組勾選匯出精靈彈窗 -->
-            <div id="ws-export-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
-                <div class="ws-modal-title">
-                    <span>📦 模組化群組策略包匯出精靈</span>
-                    <button class="ws-close-btn" id="ws-export-wizard-close">&times;</button>
-                </div>
-                <div style="font-size:12px; color:#94a3b8;">請勾選欲打包轉移之群組（支援自訂分組與 CMoney 同步分組）：</div>
-                <div class="ws-diff-top-toolbar">
-                    <span style="font-size:12px; color:#38bdf8;" id="ws-export-wizard-count">已勾選 0 個群組</span>
-                    <div style="display:flex; gap:6px;">
-                        <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-all">全選</button>
-                        <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-none">全不選</button>
-                        <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-invert">反選</button>
+                <!-- 批量操作懸浮工具列 -->
+                <div id="ws-batch-bar" class="ws-batch-bar ws-hidden">
+                    <span id="ws-batch-count-text" style="font-weight:600; color:#38bdf8;">已選取 0 檔標的</span>
+                    <div class="ws-batch-actions">
+                        <button class="ws-btn ws-btn-mini" id="ws-batch-select-all">全選</button>
+                        <button class="ws-btn ws-btn-mini" id="ws-batch-select-none">全不選</button>
+                        <button class="ws-btn ws-btn-mini" id="ws-batch-select-invert">反選</button>
+                        <span class="ws-batch-divider">|</span>
+                        <button class="ws-btn ws-btn-mini ws-btn-filter-today" id="ws-batch-select-today" title="快速勾選今日除息標的">⚡ 選今日</button>
+                        <button class="ws-btn ws-btn-mini ws-btn-filter-near" id="ws-batch-select-near-ex" title="快速勾選 5 天內近除息標的 (含今日)">🔺 選近除息</button>
+                        <button class="ws-btn ws-btn-mini ws-btn-filter-passed" id="ws-batch-select-passed-ex" title="快速勾選已除息標的 (含今日)">⭕ 選已除息</button>
+                        <button class="ws-btn ws-btn-mini ws-btn-filter-buy" id="ws-batch-select-buy" title="快速勾選現價 <= 目標價之可入手標的">🟢 選可入手</button>
+                        <span class="ws-batch-divider">|</span>
+                        <select class="ws-select ws-select-mini" id="ws-batch-group-select"></select>
+                        <button class="ws-btn ws-btn-mini" id="ws-batch-apply-group">套用分組</button>
+                        <button class="ws-btn ws-btn-mini" id="ws-batch-shift-target" title="將選中標的的【除息後目標】轉移至【除息前目標】並清空後者">🎯 後轉前目標</button>
+                        <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-batch-clear-target">清空目標價</button>
+                        <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-batch-clear-notes">清空筆記</button>
                     </div>
                 </div>
-                <div class="ws-diff-list-container" id="ws-export-wizard-list" style="max-height:300px;"></div>
-                <div class="ws-diff-footer">
-                    <button class="ws-btn" id="ws-export-wizard-cancel">取消</button>
-                    <button class="ws-btn ws-btn-primary" id="ws-export-wizard-confirm">📋 打包並複製 JSON</button>
-                </div>
-            </div>
 
-            <!-- 群組勾選匯入精靈彈窗 -->
-            <div id="ws-import-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
-                <div class="ws-modal-title">
-                    <span>📥 模組化群組策略包匯入精靈</span>
-                    <button class="ws-close-btn" id="ws-import-wizard-close">&times;</button>
-                </div>
-                <div id="ws-import-wizard-step1">
-                    <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">請貼上自訂群組策略包 JSON 字串：</div>
-                    <textarea id="ws-import-wizard-raw" class="ws-custom-input" rows="5" placeholder="貼上包含 _type: 'ws_custom_bundle_v1' 之 JSON 字串..."></textarea>
-                    <div class="ws-diff-footer">
-                        <button class="ws-btn" id="ws-import-wizard-cancel1">取消</button>
-                        <button class="ws-btn ws-btn-primary" id="ws-import-wizard-next">🔍 解析並選擇群組</button>
+
+                <!-- 自選股 Diff 比對匯入彈窗 -->
+                <div id="ws-diff-modal" class="ws-modal-card ws-diff-modal ws-hidden">
+                    <div class="ws-modal-title">
+                        <span>📥 CMoney 自選清單 Diff 比對匯入</span>
+                        <button class="ws-close-btn" id="ws-diff-close-btn">&times;</button>
                     </div>
-                </div>
-                <div id="ws-import-wizard-step2" class="ws-hidden">
-                    <div style="font-size:12px; color:#94a3b8;">請勾選欲無損合併至當前瀏覽器之群組：</div>
+                    <div id="ws-diff-status-text" style="font-size:12px; color:#38bdf8; font-weight:600;">正在準備掃描站點自選清單...</div>
                     <div class="ws-diff-top-toolbar">
-                        <span style="font-size:12px; color:#38bdf8;" id="ws-import-wizard-count">已勾選 0 個群組</span>
+                        <span style="font-size:12px; color:#94a3b8;">請勾選欲同步之群組：</span>
                         <div style="display:flex; gap:6px;">
-                            <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-all">全選</button>
-                            <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-none">全不選</button>
-                            <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-invert">反選</button>
+                            <button class="ws-btn ws-btn-mini" id="ws-diff-check-all">全選</button>
+                            <button class="ws-btn ws-btn-mini" id="ws-diff-check-none">全不選</button>
+                            <button class="ws-btn ws-btn-mini" id="ws-diff-check-invert">反選</button>
                         </div>
                     </div>
-                    <div class="ws-diff-list-container" id="ws-import-wizard-list" style="max-height:260px;"></div>
+                    <div class="ws-diff-list-container" id="ws-diff-list"></div>
                     <div class="ws-diff-footer">
-                        <button class="ws-btn" id="ws-import-wizard-back">上一步</button>
-                        <button class="ws-btn ws-btn-primary" id="ws-import-wizard-confirm">➕ 確定無損合併</button>
+                        <button class="ws-btn" id="ws-diff-cancel-btn">取消</button>
+                        <button class="ws-btn ws-btn-primary" id="ws-diff-merge-btn">➕ 增量新增 (勾選群組)</button>
+                        <button class="ws-btn ws-btn-danger" id="ws-diff-overwrite-btn">⚠️ 完全覆蓋 (勾選群組)</button>
                     </div>
                 </div>
-            </div>
 
-            <!-- 現代化頁籤式設定彈窗 -->
-            <div id="ws-settings-modal" class="ws-modal-card ws-hidden">
-                <div class="ws-settings-header">
-                    <span style="font-weight:700; font-size:14px; color:#f8fafc;">⚙️ 戰情室系統設定</span>
-                    <button class="ws-close-btn" id="ws-settings-close-btn">&times;</button>
-                </div>
-                <div class="ws-settings-body">
-                    <div class="ws-settings-sidebar">
-                        <button class="ws-settings-tab-btn active" data-tab="appearance">🎨 外觀與色彩</button>
-                        <button class="ws-settings-tab-btn" data-tab="sync">⚙️ 系統與同步</button>
-                        <button class="ws-settings-tab-btn" data-tab="groups">📁 群組管理</button>
-                        <button class="ws-settings-tab-btn" data-tab="backup">💾 備份與還原</button>
+
+                <!-- 全景自適應 Markdown 雙模策略筆記大視窗 -->
+                <div id="ws-note-zoom-modal" class="ws-modal-card ws-note-zoom-modal ws-hidden">
+                    <div class="ws-note-zoom-header">
+                        <span id="ws-note-zoom-title" style="font-weight:700; font-size:14px; color:#38bdf8;">📝 策略筆記</span>
+                        <div class="ws-note-zoom-tools">
+                            <button class="ws-btn ws-btn-mini" id="ws-note-zoom-mode-btn" style="border-color:#38bdf8; color:#38bdf8; font-weight:600;">📖 切換預覽</button>
+                            <div class="ws-font-stepper" title="筆記專屬即時字級縮放 (12px ~ 24px)">
+                                <span style="font-size:11px; color:#94a3b8; margin-right:2px;">字級:</span>
+                                <button id="ws-note-zoom-font-dec">−</button>
+                                <span id="ws-note-zoom-font-val" style="font-size:12px; color:#f8fafc; min-width:32px; text-align:center;">14px</span>
+                                <button id="ws-note-zoom-font-inc">+</button>
+                            </div>
+                            <span class="ws-note-zoom-hint">(Shift+Enter 換行 / Ctrl+Enter 保存)</span>
+                            <button class="ws-close-btn" id="ws-note-zoom-close-btn">&times;</button>
+                        </div>
                     </div>
-                    <div class="ws-settings-content">
-                        <!-- Tab 1: 外觀與色彩 -->
-                        <div class="ws-settings-section active" id="ws-sec-appearance">
-                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">字體大小微調</div>
-                            <div class="ws-theme-row">
-                                <span>介面基準字級 (11~20px)：</span>
-                                <div class="ws-font-stepper">
-                                    <button id="ws-font-base-dec">−</button>
-                                    <span id="ws-font-base-val" style="font-size:13px; color:#f8fafc; min-width:32px; text-align:center;">13px</span>
-                                    <button id="ws-font-base-inc">+</button>
-                                </div>
-                            </div>
-                            <div class="ws-theme-row">
-                                <span>多行筆記字級 (12~24px)：</span>
-                                <div class="ws-font-stepper">
-                                    <button id="ws-font-note-dec">−</button>
-                                    <span id="ws-font-note-val" style="font-size:13px; color:#f8fafc; min-width:32px; text-align:center;">14px</span>
-                                    <button id="ws-font-note-inc">+</button>
-                                </div>
-                            </div>
+                    <textarea id="ws-note-zoom-textarea" placeholder="輸入詳細買進策略、分批點位、AI 分析筆記 (支援 Markdown 標題、粗體、清單、行內代碼、分隔線、決策表格、情境算式)..."></textarea>
+                    <div id="ws-note-zoom-preview" class="ws-hidden"></div>
+                    <div class="ws-note-zoom-footer">
+                        <button class="ws-btn ws-btn-mini" id="ws-note-zoom-cancel">取消</button>
+                        <button class="ws-btn ws-btn-mini ws-btn-primary" id="ws-note-zoom-save">保存 (Ctrl+Enter)</button>
+                    </div>
+                </div>
 
-                            <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
 
-                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">📊 殖利率色彩與級距自訂</div>
-                            <div class="ws-theme-row">
-                                <span>🔴 高殖利率門檻 (≥ %)：</span>
-                                <div class="ws-theme-controls">
-                                    <input type="number" id="ws-th-high" class="ws-threshold-input" step="0.1" min="0" max="100">
-                                    <span style="font-size:12px; color:#94a3b8;">%</span>
-                                    <div class="ws-color-picker-wrap">
-                                        <input type="color" id="ws-color-high" class="ws-color-input">
-                                        <input type="text" id="ws-hex-high" class="ws-hex-input" maxlength="7">
-                                    </div>
-                                </div>
-                            </div>
+                <!-- 新增標的彈窗 -->
+                <div id="ws-add-modal" class="ws-modal-card ws-hidden">
+                    <div class="ws-modal-title">➕ 批量新增標的</div>
+                    <div>
+                        <label style="font-size: 12px; color:#94a3b8;">目標自訂群組：</label>
+                        <select class="ws-select" id="ws-target-custom-group" style="width: 100%; margin-top: 4px;"></select>
+                    </div>
+                    <div>
+                        <label style="font-size: 12px; color:#94a3b8;">輸入代碼 (支援多行/逗號/分號/空格分隔)：</label>
+                        <textarea id="ws-bulk-import-input" class="ws-custom-input" rows="4" placeholder="例：2330 00878, 2542\n1101; 1537"></textarea>
+                    </div>
+                    <div style="display:flex; justify-content:flex-end; gap:8px;">
+                        <button class="ws-btn" id="ws-cancel-add-btn">取消</button>
+                        <button class="ws-btn ws-btn-primary" id="ws-confirm-add-btn">確定新增</button>
+                    </div>
+                </div>
 
-                            <div class="ws-theme-row">
-                                <span>🟡 中殖利率門檻 (≥ %)：</span>
-                                <div class="ws-theme-controls">
-                                    <input type="number" id="ws-th-mid" class="ws-threshold-input" step="0.1" min="0" max="100">
-                                    <span style="font-size:12px; color:#94a3b8;">%</span>
-                                    <div class="ws-color-picker-wrap">
-                                        <input type="color" id="ws-color-mid" class="ws-color-input">
-                                        <input type="text" id="ws-hex-mid" class="ws-hex-input" maxlength="7">
-                                    </div>
-                                </div>
-                            </div>
 
-                            <div class="ws-theme-row">
-                                <span>🔵 基礎殖利率門檻 (> 0%)：</span>
-                                <div class="ws-theme-controls">
-                                    <span style="font-size:11px; color:#94a3b8; margin-right:4px;">(固定 > 0%)</span>
-                                    <div class="ws-color-picker-wrap">
-                                        <input type="color" id="ws-color-norm" class="ws-color-input">
-                                        <input type="text" id="ws-hex-norm" class="ws-hex-input" maxlength="7">
-                                    </div>
-                                </div>
-                            </div>
+                <!-- 群組勾選匯出精靈彈窗 -->
+                <div id="ws-export-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
+                    <div class="ws-modal-title">
+                        <span>📦 模組化群組策略包匯出精靈</span>
+                        <button class="ws-close-btn" id="ws-export-wizard-close">&times;</button>
+                    </div>
+                    <div style="font-size:12px; color:#94a3b8;">請勾選欲打包轉移之群組（支援自訂分組與 CMoney 同步分組）：</div>
+                    <div class="ws-diff-top-toolbar">
+                        <span style="font-size:12px; color:#38bdf8;" id="ws-export-wizard-count">已勾選 0 個群組</span>
+                        <div style="display:flex; gap:6px;">
+                            <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-all">全選</button>
+                            <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-none">全不選</button>
+                            <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-invert">反選</button>
+                        </div>
+                    </div>
+                    <div class="ws-diff-list-container" id="ws-export-wizard-list" style="max-height:300px;"></div>
+                    <div class="ws-diff-footer">
+                        <button class="ws-btn" id="ws-export-wizard-cancel">取消</button>
+                        <button class="ws-btn ws-btn-primary" id="ws-export-wizard-confirm">📋 打包並複製 JSON</button>
+                    </div>
+                </div>
 
-                            <div class="ws-theme-row">
-                                <span>⚪ 零/未公布配息 (= 0%)：</span>
-                                <div class="ws-theme-controls">
-                                    <span style="font-size:11px; color:#94a3b8; margin-right:4px;">(固定 0%)</span>
-                                    <div class="ws-color-picker-wrap">
-                                        <input type="color" id="ws-color-zero" class="ws-color-input">
-                                        <input type="text" id="ws-hex-zero" class="ws-hex-input" maxlength="7">
-                                    </div>
-                                </div>
-                            </div>
 
-                            <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
-
-                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">⭕ 已除息標的呈現樣式</div>
-                            <div style="display:flex; flex-direction:column; gap:6px; font-size:12px; color:#cbd5e1;">
-                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                                    <input type="checkbox" id="ws-opt-past-brackets">
-                                    <span>使用括號包裹數值 (例：<span style="color:var(--ws-yield-high-color);">(7.22%)</span>)</span>
-                                </label>
-                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                                    <input type="checkbox" id="ws-opt-past-dimming">
-                                    <span>數值半透明淡化 (Opacity 65%)</span>
-                                </label>
-                            </div>
-
-                            <div style="display:flex; justify-content:flex-end; margin-top:4px;">
-                                <button class="ws-btn ws-btn-mini" id="ws-btn-reset-theme" title="恢復原廠預設門檻與色票">🔄 恢復預設值</button>
+                <!-- 群組勾選匯入精靈彈窗 -->
+                <div id="ws-import-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
+                    <div class="ws-modal-title">
+                        <span>📥 模組化群組策略包匯入精靈</span>
+                        <button class="ws-close-btn" id="ws-import-wizard-close">&times;</button>
+                    </div>
+                    <div id="ws-import-wizard-step1">
+                        <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">請貼上自訂群組策略包 JSON 字串：</div>
+                        <textarea id="ws-import-wizard-raw" class="ws-custom-input" rows="5" placeholder="貼上包含 _type: 'ws_custom_bundle_v1' 之 JSON 字串..."></textarea>
+                        <div class="ws-diff-footer">
+                            <button class="ws-btn" id="ws-import-wizard-cancel1">取消</button>
+                            <button class="ws-btn ws-btn-primary" id="ws-import-wizard-next">🔍 解析並選擇群組</button>
+                        </div>
+                    </div>
+                    <div id="ws-import-wizard-step2" class="ws-hidden">
+                        <div style="font-size:12px; color:#94a3b8;">請勾選欲無損合併至當前瀏覽器之群組：</div>
+                        <div class="ws-diff-top-toolbar">
+                            <span style="font-size:12px; color:#38bdf8;" id="ws-import-wizard-count">已勾選 0 個群組</span>
+                            <div style="display:flex; gap:6px;">
+                                <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-all">全選</button>
+                                <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-none">全不選</button>
+                                <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-invert">反選</button>
                             </div>
                         </div>
-
-                        <!-- Tab 2: 系統與同步 -->
-                        <div class="ws-sec-sync ws-settings-section" id="ws-sec-sync">
-                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">系統視角與同步</div>
-                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px;">
-                                <span style="color:#cbd5e1;">預設開啟戰情視角：</span>
-                                <select class="ws-select ws-select-mini" id="ws-default-view-select">
-                                    <option value="target">🎯 目標入手價視角</option>
-                                    <option value="yield">📊 權息殖利率視角</option>
-                                </select>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
-                                <div style="display:flex; flex-direction:column;">
-                                    <span style="color:#cbd5e1;">看板呼出全域快捷鍵：</span>
-                                    <span style="font-size:11px; color:#94a3b8;">支援 AHK 語法: ^=Ctrl, !=Alt, +=Shift (例: !w, ^!w, F2)</span>
-                                </div>
-                                <input type="text" id="ws-hotkey-input" class="ws-custom-input" style="width:90px; text-align:center; padding:3px 6px; font-weight:700;" value="!w">
-                            </div>
-                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
-                                <span style="color:#cbd5e1;">單檔新增標的成功時，自動開啟筆記編輯器</span>
-                                <input type="checkbox" id="ws-auto-open-note-check">
-                            </div>
-                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
-                                <span style="color:#cbd5e1;">每日開啟自選頁面時自動同步報價</span>
-                                <input type="checkbox" id="ws-auto-sync-check">
-                            </div>
-                            <hr style="border:0; border-top:1px solid #334155; margin:8px 0 6px 0;">
-                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px;">
-                                <span style="color:#cbd5e1;">除息日程與股利快取：</span>
-                                <button class="ws-btn ws-btn-mini" id="ws-btn-clear-excache" title="清空 7 天本地快取，下次更新全量重新爬取">🔄 清空 7 天除息快取</button>
-                            </div>
+                        <div style="margin:6px 0; padding:6px 10px; background:#0f172a; border:1px solid #334155; border-radius:6px;">
+                            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12px; color:#f8fafc;">
+                                <input type="checkbox" id="ws-import-overwrite-check" checked>
+                                <span>覆蓋本地已存在的筆記、目標價與除息日</span>
+                            </label>
                         </div>
-
-                        <!-- Tab 3: 群組管理 -->
-                        <div class="ws-settings-section" id="ws-sec-groups">
-                            <div style="display:flex; justify-content:space-between; align-items:center;">
-                                <span style="font-size:13px; font-weight:600; color:#38bdf8;">📁 自訂分組排序與管理</span>
-                                <span style="font-size:11px; color:#94a3b8;">(修改數字後點擊下方按鈕重排)</span>
-                            </div>
-                            <div style="font-size:12px; color:#cbd5e1; line-height:1.4;">
-                                此處排序將決定戰情室主畫面「自訂分組」下拉選單的先後順序。
-                            </div>
-                            
-                            <div id="ws-group-batch-bar" style="display:flex; align-items:center; justify-content:space-between; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:6px 10px; margin:4px 0;">
-                                <div style="display:flex; align-items:center; gap:6px;">
-                                    <span style="font-size:12px; color:#94a3b8;">批量選取：</span>
-                                    <button class="ws-btn ws-btn-mini" id="ws-group-check-all">全選</button>
-                                    <button class="ws-btn ws-btn-mini" id="ws-group-check-none">全不選</button>
-                                    <button class="ws-btn ws-btn-mini" id="ws-group-check-invert">反選</button>
-                                </div>
-                                <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-group-batch-del-btn">🗑️ 批量刪除</button>
-                            </div>
-
-                            <div id="ws-custom-groups-sort-list" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:4px 2px;"></div>
-
-                            <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
-                                <input type="text" id="ws-new-group-name-input" class="ws-custom-input" placeholder="輸入新自訂群組名稱..." style="flex:1;">
-                                <button class="ws-btn ws-btn-mini ws-btn-primary" id="ws-btn-add-group" style="padding:6px 12px; white-space:nowrap;">➕ 新增群組</button>
-                            </div>
-
-                            <button class="ws-btn" id="ws-btn-reorder-groups" style="background:#10b981; border-color:#059669; color:#ffffff; font-weight:700; width:100%; margin-top:4px; padding:8px 0; border-radius:6px; cursor:pointer;">
-                                🔀 依照數值重排
-                            </button>
-                        </div>
-
-                        <!-- Tab 4: 備份與還原 -->
-                        <div class="ws-settings-section" id="ws-sec-backup">
-                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">全庫 JSON 資料庫操作</div>
-                            <div style="display:flex; gap:10px;">
-                                <button class="ws-btn" id="ws-export-btn" style="flex:1;">📋 匯出完整備份 JSON</button>
-                                <button class="ws-btn" id="ws-import-btn" style="flex:1;">📥 匯入完整備份 JSON</button>
-                            </div>
-
-                            <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">模組化群組策略包 (跨瀏覽器/跨帳號精準轉移)</div>
-                            <div style="display:flex; gap:10px;">
-                                <button class="ws-btn ws-btn-primary" id="ws-open-export-wizard-btn" style="flex:1;">📦 開啟群組匯出精靈</button>
-                                <button class="ws-btn ws-btn-primary" id="ws-open-import-wizard-btn" style="flex:1;">📥 開啟群組匯入精靈</button>
-                            </div>
-
-                            <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">戰情報表導出</div>
-                            <div style="display:flex; gap:10px;">
-                                <button class="ws-btn ws-btn-primary" id="ws-export-csv-btn" style="flex:1;">📊 匯出戰情 CSV 報表 (Excel 相容)</button>
-                            </div>
+                        <div class="ws-diff-list-container" id="ws-import-wizard-list" style="max-height:260px;"></div>
+                        <div class="ws-diff-footer">
+                            <button class="ws-btn" id="ws-import-wizard-back">上一步</button>
+                            <button class="ws-btn ws-btn-primary" id="ws-import-wizard-confirm">➕ 確定無損合併</button>
                         </div>
                     </div>
                 </div>
-            </div>
-
-            <div class="ws-table-container">
-                <table class="ws-table">
-                    <thead>
-                        <tr id="ws-table-header"></tr>
-                    </thead>
-                    <tbody id="ws-table-body"></tbody>
-                </table>
-            </div>
-        `;
-        document.body.appendChild(panel);
 
 
-        // 4. 智能防溢出懸浮預覽氣泡容器
-        const previewBubble = document.createElement('div');
-        previewBubble.id = 'ws-note-hover-preview';
-        previewBubble.className = 'ws-hidden';
-        previewBubble.innerHTML = `
-            <div class="ws-preview-header">
-                <span id="ws-preview-title">📌 策略筆記速覽</span>
-            </div>
-            <div class="ws-preview-body" id="ws-preview-content"></div>
-            <div class="ws-preview-footer">💡 點擊儲存格開啟全景大視窗調整字級與細看</div>
-        `;
-        document.body.appendChild(previewBubble);
+                <!-- 現代化頁籤式設定彈窗 -->
+                <div id="ws-settings-modal" class="ws-modal-card ws-hidden">
+                    <div class="ws-settings-header">
+                        <span style="font-weight:700; font-size:14px; color:#f8fafc;">⚙️ 戰情室系統設定</span>
+                        <button class="ws-close-btn" id="ws-settings-close-btn">&times;</button>
+                    </div>
+                    <div class="ws-settings-body">
+                        <div class="ws-settings-sidebar">
+                            <button class="ws-settings-tab-btn active" data-tab="appearance">🎨 外觀與色彩</button>
+                            <button class="ws-settings-tab-btn" data-tab="sync">⚙️ 系統與同步</button>
+                            <button class="ws-settings-tab-btn" data-tab="groups">📁 群組管理</button>
+                            <button class="ws-settings-tab-btn" data-tab="backup">💾 備份與還原</button>
+                        </div>
+                        <div class="ws-settings-content">
+                            <!-- Tab 1: 外觀與色彩 -->
+                            <div class="ws-settings-section active" id="ws-sec-appearance">
+                                <div style="font-size:13px; font-weight:600; color:#38bdf8;">字體大小微調</div>
+                                <div class="ws-theme-row">
+                                    <span>介面基準字級 (11~20px)：</span>
+                                    <div class="ws-font-stepper">
+                                        <button id="ws-font-base-dec">−</button>
+                                        <span id="ws-font-base-val" style="font-size:13px; color:#f8fafc; min-width:32px; text-align:center;">13px</span>
+                                        <button id="ws-font-base-inc">+</button>
+                                    </div>
+                                </div>
+                                <div class="ws-theme-row">
+                                    <span>多行筆記字級 (12~24px)：</span>
+                                    <div class="ws-font-stepper">
+                                        <button id="ws-font-note-dec">−</button>
+                                        <span id="ws-font-note-val" style="font-size:13px; color:#f8fafc; min-width:32px; text-align:center;">14px</span>
+                                        <button id="ws-font-note-inc">+</button>
+                                    </div>
+                                </div>
 
 
-        // 基礎按鈕綁定 (全鏈加裝可選鏈保護)
-        document.getElementById('ws-close-btn')?.addEventListener('click', toggleDashboard);
-        document.getElementById('ws-fetch-btn')?.addEventListener('click', runAllBackgroundQuoteUpdate);
-        document.getElementById('ws-diff-sync-btn')?.addEventListener('click', triggerDiffSyncWizard);
+                                <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
 
 
-        // 搜尋框即時過濾綁定
-        const searchInput = document.getElementById('ws-search-input');
-        const clearSearchBtn = document.getElementById('ws-btn-clear-search');
+                                <div style="font-size:13px; font-weight:600; color:#38bdf8;">📊 殖利率色彩與級距自訂</div>
+                                <div class="ws-theme-row">
+                                    <span>🔴 高殖利率門檻 (≥ %)：</span>
+                                    <div class="ws-theme-controls">
+                                        <input type="number" id="ws-th-high" class="ws-threshold-input" step="0.1" min="0" max="100">
+                                        <span style="font-size:12px; color:#94a3b8;">%</span>
+                                        <div class="ws-color-picker-wrap">
+                                            <input type="color" id="ws-color-high" class="ws-color-input">
+                                            <input type="text" id="ws-hex-high" class="ws-hex-input" maxlength="7">
+                                        </div>
+                                    </div>
+                                </div>
 
 
-        searchInput?.addEventListener('input', (e) => {
-            currentSearchKeyword = e.target.value.trim().toLowerCase();
-            clearSearchBtn?.classList.toggle('ws-hidden', !currentSearchKeyword);
-            renderDashboardTable();
-        });
+                                <div class="ws-theme-row">
+                                    <span>🟡 中殖利率門檻 (≥ %)：</span>
+                                    <div class="ws-theme-controls">
+                                        <input type="number" id="ws-th-mid" class="ws-threshold-input" step="0.1" min="0" max="100">
+                                        <span style="font-size:12px; color:#94a3b8;">%</span>
+                                        <div class="ws-color-picker-wrap">
+                                            <input type="color" id="ws-color-mid" class="ws-color-input">
+                                            <input type="text" id="ws-hex-mid" class="ws-hex-input" maxlength="7">
+                                        </div>
+                                    </div>
+                                </div>
 
 
-        clearSearchBtn?.addEventListener('click', () => {
-            if (searchInput) searchInput.value = '';
-            currentSearchKeyword = '';
-            clearSearchBtn.classList.add('ws-hidden');
-            renderDashboardTable();
-            searchInput?.focus();
-        });
+                                <div class="ws-theme-row">
+                                    <span>🔵 基礎殖利率門檻 (> 0%)：</span>
+                                    <div class="ws-theme-controls">
+                                        <span style="font-size:11px; color:#94a3b8; margin-right:4px;">(固定 > 0%)</span>
+                                        <div class="ws-color-picker-wrap">
+                                            <input type="color" id="ws-color-norm" class="ws-color-input">
+                                            <input type="text" id="ws-hex-norm" class="ws-hex-input" maxlength="7">
+                                        </div>
+                                    </div>
+                                </div>
 
 
-        // 視角切換器
-        const viewTargetBtn = document.getElementById('ws-view-target-btn');
-        const viewYieldBtn = document.getElementById('ws-view-yield-btn');
+                                <div class="ws-theme-row">
+                                    <span>⚪ 零/未公布配息 (= 0%)：</span>
+                                    <div class="ws-theme-controls">
+                                        <span style="font-size:11px; color:#94a3b8; margin-right:4px;">(固定 0%)</span>
+                                        <div class="ws-color-picker-wrap">
+                                            <input type="color" id="ws-color-zero" class="ws-color-input">
+                                            <input type="text" id="ws-hex-zero" class="ws-hex-input" maxlength="7">
+                                        </div>
+                                    </div>
+                                </div>
 
 
-        viewTargetBtn?.addEventListener('click', () => {
-            currentViewMode = 'target';
-            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
-            renderDashboardTable();
-        });
-        viewYieldBtn?.addEventListener('click', () => {
-            currentViewMode = 'yield';
-            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
-            renderDashboardTable();
-        });
+                                <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
 
 
-        // 視角過濾事件
-        const groupSelect = document.getElementById('ws-group-filter');
-        const statusSelect = document.getElementById('ws-status-filter');
+                                <div style="font-size:13px; font-weight:600; color:#38bdf8;">⭕ 已除息標的呈現樣式</div>
+                                <div style="display:flex; flex-direction:column; gap:6px; font-size:12px; color:#cbd5e1;">
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                        <input type="checkbox" id="ws-opt-past-brackets">
+                                        <span>使用括號包裹數值 (例：<span style="color:var(--ws-yield-high-color);">(7.22%)</span>)</span>
+                                    </label>
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                        <input type="checkbox" id="ws-opt-past-dimming">
+                                        <span>數值半透明淡化 (Opacity 65%)</span>
+                                    </label>
+                                </div>
 
 
-        groupSelect?.addEventListener('change', (e) => {
-            currentGroupFilter = e.target.value;
-            currentSortColumn = null;
-            currentSortOrder = 'default';
-            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
-            renderDashboardTable();
-        });
+                                <div style="display:flex; justify-content:flex-end; margin-top:4px;">
+                                    <button class="ws-btn ws-btn-mini" id="ws-btn-reset-theme" title="恢復原廠預設門檻與色票">🔄 恢復預設值</button>
+                                </div>
+                            </div>
 
 
-        statusSelect?.addEventListener('change', (e) => {
-            currentStatusFilter = e.target.value;
-            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
-            renderDashboardTable();
-        });
+                            <!-- Tab 2: 系統與同步 -->
+                            <div class="ws-sec-sync ws-settings-section" id="ws-sec-sync">
+                                <div style="font-size:13px; font-weight:600; color:#38bdf8;">系統視角與同步</div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px;">
+                                    <span style="color:#cbd5e1;">預設開啟戰情視角：</span>
+                                    <select class="ws-select ws-select-mini" id="ws-default-view-select">
+                                        <option value="target">🎯 目標入手價視角</option>
+                                        <option value="yield">📊 權息殖利率視角</option>
+                                    </select>
+                                </div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
+                                    <div style="display:flex; flex-direction:column;">
+                                        <span style="color:#cbd5e1;">看板呼出全域快捷鍵：</span>
+                                        <span style="font-size:11px; color:#94a3b8;">支援 AHK 語法: ^=Ctrl, !=Alt, +=Shift (例: !w, ^!w, F2)</span>
+                                    </div>
+                                    <input type="text" id="ws-hotkey-input" class="ws-custom-input" style="width:90px; text-align:center; padding:3px 6px; font-weight:700;" value="!w">
+                                </div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
+                                    <span style="color:#cbd5e1;">單檔新增標的成功時，自動開啟筆記編輯器</span>
+                                    <input type="checkbox" id="ws-auto-open-note-check">
+                                </div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
+                                    <span style="color:#cbd5e1;">每日開啟自選頁面時自動同步報價</span>
+                                    <input type="checkbox" id="ws-auto-sync-check">
+                                </div>
+                                <hr style="border:0; border-top:1px solid #334155; margin:8px 0 6px 0;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px;">
+                                    <span style="color:#cbd5e1;">除息日程與股利快取：</span>
+                                    <button class="ws-btn ws-btn-mini" id="ws-btn-clear-excache" title="清空 7 天本地快取，下次更新全量重新爬取">🔄 清空 7 天除息快取</button>
+                                </div>
+                            </div>
 
 
-        // 編輯模式切換
-        const editBtn = document.getElementById('ws-toggle-edit-btn');
-        const deleteBtn = document.getElementById('ws-batch-delete-btn');
+                            <!-- Tab 3: 群組管理 -->
+                            <div class="ws-settings-section" id="ws-sec-groups">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <span style="font-size:13px; font-weight:600; color:#38bdf8;">📁 自訂分組排序與管理</span>
+                                    <span style="font-size:11px; color:#94a3b8;">(修改數字後點擊下方按鈕重排)</span>
+                                </div>
+                                <div style="font-size:12px; color:#cbd5e1; line-height:1.4;">
+                                    此處排序將決定戰情室主畫面「自訂分組」下拉選單的先後順序。
+                                </div>
 
 
-        editBtn?.addEventListener('click', () => {
-            if (!isEditMode && (!currentGroupFilter || currentGroupFilter === 'ALL' || currentGroupFilter.startsWith('cm_'))) {
-                wsShowToast('💡 提示：個股順序調整僅適用於「自訂分組」！請先於上方選單切換至欲排序之自訂分組。');
+                                <div id="ws-group-batch-bar" style="display:flex; align-items:center; justify-content:space-between; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:6px 10px; margin:4px 0;">
+                                    <div style="display:flex; align-items:center; gap:6px;">
+                                        <span style="font-size:12px; color:#94a3b8;">批量選取：</span>
+                                        <button class="ws-btn ws-btn-mini" id="ws-group-check-all">全選</button>
+                                        <button class="ws-btn ws-btn-mini" id="ws-group-check-none">全不選</button>
+                                        <button class="ws-btn ws-btn-mini" id="ws-group-check-invert">反選</button>
+                                    </div>
+                                    <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-group-batch-del-btn">🗑️ 批量刪除</button>
+                                </div>
+
+
+                                <div id="ws-custom-groups-sort-list" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:4px 2px;"></div>
+
+
+                                <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
+                                    <input type="text" id="ws-new-group-name-input" class="ws-custom-input" placeholder="輸入新自訂群組名稱..." style="flex:1;">
+                                    <button class="ws-btn ws-btn-mini ws-btn-primary" id="ws-btn-add-group" style="padding:6px 12px; white-space:nowrap;">➕ 新增群組</button>
+                                </div>
+
+
+                                <button class="ws-btn" id="ws-btn-reorder-groups" style="background:#10b981; border-color:#059669; color:#ffffff; font-weight:700; width:100%; margin-top:4px; padding:8px 0; border-radius:6px; cursor:pointer;">
+                                    🔀 依照數值重排
+                                </button>
+                            </div>
+
+
+                            <!-- Tab 4: 備份與還原 -->
+                            <div class="ws-settings-section" id="ws-sec-backup">
+                                <div style="font-size:13px; font-weight:600; color:#38bdf8;">全庫 JSON 資料庫操作</div>
+                                <div style="display:flex; gap:10px;">
+                                    <button class="ws-btn" id="ws-export-btn" style="flex:1;">📋 匯出完整備份 JSON</button>
+                                    <button class="ws-btn" id="ws-import-btn" style="flex:1;">📥 匯入完整備份 JSON</button>
+                                </div>
+
+
+                                <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">模組化群組策略包 (跨瀏覽器/跨帳號精準轉移)</div>
+                                <div style="display:flex; gap:10px;">
+                                    <button class="ws-btn ws-btn-primary" id="ws-open-export-wizard-btn" style="flex:1;">📦 開啟群組匯出精靈</button>
+                                    <button class="ws-btn ws-btn-primary" id="ws-open-import-wizard-btn" style="flex:1;">📥 開啟群組匯入精靈</button>
+                                </div>
+
+
+                                <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">戰情報表導出</div>
+                                <div style="display:flex; gap:10px;">
+                                    <button class="ws-btn ws-btn-primary" id="ws-export-csv-btn" style="flex:1;">📊 匯出戰情 CSV 報表 (Excel 相容)</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+
+                <div class="ws-table-container">
+                    <table class="ws-table">
+                        <thead>
+                            <tr id="ws-table-header"></tr>
+                        </thead>
+                        <tbody id="ws-table-body"></tbody>
+                    </table>
+                </div>
+            `;
+            document.body.appendChild(panel);
+
+
+            if (!document.getElementById('ws-note-hover-preview')) {
+                const previewBubble = document.createElement('div');
+                previewBubble.id = 'ws-note-hover-preview';
+                previewBubble.className = 'ws-hidden';
+                previewBubble.innerHTML = `
+                    <div class="ws-preview-header">
+                        <span id="ws-preview-title">📌 策略筆記速覽</span>
+                    </div>
+                    <div class="ws-preview-body" id="ws-preview-content"></div>
+                    <div class="ws-preview-footer">💡 點擊儲存格開啟全景大視窗調整字級與細看</div>
+                `;
+                document.body.appendChild(previewBubble);
             }
 
 
-            isEditMode = !isEditMode;
-            if (editBtn) {
-                editBtn.innerText = isEditMode ? '✅ 結束排序' : '🛠️ 編輯/排序';
-                editBtn.classList.toggle('ws-btn-edit-active', isEditMode);
-            }
-            deleteBtn?.classList.toggle('ws-hidden', !isEditMode);
+            // 基礎按鈕綁定 (全鏈加裝可選鏈保護)
+            document.getElementById('ws-close-btn')?.addEventListener('click', toggleDashboard);
+            document.getElementById('ws-fetch-btn')?.addEventListener('click', runAllBackgroundQuoteUpdate);
+            document.getElementById('ws-diff-sync-btn')?.addEventListener('click', triggerDiffSyncWizard);
 
 
-            if (isEditMode) {
-                if (statusSelect) {
-                    statusSelect.value = 'ALL';
-                    statusSelect.disabled = true;
-                }
-                currentStatusFilter = 'ALL';
-            } else {
-                if (statusSelect) statusSelect.disabled = false;
-            }
-            renderDashboardTable();
-        });
+            // 搜尋框即時過濾綁定
+            const searchInput = document.getElementById('ws-search-input');
+            const clearSearchBtn = document.getElementById('ws-btn-clear-search');
 
 
-        deleteBtn?.addEventListener('click', handleBatchDelete);
-
-
-        // Diff 彈窗外置工具列事件
-        document.getElementById('ws-diff-check-all')?.addEventListener('click', () => {
-            document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = true);
-        });
-        document.getElementById('ws-diff-check-none')?.addEventListener('click', () => {
-            document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = false);
-        });
-        document.getElementById('ws-diff-check-invert')?.addEventListener('click', () => {
-            document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = !cb.checked);
-        });
-
-
-        document.getElementById('ws-diff-close-btn')?.addEventListener('click', () => document.getElementById('ws-diff-modal')?.classList.add('ws-hidden'));
-        document.getElementById('ws-diff-cancel-btn')?.addEventListener('click', () => document.getElementById('ws-diff-modal')?.classList.add('ws-hidden'));
-        document.getElementById('ws-diff-merge-btn')?.addEventListener('click', applyDiffMerge);
-        document.getElementById('ws-diff-overwrite-btn')?.addEventListener('click', applyDiffOverwrite);
-
-
-        // 新增標的彈窗開啟
-        const addStockBtn = document.getElementById('ws-add-stock-btn');
-        const addModal = document.getElementById('ws-add-modal');
-        const targetGroupSelect = document.getElementById('ws-target-custom-group');
-        const bulkInput = document.getElementById('ws-bulk-import-input');
-
-
-        addStockBtn?.addEventListener('click', () => {
-            const currentDb = getDB();
-            let opts = '';
-            (currentDb.customGroups || []).forEach(g => {
-                opts += `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`;
-            });
-            if (targetGroupSelect) targetGroupSelect.innerHTML = opts;
-
-
-            if (currentGroupFilter && currentGroupFilter.startsWith('custom_')) {
-                const activeGroup = currentGroupFilter.replace('custom_', '');
-                if (currentDb.customGroups.includes(activeGroup) && targetGroupSelect) {
-                    targetGroupSelect.value = activeGroup;
-                }
-            } else if (currentDb.customGroups.length > 0 && targetGroupSelect) {
-                targetGroupSelect.value = currentDb.customGroups[0];
-            }
-
-
-            if (bulkInput) bulkInput.value = '';
-            addModal?.classList.remove('ws-hidden');
-            document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
-            bulkInput?.focus();
-        });
-
-
-        document.getElementById('ws-cancel-add-btn')?.addEventListener('click', () => {
-            addModal?.classList.add('ws-hidden');
-        });
-
-
-        document.getElementById('ws-confirm-add-btn')?.addEventListener('click', async () => {
-            const groupName = targetGroupSelect ? targetGroupSelect.value : '';
-            const raw = bulkInput ? bulkInput.value : '';
-            const codes = raw
-                .split(/[\r\n,;，；\s]+/)
-                .map(c => c.trim().toUpperCase())
-                .filter(c => /^[A-Z0-9]+$/.test(c));
-
-
-            if (codes.length === 0) {
-                wsShowToast('⚠️ 請輸入有效的股票代碼', true);
-                return;
-            }
-
-
-            const currentDb = getDB();
-            if (!currentDb.customGroupStocks[groupName]) currentDb.customGroupStocks[groupName] = [];
-
-
-            let addedCount = 0;
-            codes.forEach(code => {
-                if (!currentDb.stocks[code]) {
-                    currentDb.stocks[code] = createInitialStock(code, code, '');
-                }
-                currentDb.stocks[code].customGroup = groupName;
-                if (!currentDb.customGroupStocks[groupName].includes(code)) {
-                    currentDb.customGroupStocks[groupName].push(code);
-                }
-                addedCount++;
-            });
-
-
-            saveDB(currentDb);
-            addModal?.classList.add('ws-hidden');
-            wsShowToast(`✅ 成功新增 ${addedCount} 檔標的至 [${groupName}]！`);
-            renderDashboardTable();
-
-
-            // HOTFIX-2026-v2.2.6-01: 重新從資料庫取得最新狀態並使用 setTimeout 100ms 進行時序解耦
-            const refreshedCurrentDb = getDB();
-            if (codes.length === 1 && refreshedCurrentDb.autoOpenNoteOnSingleAdd) {
-                setTimeout(() => {
-                    openNoteZoomModal(codes[0]);
-                }, 100);
-            }
-
-
-            for (const code of codes) {
-                const quote = await fetchSingleStockQuote(code);
-                const dividendDetails = await fetchDividendDetails(code);
-                const refreshedDb = getDB();
-                if (refreshedDb.stocks[code]) {
-                    if (quote) {
-                        refreshedDb.stocks[code].name = quote.name;
-                        refreshedDb.stocks[code].price = quote.price;
-                        refreshedDb.stocks[code].change = quote.change;
-                        refreshedDb.stocks[code].changePercent = quote.changePercent;
-                        refreshedDb.stocks[code].volume = quote.volume;
-                    }
-                    if (dividendDetails) {
-                        refreshedDb.stocks[code].exDate = dividendDetails.exDate || '';
-                        refreshedDb.stocks[code].dividendCash = dividendDetails.dividendCash || 0;
-                        refreshedDb.stocks[code].dividendStock = dividendDetails.dividendStock || 0;
-                    }
-                    saveDB(refreshedDb);
-                }
-            }
-            renderDashboardTable();
-        });
-
-
-        // 全景大筆記視窗關閉邏輯
-        const noteZoomModal = document.getElementById('ws-note-zoom-modal');
-        const noteZoomTextarea = document.getElementById('ws-note-zoom-textarea');
-        const noteZoomPreview = document.getElementById('ws-note-zoom-preview');
-        const noteZoomModeBtn = document.getElementById('ws-note-zoom-mode-btn');
-        const noteZoomCloseBtn = document.getElementById('ws-note-zoom-close-btn');
-
-
-        const closeNoteZoom = () => {
-            if (!isNotePreviewMode && noteZoomTextarea && noteZoomTextarea.value !== originalNoteText) {
-                if (!confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
-                    return;
-                }
-            }
-            noteZoomModal?.classList.add('ws-hidden');
-            activeEditingNoteCode = null;
-            originalNoteText = '';
-        };
-
-
-        noteZoomCloseBtn?.addEventListener('click', closeNoteZoom);
-        document.getElementById('ws-note-zoom-cancel')?.addEventListener('click', closeNoteZoom);
-        document.getElementById('ws-note-zoom-save')?.addEventListener('click', saveNoteZoomContent);
-
-
-        // 雙模切換鈕 (HOTFIX-v2.2.7.3: 修復未宣告變數 modeBtn ➔ noteZoomModeBtn)
-        noteZoomModeBtn?.addEventListener('click', () => {
-            isNotePreviewMode = !isNotePreviewMode;
-            if (isNotePreviewMode) {
-                if (noteZoomPreview && noteZoomTextarea) {
-                    noteZoomPreview.innerHTML = parseSafeMarkdown(noteZoomTextarea.value);
-                    noteZoomTextarea.classList.add('ws-hidden');
-                    noteZoomPreview.classList.remove('ws-hidden');
-                }
-                if (noteZoomModeBtn) noteZoomModeBtn.innerText = '✏️ 切換編輯';
-            } else {
-                if (noteZoomPreview && noteZoomTextarea) {
-                    noteZoomPreview.classList.add('ws-hidden');
-                    noteZoomTextarea.classList.remove('ws-hidden');
-                    noteZoomTextarea.focus();
-                }
-                if (noteZoomModeBtn) noteZoomModeBtn.innerText = '📖 切換預覽';
-            }
-        });
-
-
-        noteZoomTextarea?.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                saveNoteZoomContent();
-            }
-        });
-
-
-        // 彈窗內專屬字級 Stepper (12px ~ 24px)
-        document.getElementById('ws-note-zoom-font-dec')?.addEventListener('click', () => {
-            const currentDb = getDB();
-            if (currentDb.fontSizeNote > 12) {
-                currentDb.fontSizeNote--;
-                saveDB(currentDb);
-                const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
-                if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
-                const fontNoteVal = document.getElementById('ws-font-note-val');
-                if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
-                applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
-            }
-        });
-
-
-        document.getElementById('ws-note-zoom-font-inc')?.addEventListener('click', () => {
-            const currentDb = getDB();
-            if (currentDb.fontSizeNote < 24) {
-                currentDb.fontSizeNote++;
-                saveDB(currentDb);
-                const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
-                if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
-                const fontNoteVal = document.getElementById('ws-font-note-val');
-                if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
-                applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
-            }
-        });
-
-
-        // 批量操作列事件 (全量加裝 ?. 可選鏈)
-        document.getElementById('ws-batch-select-all')?.addEventListener('click', () => {
-            document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = true);
-            updateBatchBarState();
-        });
-        document.getElementById('ws-batch-select-none')?.addEventListener('click', () => {
-            document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = false);
-            updateBatchBarState();
-        });
-        document.getElementById('ws-batch-select-invert')?.addEventListener('click', () => {
-            document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = !cb.checked);
-            updateBatchBarState();
-        });
-
-
-        document.getElementById('ws-batch-select-today')?.addEventListener('click', () => handleBatchSelectByCondition('TODAY'));
-        document.getElementById('ws-batch-select-near-ex')?.addEventListener('click', () => handleBatchSelectByCondition('NEAR'));
-        document.getElementById('ws-batch-select-passed-ex')?.addEventListener('click', () => handleBatchSelectByCondition('PASSED'));
-        document.getElementById('ws-batch-select-buy')?.addEventListener('click', () => handleBatchSelectByCondition('BUY'));
-
-
-        document.getElementById('ws-batch-apply-group')?.addEventListener('click', handleBatchApplyGroup);
-        document.getElementById('ws-batch-shift-target')?.addEventListener('click', handleBatchShiftTarget);
-        document.getElementById('ws-batch-clear-target')?.addEventListener('click', handleBatchClearTarget);
-        document.getElementById('ws-batch-clear-notes')?.addEventListener('click', handleBatchClearNotes);
-
-
-        /* ======================================================================
-           ⚙️ 設定視窗獨立安全沙盒 (獨立 Try-Catch 隔離)
-           ====================================================================== */
-        try {
-            const settingsBtn = document.getElementById('ws-settings-btn');
-            const settingsModal = document.getElementById('ws-settings-modal');
-            const defaultViewSelect = document.getElementById('ws-default-view-select');
-            const hotkeyInput = document.getElementById('ws-hotkey-input');
-            const autoOpenCheck = document.getElementById('ws-auto-open-note-check');
-
-
-            settingsBtn?.addEventListener('click', () => {
-                if (!settingsModal) return;
-                const isHidden = settingsModal.classList.contains('ws-hidden');
-                if (isHidden) {
-                    const currentDb = getDB();
-                    syncSettingsUIWithDB(currentDb);
-                    settingsModal.classList.remove('ws-hidden');
-                    document.getElementById('ws-add-modal')?.classList.add('ws-hidden');
-                } else {
-                    settingsModal.classList.add('ws-hidden');
-                }
-            });
-
-
-            defaultViewSelect?.addEventListener('change', (e) => {
-                const currentDb = getDB();
-                currentDb.defaultViewMode = e.target.value;
-                currentViewMode = e.target.value;
-                saveDB(currentDb);
-                saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
-                wsShowToast(`預設開啟視角已設定為：${e.target.value === 'yield' ? '📊 殖利率分析' : '🎯 目標追蹤'}`);
+            searchInput?.addEventListener('input', (e) => {
+                currentSearchKeyword = e.target.value.trim().toLowerCase();
+                clearSearchBtn?.classList.toggle('ws-hidden', !currentSearchKeyword);
                 renderDashboardTable();
             });
 
 
-            // v2.2.7 模組 E: AHK 熱鍵輸入自防呆 (Win 鍵攔截與提示)
-            const sanitizeHotkeyInput = (inputEl) => {
-                let val = inputEl.value;
-                if (val.includes('#')) {
-                    val = val.replace(/#/g, '');
-                    inputEl.value = val;
-                    wsFeedback(inputEl, '⚠️ 瀏覽器安全性限制無法攔截 Win 鍵，請改用 Ctrl(^)、Alt(!)、Shift(+)', true);
+            clearSearchBtn?.addEventListener('click', () => {
+                if (searchInput) searchInput.value = '';
+                currentSearchKeyword = '';
+                clearSearchBtn.classList.add('ws-hidden');
+                renderDashboardTable();
+                searchInput?.focus();
+            });
+
+
+            // 視角切換器
+            const viewTargetBtn = document.getElementById('ws-view-target-btn');
+            const viewYieldBtn = document.getElementById('ws-view-yield-btn');
+
+
+            viewTargetBtn?.addEventListener('click', () => {
+                currentViewMode = 'target';
+                saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+                renderDashboardTable();
+            });
+            viewYieldBtn?.addEventListener('click', () => {
+                currentViewMode = 'yield';
+                saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+                renderDashboardTable();
+            });
+
+
+            // 視角過濾事件
+            const groupSelect = document.getElementById('ws-group-filter');
+            const statusSelect = document.getElementById('ws-status-filter');
+
+
+            groupSelect?.addEventListener('change', (e) => {
+                currentGroupFilter = e.target.value;
+                currentSortColumn = null;
+                currentSortOrder = 'default';
+                saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+                renderDashboardTable();
+            });
+
+
+            statusSelect?.addEventListener('change', (e) => {
+                currentStatusFilter = e.target.value;
+                saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+                renderDashboardTable();
+            });
+
+
+            // 編輯模式切換
+            const editBtn = document.getElementById('ws-toggle-edit-btn');
+            const deleteBtn = document.getElementById('ws-batch-delete-btn');
+
+
+            editBtn?.addEventListener('click', () => {
+                if (!isEditMode && (!currentGroupFilter || currentGroupFilter === 'ALL' || currentGroupFilter.startsWith('cm_'))) {
+                    wsShowToast('💡 提示：個股順序調整僅適用於「自訂分組」！請先於上方選單切換至欲排序之自訂分組。');
                 }
-                return val;
+
+
+                isEditMode = !isEditMode;
+                if (isEditMode && currentSortColumn && currentSortOrder !== 'default') {
+                    currentSortColumn = null;
+                    currentSortOrder = 'default';
+                    wsShowToast('ℹ️ 已自動恢復自訂原始順序，以便進行順序調整');
+                }
+
+
+                if (editBtn) {
+                    editBtn.innerText = isEditMode ? '✅ 結束排序' : '🛠️ 編輯/排序';
+                    editBtn.classList.toggle('ws-btn-edit-active', isEditMode);
+                }
+                deleteBtn?.classList.toggle('ws-hidden', !isEditMode);
+
+
+                if (isEditMode) {
+                    if (statusSelect) {
+                        statusSelect.value = 'ALL';
+                        statusSelect.disabled = true;
+                    }
+                    currentStatusFilter = 'ALL';
+                } else {
+                    if (statusSelect) statusSelect.disabled = false;
+                }
+                renderDashboardTable();
+            });
+
+
+            deleteBtn?.addEventListener('click', handleBatchDelete);
+
+
+            // Diff 彈窗外置工具列事件
+            document.getElementById('ws-diff-check-all')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = true);
+            });
+            document.getElementById('ws-diff-check-none')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = false);
+            });
+            document.getElementById('ws-diff-check-invert')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = !cb.checked);
+            });
+
+
+            document.getElementById('ws-diff-close-btn')?.addEventListener('click', () => document.getElementById('ws-diff-modal')?.classList.add('ws-hidden'));
+            document.getElementById('ws-diff-cancel-btn')?.addEventListener('click', () => document.getElementById('ws-diff-modal')?.classList.add('ws-hidden'));
+            document.getElementById('ws-diff-merge-btn')?.addEventListener('click', applyDiffMerge);
+            document.getElementById('ws-diff-overwrite-btn')?.addEventListener('click', applyDiffOverwrite);
+
+
+            // 新增標的彈窗開啟
+            const addStockBtn = document.getElementById('ws-add-stock-btn');
+            const addModal = document.getElementById('ws-add-modal');
+            const targetGroupSelect = document.getElementById('ws-target-custom-group');
+            const bulkInput = document.getElementById('ws-bulk-import-input');
+
+
+            addStockBtn?.addEventListener('click', () => {
+                const currentDb = getDB();
+                let opts = '';
+                (currentDb.customGroups || []).forEach(g => {
+                    opts += `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`;
+                });
+                if (targetGroupSelect) targetGroupSelect.innerHTML = opts;
+
+
+                if (currentGroupFilter && currentGroupFilter.startsWith('custom_')) {
+                    const activeGroup = currentGroupFilter.slice(7);
+                    if (currentDb.customGroups.includes(activeGroup) && targetGroupSelect) {
+                        targetGroupSelect.value = activeGroup;
+                    }
+                } else if (currentDb.customGroups.length > 0 && targetGroupSelect) {
+                    targetGroupSelect.value = currentDb.customGroups[0];
+                }
+
+
+                if (bulkInput) bulkInput.value = '';
+                addModal?.classList.remove('ws-hidden');
+                document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
+                bulkInput?.focus();
+            });
+
+
+            document.getElementById('ws-cancel-add-btn')?.addEventListener('click', () => {
+                addModal?.classList.add('ws-hidden');
+            });
+
+
+            document.getElementById('ws-confirm-add-btn')?.addEventListener('click', async () => {
+                const groupName = targetGroupSelect ? targetGroupSelect.value : '';
+                const raw = bulkInput ? bulkInput.value : '';
+                const codes = raw
+                    .split(/[\r\n,;，；\s]+/)
+                    .map(c => c.trim().toUpperCase())
+                    .filter(c => /^[A-Z0-9]+$/.test(c));
+
+
+                if (codes.length === 0) {
+                    wsShowToast('⚠️ 請輸入有效的股票代碼', true);
+                    return;
+                }
+
+
+                const currentDb = getDB();
+                if (!currentDb.customGroupStocks[groupName]) currentDb.customGroupStocks[groupName] = [];
+
+
+                let addedCount = 0;
+                codes.forEach(code => {
+                    if (!currentDb.stocks[code]) {
+                        currentDb.stocks[code] = createInitialStock(code, code, '');
+                    }
+                    const oldGroup = currentDb.stocks[code].customGroup;
+                    if (oldGroup && oldGroup !== groupName && Array.isArray(currentDb.customGroupStocks[oldGroup])) {
+                        currentDb.customGroupStocks[oldGroup] = currentDb.customGroupStocks[oldGroup].filter(c => c !== code);
+                    }
+                    currentDb.stocks[code].customGroup = groupName;
+                    if (!currentDb.customGroupStocks[groupName].includes(code)) {
+                        currentDb.customGroupStocks[groupName].push(code);
+                    }
+                    addedCount++;
+                });
+
+
+                saveDB(currentDb);
+                addModal?.classList.add('ws-hidden');
+                wsShowToast(`✅ 成功新增 ${addedCount} 檔標的至 [${groupName}]！`);
+                renderDashboardTable();
+
+
+                const refreshedCurrentDb = getDB();
+                if (codes.length === 1 && refreshedCurrentDb.autoOpenNoteOnSingleAdd) {
+                    setTimeout(() => {
+                        openNoteZoomModal(codes[0]);
+                    }, 100);
+                }
+
+
+                for (const code of codes) {
+                    const quote = await fetchSingleStockQuote(code);
+                    const dividendDetails = await fetchDividendDetails(code);
+                    const refreshedDb = getDB();
+                    if (refreshedDb.stocks[code]) {
+                        let changed = false;
+                        if (quote && quote.price > 0) {
+                            if ((!refreshedDb.stocks[code].name || refreshedDb.stocks[code].name === code) && quote.name) {
+                                refreshedDb.stocks[code].name = quote.name;
+                            }
+                            refreshedDb.stocks[code].price = quote.price;
+                            refreshedDb.stocks[code].change = quote.change;
+                            refreshedDb.stocks[code].changePercent = quote.changePercent;
+                            refreshedDb.stocks[code].volume = quote.volume;
+                            changed = true;
+                        }
+                        if (dividendDetails) {
+                            refreshedDb.stocks[code].exDate = dividendDetails.exDate || '';
+                            refreshedDb.stocks[code].dividendCash = dividendDetails.dividendCash || 0;
+                            refreshedDb.stocks[code].dividendStock = dividendDetails.dividendStock || 0;
+                            changed = true;
+                        }
+                        if (changed) {
+                            saveDB(refreshedDb);
+                        }
+                    }
+                }
+                renderDashboardTable();
+            });
+
+
+            // 全景大筆記視窗關閉邏輯 (統一移除 isNotePreviewMode 豁免)
+            const noteZoomModal = document.getElementById('ws-note-zoom-modal');
+            const noteZoomTextarea = document.getElementById('ws-note-zoom-textarea');
+            const noteZoomPreview = document.getElementById('ws-note-zoom-preview');
+            const noteZoomModeBtn = document.getElementById('ws-note-zoom-mode-btn');
+            const noteZoomCloseBtn = document.getElementById('ws-note-zoom-close-btn');
+
+
+            const closeNoteZoom = () => {
+                if (noteZoomTextarea && noteZoomTextarea.value !== originalNoteText) {
+                    if (!confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
+                        return;
+                    }
+                }
+                noteZoomModal?.classList.add('ws-hidden');
+                activeEditingNoteCode = null;
+                originalNoteText = '';
             };
 
 
-            hotkeyInput?.addEventListener('input', (e) => {
-                sanitizeHotkeyInput(e.target);
-            });
+            noteZoomCloseBtn?.addEventListener('click', closeNoteZoom);
+            document.getElementById('ws-note-zoom-cancel')?.addEventListener('click', closeNoteZoom);
+            document.getElementById('ws-note-zoom-save')?.addEventListener('click', saveNoteZoomContent);
 
 
-            hotkeyInput?.addEventListener('change', (e) => {
-                let val = sanitizeHotkeyInput(e.target).trim();
-                if (!val || !parseAhkHotkey(val)) {
-                    wsShowToast('⚠️ 快捷鍵格式無效，已恢復為預設 !w (Alt+W)', true);
-                    val = '!w';
-                    e.target.value = '!w';
-                }
-                const currentDb = getDB();
-                currentDb.hotkeyToggle = val;
-                saveDB(currentDb);
-                wsShowToast(`✅ 全域熱鍵已更新為：${val}`);
-            });
-
-
-            autoOpenCheck?.addEventListener('change', (e) => {
-                const currentDb = getDB();
-                currentDb.autoOpenNoteOnSingleAdd = e.target.checked;
-                saveDB(currentDb);
-                wsShowToast(`單檔新增自動開筆記已${e.target.checked ? '開啟' : '關閉'}`);
-            });
-
-
-            document.getElementById('ws-settings-close-btn')?.addEventListener('click', () => {
-                settingsModal?.classList.add('ws-hidden');
-            });
-
-
-            // 設定面板頁籤切換
-            settingsModal?.querySelectorAll('.ws-settings-tab-btn').forEach(tabBtn => {
-                tabBtn.addEventListener('click', (e) => {
-                    settingsModal.querySelectorAll('.ws-settings-tab-btn').forEach(b => b.classList.remove('active'));
-                    settingsModal.querySelectorAll('.ws-settings-section').forEach(s => s.classList.remove('active'));
-
-
-                    e.target.classList.add('active');
-                    const tab = e.target.getAttribute('data-tab');
-                    const targetSec = document.getElementById(`ws-sec-${tab}`);
-                    if (targetSec) targetSec.classList.add('active');
-                });
-            });
-
-
-            // 字體 Stepper
-            document.getElementById('ws-font-base-dec')?.addEventListener('click', () => {
-                const currentDb = getDB();
-                if (currentDb.fontSizeBase > 11) {
-                    currentDb.fontSizeBase--;
-                    saveDB(currentDb);
-                    const fontBaseVal = document.getElementById('ws-font-base-val');
-                    if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
-                    applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
-                }
-            });
-            document.getElementById('ws-font-base-inc')?.addEventListener('click', () => {
-                const currentDb = getDB();
-                if (currentDb.fontSizeBase < 20) {
-                    currentDb.fontSizeBase++;
-                    saveDB(currentDb);
-                    const fontBaseVal = document.getElementById('ws-font-base-val');
-                    if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
-                    applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+            // 雙模切換鈕
+            noteZoomModeBtn?.addEventListener('click', () => {
+                isNotePreviewMode = !isNotePreviewMode;
+                if (isNotePreviewMode) {
+                    if (noteZoomPreview && noteZoomTextarea) {
+                        noteZoomPreview.innerHTML = parseSafeMarkdown(noteZoomTextarea.value);
+                        noteZoomTextarea.classList.add('ws-hidden');
+                        noteZoomPreview.classList.remove('ws-hidden');
+                    }
+                    if (noteZoomModeBtn) noteZoomModeBtn.innerText = '✏️ 切換編輯';
+                } else {
+                    if (noteZoomPreview && noteZoomTextarea) {
+                        noteZoomPreview.classList.add('ws-hidden');
+                        noteZoomTextarea.classList.remove('ws-hidden');
+                        noteZoomTextarea.focus();
+                    }
+                    if (noteZoomModeBtn) noteZoomModeBtn.innerText = '📖 切換預覽';
                 }
             });
 
 
-            document.getElementById('ws-font-note-dec')?.addEventListener('click', () => {
+            noteZoomTextarea?.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    saveNoteZoomContent();
+                }
+            });
+
+
+            // 彈窗內專屬字級 Stepper (12px ~ 24px)
+            document.getElementById('ws-note-zoom-font-dec')?.addEventListener('click', () => {
                 const currentDb = getDB();
                 if (currentDb.fontSizeNote > 12) {
                     currentDb.fontSizeNote--;
                     saveDB(currentDb);
-                    const fontNoteVal = document.getElementById('ws-font-note-val');
-                    if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
                     const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
                     if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                    const fontNoteVal = document.getElementById('ws-font-note-val');
+                    if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
                     applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
                 }
             });
-            document.getElementById('ws-font-note-inc')?.addEventListener('click', () => {
+
+
+            document.getElementById('ws-note-zoom-font-inc')?.addEventListener('click', () => {
                 const currentDb = getDB();
                 if (currentDb.fontSizeNote < 24) {
                     currentDb.fontSizeNote++;
                     saveDB(currentDb);
-                    const fontNoteVal = document.getElementById('ws-font-note-val');
-                    if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
                     const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
                     if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                    const fontNoteVal = document.getElementById('ws-font-note-val');
+                    if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
                     applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
                 }
             });
 
 
-            // 拾色器雙向連動
-            function bindColorSync(colorInputId, hexInputId, dbKey) {
-                const colorEl = document.getElementById(colorInputId);
-                const hexEl = document.getElementById(hexInputId);
-                if (!colorEl || !hexEl) return;
+            // 批量操作列事件 (全量加裝 ?. 可選鏈)
+            document.getElementById('ws-batch-select-all')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = true);
+                updateBatchBarState();
+            });
+            document.getElementById('ws-batch-select-none')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = false);
+                updateBatchBarState();
+            });
+            document.getElementById('ws-batch-select-invert')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = !cb.checked);
+                updateBatchBarState();
+            });
 
 
-                colorEl.addEventListener('input', (e) => {
-                    const hex = e.target.value.toLowerCase();
-                    hexEl.value = hex;
-                    const db = getDB();
-                    db[dbKey] = hex;
-                    saveDB(db);
-                    applyYieldTheme(db);
+            document.getElementById('ws-batch-select-today')?.addEventListener('click', () => handleBatchSelectByCondition('TODAY'));
+            document.getElementById('ws-batch-select-near-ex')?.addEventListener('click', () => handleBatchSelectByCondition('NEAR'));
+            document.getElementById('ws-batch-select-passed-ex')?.addEventListener('click', () => handleBatchSelectByCondition('PASSED'));
+            document.getElementById('ws-batch-select-buy')?.addEventListener('click', () => handleBatchSelectByCondition('BUY'));
+
+
+            document.getElementById('ws-batch-apply-group')?.addEventListener('click', handleBatchApplyGroup);
+            document.getElementById('ws-batch-shift-target')?.addEventListener('click', handleBatchShiftTarget);
+            document.getElementById('ws-batch-clear-target')?.addEventListener('click', handleBatchClearTarget);
+            document.getElementById('ws-batch-clear-notes')?.addEventListener('click', handleBatchClearNotes);
+
+
+            /* ==================================================================
+               ⚙️ 設定視窗獨立安全沙盒 (獨立 Try-Catch 隔離)
+               ================================================================== */
+            try {
+                const settingsBtn = document.getElementById('ws-settings-btn');
+                const settingsModal = document.getElementById('ws-settings-modal');
+                const defaultViewSelect = document.getElementById('ws-default-view-select');
+                const hotkeyInput = document.getElementById('ws-hotkey-input');
+                const autoOpenCheck = document.getElementById('ws-auto-open-note-check');
+
+
+                settingsBtn?.addEventListener('click', () => {
+                    if (!settingsModal) return;
+                    const isHidden = settingsModal.classList.contains('ws-hidden');
+                    if (isHidden) {
+                        const currentDb = getDB();
+                        syncSettingsUIWithDB(currentDb);
+                        settingsModal.classList.remove('ws-hidden');
+                        document.getElementById('ws-add-modal')?.classList.add('ws-hidden');
+                    } else {
+                        settingsModal.classList.add('ws-hidden');
+                    }
+                });
+
+
+                defaultViewSelect?.addEventListener('change', (e) => {
+                    const currentDb = getDB();
+                    currentDb.defaultViewMode = e.target.value;
+                    currentViewMode = e.target.value;
+                    saveDB(currentDb);
+                    saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+                    wsShowToast(`預設開啟視角已設定為：${e.target.value === 'yield' ? '📊 殖利率分析' : '🎯 目標追蹤'}`);
                     renderDashboardTable();
                 });
 
 
-                hexEl.addEventListener('change', (e) => {
-                    let hex = e.target.value.trim();
-                    if (!hex.startsWith('#')) hex = '#' + hex;
-                    if (/^#[0-9A-Fa-f]{6}$/.test(hex)) {
-                        hex = hex.toLowerCase();
-                        hexEl.value = hex;
-                        colorEl.value = hex;
-                        const db = getDB();
-                        db[dbKey] = hex;
-                        saveDB(db);
-                        applyYieldTheme(db);
-                        renderDashboardTable();
+                // AHK 熱鍵輸入自防呆 (Win 鍵攔截、嚴格格式校驗與高風險鍵提示)
+                const sanitizeHotkeyInput = (inputEl) => {
+                    let val = inputEl.value;
+                    if (val.includes('#')) {
+                        val = val.replace(/#/g, '');
+                        inputEl.value = val;
+                        wsFeedback(inputEl, '⚠️ 瀏覽器安全性限制無法攔截 Win 鍵，請改用 Ctrl(^)、Alt(!)、Shift(+)', true);
+                    }
+                    return val;
+                };
+
+
+                hotkeyInput?.addEventListener('input', (e) => {
+                    sanitizeHotkeyInput(e.target);
+                });
+
+
+                hotkeyInput?.addEventListener('change', (e) => {
+                    let val = sanitizeHotkeyInput(e.target).trim();
+                    const parsed = val ? parseAhkHotkey(val) : null;
+                    if (!parsed) {
+                        wsShowToast('⚠️ 快捷鍵格式無效（例: !w, ^!w, F2），已恢復為預設 !w (Alt+W)', true);
+                        val = '!w';
+                        e.target.value = '!w';
+                    }
+                    const currentDb = getDB();
+                    currentDb.hotkeyToggle = val;
+                    saveDB(currentDb);
+                    refreshCachedHotkey(val);
+
+
+                    const finalParsed = parseAhkHotkey(val);
+                    const isHighRisk = finalParsed && (
+                        finalParsed.key === 'f5' ||
+                        finalParsed.key === 'f11' ||
+                        finalParsed.key === 'f12' ||
+                        (finalParsed.ctrl && !finalParsed.alt && !finalParsed.shift && finalParsed.key === 'w')
+                    );
+
+
+                    if (isHighRisk) {
+                        wsShowToast(`⚠️ 全域熱鍵已更新為：${val}（提示：此按鍵可能與瀏覽器原生熱鍵衝突）`, true);
                     } else {
-                        wsShowToast('⚠️ 請輸入有效的 6 位 HEX 顏色代碼 (例: #f43f5e)', true);
-                        const db = getDB();
-                        hexEl.value = db[dbKey] || '#ffffff';
+                        wsShowToast(`✅ 全域熱鍵已更新為：${val}`);
                     }
                 });
+
+
+                autoOpenCheck?.addEventListener('change', (e) => {
+                    const currentDb = getDB();
+                    currentDb.autoOpenNoteOnSingleAdd = e.target.checked;
+                    saveDB(currentDb);
+                    wsShowToast(`單檔新增自動開筆記已${e.target.checked ? '開啟' : '關閉'}`);
+                });
+
+
+                document.getElementById('ws-settings-close-btn')?.addEventListener('click', () => {
+                    settingsModal?.classList.add('ws-hidden');
+                });
+
+
+                // 設定面板頁籤切換
+                settingsModal?.querySelectorAll('.ws-settings-tab-btn').forEach(tabBtn => {
+                    tabBtn.addEventListener('click', (e) => {
+                        settingsModal.querySelectorAll('.ws-settings-tab-btn').forEach(b => b.classList.remove('active'));
+                        settingsModal.querySelectorAll('.ws-settings-section').forEach(s => s.classList.remove('active'));
+
+
+                        e.target.classList.add('active');
+                        const tab = e.target.getAttribute('data-tab');
+                        const targetSec = document.getElementById(`ws-sec-${tab}`);
+                        if (targetSec) targetSec.classList.add('active');
+                    });
+                });
+
+
+                // 字體 Stepper
+                document.getElementById('ws-font-base-dec')?.addEventListener('click', () => {
+                    const currentDb = getDB();
+                    if (currentDb.fontSizeBase > 11) {
+                        currentDb.fontSizeBase--;
+                        saveDB(currentDb);
+                        const fontBaseVal = document.getElementById('ws-font-base-val');
+                        if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
+                        applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                    }
+                });
+                document.getElementById('ws-font-base-inc')?.addEventListener('click', () => {
+                    const currentDb = getDB();
+                    if (currentDb.fontSizeBase < 20) {
+                        currentDb.fontSizeBase++;
+                        saveDB(currentDb);
+                        const fontBaseVal = document.getElementById('ws-font-base-val');
+                        if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
+                        applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                    }
+                });
+
+
+                document.getElementById('ws-font-note-dec')?.addEventListener('click', () => {
+                    const currentDb = getDB();
+                    if (currentDb.fontSizeNote > 12) {
+                        currentDb.fontSizeNote--;
+                        saveDB(currentDb);
+                        const fontNoteVal = document.getElementById('ws-font-note-val');
+                        if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
+                        const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
+                        if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                        applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                    }
+                });
+                document.getElementById('ws-font-note-inc')?.addEventListener('click', () => {
+                    const currentDb = getDB();
+                    if (currentDb.fontSizeNote < 24) {
+                        currentDb.fontSizeNote++;
+                        saveDB(currentDb);
+                        const fontNoteVal = document.getElementById('ws-font-note-val');
+                        if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
+                        const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
+                        if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                        applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                    }
+                });
+
+
+                // 拾色器雙向連動
+                function bindColorSync(colorInputId, hexInputId, dbKey) {
+                    const colorEl = document.getElementById(colorInputId);
+                    const hexEl = document.getElementById(hexInputId);
+                    if (!colorEl || !hexEl) return;
+
+
+                    colorEl.addEventListener('input', (e) => {
+                        const hex = e.target.value.toLowerCase();
+                        hexEl.value = hex;
+                        const currentDb = getDB();
+                        currentDb[dbKey] = hex;
+                        saveDB(currentDb);
+                        applyYieldTheme(currentDb);
+                        renderDashboardTable();
+                    });
+
+
+                    hexEl.addEventListener('change', (e) => {
+                        let hex = e.target.value.trim();
+                        if (!hex.startsWith('#')) hex = '#' + hex;
+                        if (/^#[0-9A-Fa-f]{6}$/.test(hex)) {
+                            hex = hex.toLowerCase();
+                            hexEl.value = hex;
+                            colorEl.value = hex;
+                            const currentDb = getDB();
+                            currentDb[dbKey] = hex;
+                            saveDB(currentDb);
+                            applyYieldTheme(currentDb);
+                            renderDashboardTable();
+                        } else {
+                            wsShowToast('⚠️ 請輸入有效的 6 位 HEX 顏色代碼 (例: #f43f5e)', true);
+                            const currentDb = getDB();
+                            hexEl.value = currentDb[dbKey] || '#ffffff';
+                        }
+                    });
+                }
+
+
+                bindColorSync('ws-color-high', 'ws-hex-high', 'yieldColorHigh');
+                bindColorSync('ws-color-mid', 'ws-hex-mid', 'yieldColorMid');
+                bindColorSync('ws-color-norm', 'ws-hex-norm', 'yieldColorNorm');
+                bindColorSync('ws-color-zero', 'ws-hex-zero', 'yieldColorZero');
+
+
+                // 門檻互鎖
+                const highInp = document.getElementById('ws-th-high');
+                const midInp = document.getElementById('ws-th-mid');
+
+
+                const validateAndSaveThresholds = () => {
+                    if (!highInp || !midInp) return;
+                    let high = parseFloat(highInp.value);
+                    let mid = parseFloat(midInp.value);
+
+
+                    if (isNaN(high)) high = 7.0;
+                    if (isNaN(mid)) mid = 5.0;
+
+
+                    high = Math.max(0.1, Math.min(100, high));
+                    mid = Math.max(0, Math.min(99.9, mid));
+
+
+                    if (high <= mid) {
+                        wsShowToast('⚠️ 高殖利率門檻必須大於中殖利率門檻', true);
+                        high = Math.min(100, Number((mid + 1.0).toFixed(1)));
+                    }
+
+
+                    highInp.value = high.toFixed(1);
+                    midInp.value = mid.toFixed(1);
+
+
+                    const currentDb = getDB();
+                    currentDb.yieldThresholdHigh = Number(high.toFixed(1));
+                    currentDb.yieldThresholdMid = Number(mid.toFixed(1));
+                    saveDB(currentDb);
+                    renderDashboardTable();
+                };
+
+
+                highInp?.addEventListener('change', validateAndSaveThresholds);
+                midInp?.addEventListener('change', validateAndSaveThresholds);
+
+
+                // 已除息呈現開關
+                document.getElementById('ws-opt-past-brackets')?.addEventListener('change', (e) => {
+                    const currentDb = getDB();
+                    currentDb.yieldPastBrackets = e.target.checked;
+                    saveDB(currentDb);
+                    renderDashboardTable();
+                });
+
+
+                document.getElementById('ws-opt-past-dimming')?.addEventListener('change', (e) => {
+                    const currentDb = getDB();
+                    currentDb.yieldPastDimming = e.target.checked;
+                    saveDB(currentDb);
+                    renderDashboardTable();
+                });
+
+
+                // 恢復預設色彩
+                document.getElementById('ws-btn-reset-theme')?.addEventListener('click', () => {
+                    const currentDb = getDB();
+                    currentDb.yieldThresholdHigh = 7.0;
+                    currentDb.yieldThresholdMid = 5.0;
+                    currentDb.yieldColorHigh = '#f43f5e';
+                    currentDb.yieldColorMid = '#fbbf24';
+                    currentDb.yieldColorNorm = '#38bdf8';
+                    currentDb.yieldColorZero = '#64748b';
+                    currentDb.yieldPastBrackets = true;
+                    currentDb.yieldPastDimming = true;
+
+
+                    saveDB(currentDb);
+                    applyYieldTheme(currentDb);
+                    syncSettingsUIWithDB(currentDb);
+                    renderDashboardTable();
+                    wsShowToast('✅ 殖利率門檻與色彩已恢復原廠預設值');
+                });
+
+
+                // 清空 7 天除息快取
+                document.getElementById('ws-btn-clear-excache')?.addEventListener('click', (e) => {
+                    saveExCache({});
+                    wsFeedback(e.currentTarget, '🔄 7 天除息快取已清空！下次更新全量重爬');
+                });
+
+
+                document.getElementById('ws-auto-sync-check')?.addEventListener('change', (e) => {
+                    const currentDb = getDB();
+                    currentDb.autoDailyUpdate = e.target.checked;
+                    saveDB(currentDb);
+                    wsShowToast(`每日自動同步已${currentDb.autoDailyUpdate ? '開啟' : '關閉'}`);
+                });
+
+
+                // Tab 3: 自訂群組新增、數值化重排與批量管理綁定
+                const newGroupInput = document.getElementById('ws-new-group-name-input');
+                const addGroupBtn = document.getElementById('ws-btn-add-group');
+
+
+                const handleAddNewGroup = (e) => {
+                    const anchor = e?.currentTarget || addGroupBtn;
+                    const gName = newGroupInput ? newGroupInput.value.trim() : '';
+                    if (!gName) {
+                        wsFeedback(anchor, '⚠️ 請輸入自訂群組名稱', true);
+                        return;
+                    }
+                    const currentDb = getDB();
+                    if (currentDb.customGroups.includes(gName)) {
+                        wsFeedback(anchor, `⚠️ 群組 [${gName}] 已存在`, true);
+                        return;
+                    }
+                    currentDb.customGroups.push(gName);
+                    if (!currentDb.customGroupStocks[gName]) currentDb.customGroupStocks[gName] = [];
+                    saveDB(currentDb);
+                    if (newGroupInput) newGroupInput.value = '';
+                    renderCustomGroupsSortList();
+                    renderDashboardTable();
+                    wsFeedback(anchor, `✅ 已新增自訂分組 [${gName}]`);
+                };
+
+
+                addGroupBtn?.addEventListener('click', handleAddNewGroup);
+                newGroupInput?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') handleAddNewGroup(e);
+                });
+
+
+                document.getElementById('ws-btn-reorder-groups')?.addEventListener('click', handleReorderCustomGroupsByNumbers);
+
+
+                // Tab 3 批量管理控制項
+                document.getElementById('ws-group-check-all')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = true);
+                });
+                document.getElementById('ws-group-check-none')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = false);
+                });
+                document.getElementById('ws-group-check-invert')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = !cb.checked);
+                });
+                document.getElementById('ws-group-batch-del-btn')?.addEventListener('click', handleBatchDeleteCustomGroups);
+
+
+                // Tab 4: 全庫備份與還原
+                document.getElementById('ws-export-btn')?.addEventListener('click', (e) => {
+                    const currentDb = getDB();
+                    GM_setClipboard(JSON.stringify(currentDb, null, 2));
+                    wsFeedback(e.currentTarget, '📋 戰情室完整 JSON 資料庫已複製到剪貼簿！');
+                });
+                document.getElementById('ws-import-btn')?.addEventListener('click', importFullDatabaseJSON);
+
+
+                // Tab 4: 模組化群組匯出/匯入精靈按鈕
+                document.getElementById('ws-open-export-wizard-btn')?.addEventListener('click', openExportWizard);
+                document.getElementById('ws-open-import-wizard-btn')?.addEventListener('click', openImportWizard);
+
+
+                // 匯出精靈事件
+                document.getElementById('ws-export-wizard-close')?.addEventListener('click', () => document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden'));
+                document.getElementById('ws-export-wizard-cancel')?.addEventListener('click', () => document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden'));
+                document.getElementById('ws-export-wizard-confirm')?.addEventListener('click', handleConfirmExportWizard);
+
+
+                document.getElementById('ws-exp-wiz-all')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = true);
+                    const countText = document.getElementById('ws-export-wizard-count');
+                    if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-export-group-cb:checked').length} 個群組`;
+                });
+                document.getElementById('ws-exp-wiz-none')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = false);
+                    const countText = document.getElementById('ws-export-wizard-count');
+                    if (countText) countText.innerText = `已勾選 0 個群組`;
+                });
+                document.getElementById('ws-exp-wiz-invert')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = !cb.checked);
+                    const countText = document.getElementById('ws-export-wizard-count');
+                    if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-export-group-cb:checked').length} 個群組`;
+                });
+
+
+                // 匯入精靈事件
+                document.getElementById('ws-import-wizard-close')?.addEventListener('click', () => document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden'));
+                document.getElementById('ws-import-wizard-cancel1')?.addEventListener('click', () => document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden'));
+                document.getElementById('ws-import-wizard-next')?.addEventListener('click', handleImportWizardNext);
+                document.getElementById('ws-import-wizard-back')?.addEventListener('click', () => {
+                    document.getElementById('ws-import-wizard-step1')?.classList.remove('ws-hidden');
+                    document.getElementById('ws-import-wizard-step2')?.classList.add('ws-hidden');
+                });
+                document.getElementById('ws-import-wizard-confirm')?.addEventListener('click', handleConfirmImportWizard);
+
+
+                document.getElementById('ws-imp-wiz-all')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = true);
+                    const countText = document.getElementById('ws-import-wizard-count');
+                    if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-import-group-cb:checked').length} 個群組`;
+                });
+                document.getElementById('ws-imp-wiz-none')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = false);
+                    const countText = document.getElementById('ws-import-wizard-count');
+                    if (countText) countText.innerText = `已勾選 0 個群組`;
+                });
+                document.getElementById('ws-imp-wiz-invert')?.addEventListener('click', () => {
+                    document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = !cb.checked);
+                    const countText = document.getElementById('ws-import-wizard-count');
+                    if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-import-group-cb:checked').length} 個群組`;
+                });
+
+
+                // CSV 匯出
+                document.getElementById('ws-export-csv-btn')?.addEventListener('click', exportDashboardCSV);
+            } catch (err) {
+                console.error('[WS] 設定模組事件綁定異常:', err);
             }
-
-
-            bindColorSync('ws-color-high', 'ws-hex-high', 'yieldColorHigh');
-            bindColorSync('ws-color-mid', 'ws-hex-mid', 'yieldColorMid');
-            bindColorSync('ws-color-norm', 'ws-hex-norm', 'yieldColorNorm');
-            bindColorSync('ws-color-zero', 'ws-hex-zero', 'yieldColorZero');
-
-
-            // 門檻互鎖
-            const highInp = document.getElementById('ws-th-high');
-            const midInp = document.getElementById('ws-th-mid');
-
-
-            const validateAndSaveThresholds = () => {
-                if (!highInp || !midInp) return;
-                let high = parseFloat(highInp.value);
-                let mid = parseFloat(midInp.value);
-
-
-                if (isNaN(high)) high = 7.0;
-                if (isNaN(mid)) mid = 5.0;
-
-
-                high = Math.max(0.1, Math.min(100, high));
-                mid = Math.max(0, Math.min(99.9, mid));
-
-
-                if (high <= mid) {
-                    wsShowToast('⚠️ 高殖利率門檻必須大於中殖利率門檻', true);
-                    high = Math.min(100, Number((mid + 1.0).toFixed(1)));
-                }
-
-
-                highInp.value = high.toFixed(1);
-                midInp.value = mid.toFixed(1);
-
-
-                const db = getDB();
-                db.yieldThresholdHigh = Number(high.toFixed(1));
-                db.yieldThresholdMid = Number(mid.toFixed(1));
-                saveDB(db);
-                renderDashboardTable();
-            };
-
-
-            highInp?.addEventListener('change', validateAndSaveThresholds);
-            midInp?.addEventListener('change', validateAndSaveThresholds);
-
-
-            // 已除息呈現開關
-            document.getElementById('ws-opt-past-brackets')?.addEventListener('change', (e) => {
-                const db = getDB();
-                db.yieldPastBrackets = e.target.checked;
-                saveDB(db);
-                renderDashboardTable();
-            });
-
-
-            document.getElementById('ws-opt-past-dimming')?.addEventListener('change', (e) => {
-                const db = getDB();
-                db.yieldPastDimming = e.target.checked;
-                saveDB(db);
-                renderDashboardTable();
-            });
-
-
-            // 恢復預設色彩
-            document.getElementById('ws-btn-reset-theme')?.addEventListener('click', () => {
-                const db = getDB();
-                db.yieldThresholdHigh = 7.0;
-                db.yieldThresholdMid = 5.0;
-                db.yieldColorHigh = '#f43f5e';
-                db.yieldColorMid = '#fbbf24';
-                db.yieldColorNorm = '#38bdf8';
-                db.yieldColorZero = '#64748b';
-                db.yieldPastBrackets = true;
-                db.yieldPastDimming = true;
-
-
-                saveDB(db);
-                applyYieldTheme(db);
-                syncSettingsUIWithDB(db);
-                renderDashboardTable();
-                wsShowToast('✅ 殖利率門檻與色彩已恢復原廠預設值');
-            });
-
-
-            // 清空 7 天除息快取
-            document.getElementById('ws-btn-clear-excache')?.addEventListener('click', (e) => {
-                saveExCache({});
-                wsFeedback(e.currentTarget, '🔄 7 天除息快取已清空！下次更新全量重爬');
-            });
-
-
-            document.getElementById('ws-auto-sync-check')?.addEventListener('change', (e) => {
-                const currentDb = getDB();
-                currentDb.autoDailyUpdate = e.target.checked;
-                saveDB(currentDb);
-                wsShowToast(`每日自動同步已${currentDb.autoDailyUpdate ? '開啟' : '關閉'}`);
-            });
-
-
-            // Tab 3: 自訂群組新增、數值化重排與批量管理綁定
-            const newGroupInput = document.getElementById('ws-new-group-name-input');
-            const addGroupBtn = document.getElementById('ws-btn-add-group');
-
-
-            const handleAddNewGroup = (e) => {
-                const anchor = e?.currentTarget || addGroupBtn;
-                const gName = newGroupInput ? newGroupInput.value.trim() : '';
-                if (!gName) {
-                    wsFeedback(anchor, '⚠️ 請輸入自訂群組名稱', true);
-                    return;
-                }
-                const currentDb = getDB();
-                if (currentDb.customGroups.includes(gName)) {
-                    wsFeedback(anchor, `⚠️ 群組 [${gName}] 已存在`, true);
-                    return;
-                }
-                currentDb.customGroups.push(gName);
-                if (!currentDb.customGroupStocks[gName]) currentDb.customGroupStocks[gName] = [];
-                saveDB(currentDb);
-                if (newGroupInput) newGroupInput.value = '';
-                renderCustomGroupsSortList();
-                renderDashboardTable();
-                wsFeedback(anchor, `✅ 已新增自訂分組 [${gName}]`);
-            };
-
-
-            addGroupBtn?.addEventListener('click', handleAddNewGroup);
-            newGroupInput?.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') handleAddNewGroup(e);
-            });
-
-
-            document.getElementById('ws-btn-reorder-groups')?.addEventListener('click', handleReorderCustomGroupsByNumbers);
-
-
-            // Tab 3 批量管理控制項
-            document.getElementById('ws-group-check-all')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = true);
-            });
-            document.getElementById('ws-group-check-none')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = false);
-            });
-            document.getElementById('ws-group-check-invert')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = !cb.checked);
-            });
-            document.getElementById('ws-group-batch-del-btn')?.addEventListener('click', handleBatchDeleteCustomGroups);
-
-
-            // Tab 4: 全庫備份與還原
-            document.getElementById('ws-export-btn')?.addEventListener('click', (e) => {
-                const currentDb = getDB();
-                GM_setClipboard(JSON.stringify(currentDb, null, 2));
-                wsFeedback(e.currentTarget, '📋 戰情室完整 JSON 資料庫已複製到剪貼簿！');
-            });
-            document.getElementById('ws-import-btn')?.addEventListener('click', importFullDatabaseJSON);
-
-
-            // Tab 4: 模組化群組匯出/匯入精靈按鈕
-            document.getElementById('ws-open-export-wizard-btn')?.addEventListener('click', openExportWizard);
-            document.getElementById('ws-open-import-wizard-btn')?.addEventListener('click', openImportWizard);
-
-
-            // 匯出精靈事件
-            document.getElementById('ws-export-wizard-close')?.addEventListener('click', () => document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden'));
-            document.getElementById('ws-export-wizard-cancel')?.addEventListener('click', () => document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden'));
-            document.getElementById('ws-export-wizard-confirm')?.addEventListener('click', handleConfirmExportWizard);
-
-
-            document.getElementById('ws-exp-wiz-all')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = true);
-                const countText = document.getElementById('ws-export-wizard-count');
-                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-export-group-cb:checked').length} 個群組`;
-            });
-            document.getElementById('ws-exp-wiz-none')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = false);
-                const countText = document.getElementById('ws-export-wizard-count');
-                if (countText) countText.innerText = `已勾選 0 個群組`;
-            });
-            document.getElementById('ws-exp-wiz-invert')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = !cb.checked);
-                const countText = document.getElementById('ws-export-wizard-count');
-                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-export-group-cb:checked').length} 個群組`;
-            });
-
-
-            // 匯入精靈事件
-            document.getElementById('ws-import-wizard-close')?.addEventListener('click', () => document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden'));
-            document.getElementById('ws-import-wizard-cancel1')?.addEventListener('click', () => document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden'));
-            document.getElementById('ws-import-wizard-next')?.addEventListener('click', handleImportWizardNext);
-            document.getElementById('ws-import-wizard-back')?.addEventListener('click', () => {
-                document.getElementById('ws-import-wizard-step1')?.classList.remove('ws-hidden');
-                document.getElementById('ws-import-wizard-step2')?.classList.add('ws-hidden');
-            });
-            document.getElementById('ws-import-wizard-confirm')?.addEventListener('click', handleConfirmImportWizard);
-
-
-            document.getElementById('ws-imp-wiz-all')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = true);
-                const countText = document.getElementById('ws-import-wizard-count');
-                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-import-group-cb:checked').length} 個群組`;
-            });
-            document.getElementById('ws-imp-wiz-none')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = false);
-                const countText = document.getElementById('ws-import-wizard-count');
-                if (countText) countText.innerText = `已勾選 0 個群組`;
-            });
-            document.getElementById('ws-imp-wiz-invert')?.addEventListener('click', () => {
-                document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = !cb.checked);
-                const countText = document.getElementById('ws-import-wizard-count');
-                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-import-group-cb:checked').length} 個群組`;
-            });
-
-
-            // CSV 匯出
-            document.getElementById('ws-export-csv-btn')?.addEventListener('click', exportDashboardCSV);
-        } catch (err) {
-            console.error('[WS] 設定模組事件綁定異常:', err);
         }
 
 
-        // 點擊彈窗外部失焦直覺關閉分流防護 (含 HOTFIX-2026-v2.2.6-01: #ws-add-modal 白名單排除防護)
-        document.addEventListener('click', (e) => {
-            const noteModal = document.getElementById('ws-note-zoom-modal');
-            if (!noteModal || noteModal.classList.contains('ws-hidden')) return;
+        // 3. 全域單例事件防重入掛載 (document click 與 keydown)
+        if (!window.__ws_global_bound) {
+            window.__ws_global_bound = true;
 
 
-            // 若點擊大視窗內部，略過
-            if (e.target.closest('#ws-note-zoom-modal')) return;
+            document.addEventListener('click', (e) => {
+                const noteModal = document.getElementById('ws-note-zoom-modal');
+                if (!noteModal || noteModal.classList.contains('ws-hidden')) return;
 
 
-            // 若點擊目標位於新增標的彈窗內部，嚴禁執行筆記彈窗之失焦關閉
-            if (e.target.closest('#ws-add-modal')) return;
+                if (e.target.closest('#ws-note-zoom-modal')) return;
+                if (e.target.closest('#ws-add-modal')) return;
+                if (e.target.closest('.ws-note-cell-wrap')) return;
 
 
-            // 若點擊的是表格中的筆記按鈕或輸入框，交由換檔邏輯切換，此處不攔截關閉
-            if (e.target.closest('.ws-note-cell-wrap')) return;
-
-
-            // 預覽模式或內容未修改：直接平滑關閉
-            if (isNotePreviewMode || (noteZoomTextarea && noteZoomTextarea.value === originalNoteText)) {
-                noteModal.classList.add('ws-hidden');
-                activeEditingNoteCode = null;
-                originalNoteText = '';
-            } else {
-                // 編輯模式且有修改：提示防呆
-                if (confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
+                const noteZoomTextarea = document.getElementById('ws-note-zoom-textarea');
+                if (noteZoomTextarea && noteZoomTextarea.value === originalNoteText) {
                     noteModal.classList.add('ws-hidden');
                     activeEditingNoteCode = null;
                     originalNoteText = '';
+                } else {
+                    if (confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
+                        noteModal.classList.add('ws-hidden');
+                        activeEditingNoteCode = null;
+                        originalNoteText = '';
+                    }
                 }
-            }
-        });
+            });
 
 
-        // 全域鍵盤 ESC 調度器與 AHK 風格熱鍵監聽
-        document.addEventListener('keydown', handleGlobalKeyDown);
+            document.addEventListener('keydown', handleGlobalKeyDown);
+        }
     }
 
 
@@ -4068,11 +4414,10 @@
             panel.classList.remove('ws-hidden');
             overlay.classList.remove('ws-hidden');
         } else {
-            // v2.2.7 模組 F: 背景遮罩點擊未保存統一防呆
             const noteModal = document.getElementById('ws-note-zoom-modal');
             const noteZoomTextarea = document.getElementById('ws-note-zoom-textarea');
             if (noteModal && !noteModal.classList.contains('ws-hidden')) {
-                if (!isNotePreviewMode && noteZoomTextarea && noteZoomTextarea.value !== originalNoteText) {
+                if (noteZoomTextarea && noteZoomTextarea.value !== originalNoteText) {
                     if (!confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出戰情室嗎？')) {
                         return;
                     }
@@ -4100,6 +4445,9 @@
        ========================================================================== */
     function renderDashboardTable() {
         const db = getDB();
+        healCurrentGroupFilter(db);
+
+
         const thead = document.getElementById('ws-table-header');
         const tbody = document.getElementById('ws-table-body');
         const updateText = document.getElementById('ws-last-update-text');
@@ -4145,11 +4493,17 @@
         if (statusSelect) statusSelect.value = currentStatusFilter;
 
 
+        const prevBatchGroup = batchGroupSelect ? batchGroupSelect.value : '';
         let batchGroupOpts = `<option value="">--選擇目標自訂分組--</option>`;
         customGroups.forEach(cg => {
             batchGroupOpts += `<option value="${escapeHtml(cg)}">${escapeHtml(cg)}</option>`;
         });
-        if (batchGroupSelect) batchGroupSelect.innerHTML = batchGroupOpts;
+        if (batchGroupSelect) {
+            batchGroupSelect.innerHTML = batchGroupOpts;
+            if (prevBatchGroup && customGroups.includes(prevBatchGroup)) {
+                batchGroupSelect.value = prevBatchGroup;
+            }
+        }
 
 
         let stockCodes = [];
@@ -4161,10 +4515,10 @@
             stockCodes = Object.keys(db.stocks || {});
         } else if (currentGroupFilter.startsWith('custom_')) {
             isCustomGroupActive = true;
-            activeCustomGroupName = currentGroupFilter.replace('custom_', '');
+            activeCustomGroupName = currentGroupFilter.slice(7);
             stockCodes = db.customGroupStocks[activeCustomGroupName] || [];
         } else if (currentGroupFilter.startsWith('cm_')) {
-            const rawG = currentGroupFilter.replace('cm_', '');
+            const rawG = currentGroupFilter.slice(3);
             stockCodes = db.groups[rawG] || [];
         }
 
@@ -4182,7 +4536,8 @@
 
 
         // 純記憶體單欄視覺排序邏輯 (妥協案 23)
-        if (currentSortColumn && currentSortOrder !== 'default') {
+        const isVisualSortActive = !!(currentSortColumn && currentSortOrder !== 'default');
+        if (isVisualSortActive) {
             stockCodes = [...stockCodes].sort((a, b) => {
                 const sA = db.stocks[a] || {};
                 const sB = db.stocks[b] || {};
@@ -4234,7 +4589,7 @@
             headerHtml += `<th style="width: 90px; text-align: center;">順序操作</th>`;
         }
         headerHtml += `
-            <th style="width: 75px; text-align: center;">除息狀態</th>
+            <th style="width: 90px; text-align: center;">除息狀態</th>
             <th style="width: 140px;" class="ws-sortable-th" data-sort="code">代碼 / 名稱 ${getSortIndicator('code')}</th>
             <th style="width: 90px;">自訂分組</th>
             <th style="width: 75px; text-align: right;" class="ws-sortable-th" data-sort="price">現價 ${getSortIndicator('price')}</th>
@@ -4416,18 +4771,20 @@
             if (isEditMode && isCustomGroupActive) {
                 const isFirst = index === 0;
                 const isLast = index === totalItems - 1;
-                // v2.2.7 模組 G: 搜尋過濾狀態下自訂排序保護 (停用並顯示 Tooltip)
                 const isSearchActive = (currentSearchKeyword !== '');
-                const disableReason = isSearchActive ? 'disabled title="⚠️ 搜尋過濾狀態下已停用順序調整，請清空搜尋後再排"' : '';
+                const isOrderDisabled = isSearchActive || isVisualSortActive;
+                const lockTooltip = isSearchActive
+                    ? '⚠️ 搜尋過濾狀態下已停用順序調整，請清空搜尋後再排'
+                    : (isVisualSortActive ? '⚠️ 欄位視覺排序作用中，已停用順序調整，請還原排序後再排' : '');
 
 
                 rowsHtml += `
                     <td style="text-align: center;">
                         <div class="ws-order-btn-group">
-                            <button class="ws-btn-mini ws-btn-top" title="置頂" ${isFirst || isSearchActive ? 'disabled' : ''} ${disableReason}>🔝</button>
-                            <button class="ws-btn-mini ws-btn-up" title="上移" ${isFirst || isSearchActive ? 'disabled' : ''} ${disableReason}>▲</button>
-                            <button class="ws-btn-mini ws-btn-down" title="下移" ${isLast || isSearchActive ? 'disabled' : ''} ${disableReason}>▼</button>
-                            <button class="ws-btn-mini ws-btn-bottom" title="置底" ${isLast || isSearchActive ? 'disabled' : ''} ${disableReason}>🔻</button>
+                            <button class="ws-btn-mini ws-btn-top" title="${isOrderDisabled ? lockTooltip : '置頂'}" ${isFirst || isOrderDisabled ? 'disabled' : ''}>🔝</button>
+                            <button class="ws-btn-mini ws-btn-up" title="${isOrderDisabled ? lockTooltip : '上移'}" ${isFirst || isOrderDisabled ? 'disabled' : ''}>▲</button>
+                            <button class="ws-btn-mini ws-btn-down" title="${isOrderDisabled ? lockTooltip : '下移'}" ${isLast || isOrderDisabled ? 'disabled' : ''}>▼</button>
+                            <button class="ws-btn-mini ws-btn-bottom" title="${isOrderDisabled ? lockTooltip : '置底'}" ${isLast || isOrderDisabled ? 'disabled' : ''}>🔻</button>
                         </div>
                     </td>
                 `;
@@ -4513,8 +4870,9 @@
         }
         updateBatchBarState();
     }
-	
-  /* ==========================================================================
+
+
+    /* ==========================================================================
        12. 局部燈號與除息狀態更新、筆記彈窗與智能防溢出預覽氣泡
        ========================================================================== */
     function updateRowSignalBadge(tr, stock) {
@@ -4693,9 +5051,9 @@
         const textarea = document.getElementById('ws-note-zoom-textarea');
 
 
-        // 若換檔開啟另一標的且舊標的在編輯模式下已被修改，優先防呆確認
-        if (activeEditingNoteCode && activeEditingNoteCode !== code && !isNotePreviewMode && textarea && textarea.value !== originalNoteText) {
-            if (!confirm('⚠️ 當前編輯中筆記尚未保存，確定要放棄變更並切換標的嗎？')) {
+        // 若換檔開啟另一標的且舊筆記內容已被修改（不論目前是否為預覽模式），優先防呆確認
+        if (activeEditingNoteCode && activeEditingNoteCode !== code && textarea && textarea.value !== originalNoteText) {
+            if (!confirm('⚠️ 當前筆記尚未保存，確定要放棄變更並切換標的嗎？')) {
                 return;
             }
         }
@@ -4707,7 +5065,7 @@
 
         const title = document.getElementById('ws-note-zoom-title');
         const preview = document.getElementById('ws-note-zoom-preview');
-        const modeBtn = document.getElementById('ws-note-zoom-mode-btn');
+        const noteZoomModeBtn = document.getElementById('ws-note-zoom-mode-btn');
         const fontVal = document.getElementById('ws-note-zoom-font-val');
 
 
@@ -4721,16 +5079,17 @@
             isNotePreviewMode = false;
             preview?.classList.add('ws-hidden');
             textarea?.classList.remove('ws-hidden');
-            if (modeBtn) modeBtn.innerText = '📖 切換預覽';
+            if (noteZoomModeBtn) noteZoomModeBtn.innerText = '📖 切換預覽';
             setTimeout(() => textarea?.focus(), 50);
         } else {
             isNotePreviewMode = true;
             if (preview) preview.innerHTML = parseSafeMarkdown(originalNoteText);
             textarea?.classList.add('ws-hidden');
             preview?.classList.remove('ws-hidden');
-            if (modeBtn) modeBtn.innerText = '✏️ 切換編輯';
+            if (noteZoomModeBtn) noteZoomModeBtn.innerText = '✏️ 切換編輯';
         }
-        
+
+
         modal?.classList.remove('ws-hidden');
     }
 
@@ -4813,13 +5172,49 @@
 
 
                 if (e.target.classList.contains('ws-input-target-pre')) {
-                    db.stocks[code].targetPre = parseNumeric(e.target.value);
-                } else if (e.target.classList.contains('ws-input-target-post')) {
-                    db.stocks[code].targetPost = parseNumeric(e.target.value);
-                } else if (e.target.classList.contains('ws-input-exdate')) {
+                    const tempStock = Object.assign({}, db.stocks[code], {
+                        targetPre: parseNumeric(e.target.value)
+                    });
+                    updateRowSignalBadge(tr, tempStock);
+                    return;
+                }
+
+
+                if (e.target.classList.contains('ws-input-target-post')) {
+                    const tempStock = Object.assign({}, db.stocks[code], {
+                        targetPost: parseNumeric(e.target.value)
+                    });
+                    updateRowSignalBadge(tr, tempStock);
+                    return;
+                }
+
+
+                if (e.target.classList.contains('ws-input-exdate')) {
                     db.stocks[code].exDate = e.target.value;
                     updateRowExDateTag(tr, db.stocks[code]);
                     updateRowYieldCells(tr, db.stocks[code]);
+                    saveDB(db);
+                    updateRowSignalBadge(tr, db.stocks[code]);
+                }
+            });
+
+
+            element.addEventListener('change', (e) => {
+                const tr = e.target.closest('tr');
+                if (!tr) return;
+                const code = tr.getAttribute('data-code');
+                const db = getDB();
+                if (!db.stocks[code]) return;
+
+
+                if (e.target.classList.contains('ws-input-target-pre')) {
+                    db.stocks[code].targetPre = parseNumeric(e.target.value);
+                    saveDB(db);
+                    updateRowSignalBadge(tr, db.stocks[code]);
+                } else if (e.target.classList.contains('ws-input-target-post')) {
+                    db.stocks[code].targetPost = parseNumeric(e.target.value);
+                    saveDB(db);
+                    updateRowSignalBadge(tr, db.stocks[code]);
                 } else if (e.target.classList.contains('ws-input-custom-group')) {
                     const oldGroup = db.stocks[code].customGroup;
                     const newGroup = e.target.value;
@@ -4834,16 +5229,10 @@
                             db.customGroupStocks[newGroup].push(code);
                         }
                     }
-                }
 
 
-                saveDB(db);
-                updateRowSignalBadge(tr, db.stocks[code]);
-            });
-
-
-            element.addEventListener('change', (e) => {
-                if (e.target.classList.contains('ws-input-custom-group')) {
+                    saveDB(db);
+                    updateRowSignalBadge(tr, db.stocks[code]);
                     renderDashboardTable();
                 }
             });
@@ -4858,16 +5247,20 @@
 
         tbody.querySelectorAll('.ws-btn-mini').forEach(btn => {
             btn.addEventListener('click', (e) => {
-                // 若當前處於搜尋狀態，嚴禁操作排序 (妥協案 27)
-                if (currentSearchKeyword) return;
+                // 若處於搜尋過濾狀態或欄位視覺排序作用中，嚴禁操作順序調整
+                if (currentSearchKeyword || (currentSortColumn && currentSortOrder !== 'default')) return;
 
 
                 const tr = e.target.closest('tr');
                 if (!tr) return;
-                const index = parseInt(tr.getAttribute('data-index'), 10);
+                const code = tr.getAttribute('data-code');
                 const db = getDB();
                 const list = db.customGroupStocks[groupName];
                 if (!list || list.length <= 1) return;
+
+
+                const index = list.indexOf(code);
+                if (index === -1) return;
 
 
                 const item = list.splice(index, 1)[0];
@@ -4899,8 +5292,15 @@
     function updateBatchBarState() {
         const bar = document.getElementById('ws-batch-bar');
         const countText = document.getElementById('ws-batch-count-text');
+        const allBoxes = document.querySelectorAll('.ws-row-check');
         const checked = document.querySelectorAll('.ws-row-check:checked');
         const count = checked.length;
+
+
+        const checkAll = document.getElementById('ws-check-all');
+        if (checkAll) {
+            checkAll.checked = (allBoxes.length > 0 && count === allBoxes.length);
+        }
 
 
         if (count > 0) {
@@ -5057,7 +5457,7 @@
 
         if (shiftedDetails.length > 0) {
             saveDB(db);
-            const detailStr = shiftedDetails.length <= 3 
+            const detailStr = shiftedDetails.length <= 3
                 ? shiftedDetails.join(', ')
                 : `${shiftedDetails.slice(0, 3).join(', ')}...等 ${shiftedDetails.length} 檔`;
             wsFeedback(anchor, `🎯 已移轉 ${shiftedDetails.length} 檔：${detailStr}`);
@@ -5124,6 +5524,9 @@
 
 
     function handleBatchDelete() {
+        if (!isEditMode) return;
+
+
         const checkedBoxes = Array.from(document.querySelectorAll('.ws-row-check:checked'));
         if (checkedBoxes.length === 0) {
             wsShowToast('⚠️ 請先勾選欲刪除的標的', true);
@@ -5142,7 +5545,7 @@
 
 
         if (currentGroupFilter.startsWith('custom_')) {
-            const activeCustomGroupName = currentGroupFilter.replace('custom_', '');
+            const activeCustomGroupName = currentGroupFilter.slice(7);
             if (!confirm(`確定要從 [${activeCustomGroupName}] 移除選取的 ${codesToDelete.length} 檔標的嗎？`)) return;
 
 
@@ -5187,20 +5590,26 @@
        14. 全域 ESC 監聽調度器與 AHK 風格快捷鍵攔截
        ========================================================================== */
     function handleGlobalKeyDown(e) {
-        // 1. 若焦點處於輸入框/文字區，屏蔽全域快捷鍵呼出
-        const activeTag = document.activeElement ? document.activeElement.tagName : '';
-        const isEditingFocus = (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT');
+        // 1. 若焦點處於輸入框/文字區/可編輯區域，屏蔽全域快捷鍵呼出
+        const activeEl = document.activeElement;
+        const activeTag = activeEl ? activeEl.tagName : '';
+        const isEditingFocus = (
+            activeTag === 'INPUT' ||
+            activeTag === 'TEXTAREA' ||
+            activeTag === 'SELECT' ||
+            !!(activeEl && activeEl.isContentEditable)
+        );
 
 
-        // 2. 自訂 AHK 風格快捷鍵攔截 (非輸入框狀態)
+        // 2. 自訂 AHK 風格快捷鍵攔截 (非輸入框狀態，優先使用模組級快取)
         if (!isEditingFocus) {
-            const db = getDB();
-            const hk = parseAhkHotkey(db.hotkeyToggle || '!w');
-            if (hk) {
+            const hk = cachedHotkeyObj || parseAhkHotkey(getDB().hotkeyToggle || '!w');
+            if (hk && e.key) {
+                const eventKey = e.key === ' ' ? 'space' : e.key.toLowerCase();
                 const matchCtrl = (e.ctrlKey === hk.ctrl);
                 const matchAlt = (e.altKey === hk.alt);
                 const matchShift = (e.shiftKey === hk.shift);
-                const matchKey = (e.key.toLowerCase() === hk.key);
+                const matchKey = (eventKey === hk.key);
 
 
                 if (matchCtrl && matchAlt && matchShift && matchKey) {
@@ -5223,7 +5632,7 @@
             if (el && !el.classList.contains('ws-hidden')) {
                 if (modalId === 'ws-note-zoom-modal') {
                     const textarea = document.getElementById('ws-note-zoom-textarea');
-                    if (!isNotePreviewMode && textarea && textarea.value !== originalNoteText) {
+                    if (textarea && textarea.value !== originalNoteText) {
                         if (!confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
                             return;
                         }
@@ -5260,10 +5669,16 @@
 
 
     function handleRouteChanges() {
-        if (location.href !== lastUrl) {
-            lastUrl = location.href;
+        const urlChanged = (location.href !== lastUrl);
+        const btnMissing = !document.getElementById('ws-float-btn');
+        if (urlChanged || btnMissing) {
+            if (urlChanged) {
+                lastUrl = location.href;
+            }
             initUI();
-            checkDailyAutoUpdate();
+            if (urlChanged) {
+                checkDailyAutoUpdate();
+            }
         }
     }
 
