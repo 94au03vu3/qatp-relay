@@ -1,6062 +1,5285 @@
 // ==UserScript==
-// @name         Google AI Studio - 快速字串插入工具
+// @name         股市爆料同學會-自選股狙擊戰情室
 // @namespace    http://tampermonkey.net/
-// @version      3.0.5
-// @description  整合本機短語與雲端長篇對照，支援 Google AI Studio、Perplexity、ChatGPT、MiniMax Agent/Code、Xiaomi MiMo、Dola AI、Kimi、Mistral、HuggingFace、智譜清言、通義千問、DeepSeek、Z.AI 多平台自適應、跨分頁並發防覆寫與即時水合、動態流動折行膠囊、雙向雲端同步與整機遷移。
-// @author       Gwei & AI Studio UI Master
-// @match        https://aistudio.google.com/*
-// @match        https://console.mistral.ai/*
-// @match        https://huggingface.co/chat/*
-// @match        https://www.kimi.ai/*
-// @match        https://kimi.moonshot.cn/*
-// @match        https://www.kimi.com/*
-// @match        https://bigmodel.cn/*
-// @match        https://chat.qwen.ai/*
-// @match        https://chat.deepseek.com/*
-// @match        https://chat.z.ai/*
-// @match        https://www.perplexity.ai/*
-// @match        https://agent.minimax.io/*
-// @match        https://code.minimax.io/*
-// @match        https://chatgpt.com/*
-// @match        https://mimo.mi.com/*
-// @match        https://www.dola.com/*
-// @match        https://dola.com/*
-// @icon         https://www.google.com/s2/favicons?domain=aistudio.google.com
-// @license      MIT
+// @version      2.2.7.3
+// @description  全群組自選股盤後戰情看板、未除息(未來日程)嚴格過濾、原位微氣泡就近雙軌反饋、雙模視角切換(狙擊目標/殖利率分析)、A/B測試5/6欄多型適配Diff匯入、模組化群組匯出/匯入精靈、自訂群組數值化重排管理、自訂群組批量管理與刪除、條件式智慧勾選器、今日除息時態與後目標自動切換、除息日即時局部刷新(含殖利率即時連動)、CSV報表匯出(RFC4180防禦)、7天快取清理、多行策略筆記全景Markdown雙模系統、全站快捷鍵呼出、純記憶體視覺排序、即時搜尋、零摩擦筆記輸入流 (終極生產版)
+// @author       AI Helper & Architect
+// @match        *://www.cmoney.tw/forum/*
+// @icon         https://pic.imgdd.cc/item/698340fcd9c88c98816d3f74.png
+// @grant        GM_addStyle
 // @grant        GM_setValue
 // @grant        GM_getValue
-// @grant        GM_addValueChangeListener
-// @grant        GM_registerMenuCommand
-// @grant        GM_xmlhttpRequest
 // @grant        GM_setClipboard
-// @connect      docs.google.com
-// @connect      googleusercontent.com
-// @connect      *
+// @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
 // @run-at       document-idle
-// @downloadURL  https://update.greasyfork.org/scripts/585024/Google%20AI%20Studio%20-%20%E5%BF%AB%E9%80%9F%E5%AD%97%E4%B8%B2%E6%8F%92%E5%85%A5%E5%B7%A5%E5%85%B7.user.js
-// @updateURL    https://update.greasyfork.org/scripts/585024/Google%20AI%20Studio%20-%20%E5%BF%AB%E9%80%9F%E5%AD%97%E4%B8%B2%E6%8F%92%E5%85%A5%E5%B7%A5%E5%85%B7.meta.js
+// @license      MIT
+// @downloadURL https://update.greasyfork.org/scripts/591377/%E8%82%A1%E5%B8%82%E7%88%86%E6%96%99%E5%90%8C%E5%AD%B8%E6%9C%83-%E8%87%AA%E9%81%B8%E8%82%A1%E7%8B%99%E6%93%8A%E6%88%B0%E6%83%85%E5%AE%A4.user.js
+// @updateURL https://update.greasyfork.org/scripts/591377/%E8%82%A1%E5%B8%82%E7%88%86%E6%96%99%E5%90%8C%E5%AD%B8%E6%9C%83-%E8%87%AA%E9%81%B8%E8%82%A1%E7%8B%99%E6%93%8A%E6%88%B0%E6%83%85%E5%AE%A4.meta.js
 // ==/UserScript==
 
 
-(function() {
+(function () {
     'use strict';
 
 
-    // ⚠️ 防嵌套注入哨兵 (Top Window Defense)：嚴禁在宿主網站 iframe 內重複注入
-    if (window.top !== window.self) {
-        return;
-    }
+    /* ==========================================================================
+       1. 常數定義、Schema 升級與資料庫初始化 (Schema v2.2.7.3)
+       ========================================================================== */
+    const DB_KEY = 'ws_sniper_database_v200';
+    const EX_CACHE_KEY = 'ws_exdate_cache_v130';
+    const POS_KEY = 'ws_btn_pos';
+    const VIEW_STATE_KEY = 'ws_view_state_v200';
 
 
-    // 全域站點識別常量
-    const currentHost = window.location.hostname;
-
-
-    // 卡片寬度常數定義 (雙端收斂)
-    const MIN_CARD_WIDTH = 240;
-    const MAX_CARD_WIDTH = 450;
-
-
-    // HF-04：網址安全協定白名單校驗器 [BOUNDARY: SINGLE_LINE]
-    const SAFE_HTTP_URL_RE = /^https?:\/\//i;
-    const isSafeHttpUrl = (url) => typeof url === 'string' && SAFE_HTTP_URL_RE.test(url.trim());
-
-
-    // HF-03：純物件型別過濾器 (排除 null、原始值與陣列)
-    const isPlainObject = (item) => !!(item && typeof item === 'object' && !Array.isArray(item));
-
-
-    // SPA 異步水合延遲防早產降級計數器 (以 Hostname 為鍵)
-    const mountRetryMap = {};
-
-
-    // 執行期降級自由懸浮旗標 (FIX-11：僅記於記憶體，不污染 sitePositions 持久字典)
-    let runtimeFallbackFloatingHost = null;
-
-
-    // HF-02：遠端水合通知管理面板之回呼掛鉤
-    let onRemoteConfigHydrated = null;
-
-
-    // 備份原生 DOM 方法，防範 Zone.js 攔截與 Firefox Xray 沙盒相容性問題 (嚴禁破壞)
-    const nativeAppend = Node.prototype.appendChild;
-    const nativeInsertBefore = Node.prototype.insertBefore;
-    const nativeRemoveChild = Node.prototype.removeChild;
-
-
-    const safeRemove = (el) => {
-        if (el && el.parentNode) {
-            try {
-                nativeRemoveChild.call(el.parentNode, el);
-            } catch (e) {
-                el.remove();
-            }
-        }
+    const DEFAULT_DB = {
+        lastUpdateDate: '',
+        autoDailyUpdate: false,
+        defaultViewMode: 'target', // 'target' | 'yield'
+        hotkeyToggle: '!w',        // 全域呼出快捷鍵 (AHK 語法: ^=Ctrl, !=Alt, +=Shift)
+        autoOpenNoteOnSingleAdd: false, // 單檔新增標的成功時自動開啟筆記
+        fontSizeBase: 13,
+        fontSizeNote: 14,
+        yieldThresholdHigh: 7.0,
+        yieldThresholdMid: 5.0,
+        yieldColorHigh: '#f43f5e',
+        yieldColorMid: '#fbbf24',
+        yieldColorNorm: '#38bdf8',
+        yieldColorZero: '#64748b',
+        yieldPastBrackets: true,
+        yieldPastDimming: true,
+        customGroups: ['核心存股', '低接觀察', '高股息ETF'],
+        customGroupStocks: {
+            '核心存股': [],
+            '低接觀察': [],
+            '高股息ETF': []
+        },
+        groups: {},
+        stocks: {}
     };
 
 
-    // 目標輸入框後備選擇器通用可見性過濾器 (FIX-07：優先幾何矩形判斷，支援 position: fixed)
-    const isVisibleInput = (el) => {
-        if (!el || el.disabled) return false;
-        if (typeof el.getClientRects === 'function') {
-            const rects = el.getClientRects();
-            if (rects && rects.length > 0 && rects[0].width > 0 && rects[0].height > 0) {
-                return true;
-            }
+    let isScraping = false;
+    let isEditMode = false;
+    let currentGroupFilter = 'ALL';
+    let currentStatusFilter = 'ALL';
+    let currentViewMode = 'target'; // 'target' | 'yield'
+    let currentSearchKeyword = '';  // 即時搜尋關鍵字 (純記憶體)
+    let currentSortColumn = null;   // 單欄視覺即時排序欄位 (純記憶體)
+    let currentSortOrder = 'default'; // 'desc' | 'asc' | 'default'
+    let activeEditingNoteCode = null;
+    let originalNoteText = ''; // 未保存變更防呆比對基準
+    let isNotePreviewMode = false; // 大筆記彈窗雙模狀態：false=編輯模式, true=預覽模式
+    let currentDiffData = null;
+    let pendingImportBundle = null; // 暫存匯入精靈解析之策略包
+
+
+    /* ==========================================================================
+       2. 樣式隔離注入 (GM_addStyle)
+       ========================================================================== */
+    GM_addStyle(`
+        /* 全域 CSS 變數：支援字級與殖利率動態色票 */
+        :root {
+            --ws-font-size-base: 13px;
+            --ws-font-size-note: 14px;
+            --ws-yield-high-color: #f43f5e;
+            --ws-yield-mid-color: #fbbf24;
+            --ws-yield-norm-color: #38bdf8;
+            --ws-yield-zero-color: #64748b;
         }
-        return el.offsetParent !== null;
-    };
-
-
-    // 產生隨機 ID，用於排序與綁定
-    function generateId() {
-        return Date.now().toString(36) + Math.random().toString(36).substring(2, 7);
-    }
-
-
-    try {
-        // --- 預設組態架構 ---
-        const DEFAULT_CONFIG = {
-            position: 'footer', // 全域備用模式
-            fontSize: 17,       // 預設字型大小調優為 17px (全域備用)
-            siteModalFontSize: 20, // 大 UI 預設 20px
-            sheetUrl: 'https://docs.google.com/spreadsheets/d/1GTZ0ZpDy9D39MHE-SikJhakCxYOlPUgEljrVJMzYe8c/edit?gid=0#gid=0',
-            jsonSyncUrl: 'https://docs.google.com/document/d/13CIJYoLyYcBjjERUvOPVODFEd9XfUjXVcbcv3_EOA8A/edit?usp=drive_link',
-            activeTrack: 'local', // 預設聚焦 'local' 或 'cloud'
-            showPrefix: true,     // 顯示選項前綴
-
-
-            // 控制項設定
-            showCategoryCount: false,     // 顯示分類膠囊數量統計
-            miniBtnFontSize: 11,          // 小 UI 控制項/膠囊字型大小 (px，範圍 9 ~ 24，預設 11)
-            siteMiniBtnFontSizes: {},     // 分站獨立小 UI 按鈕字型字典
-            enableSelectLoop: true,       // 啟用選單滑鼠滾輪循環選取
-
-
-            // 分類膠囊排列佈局模式 ('wrap': 多排流動折行 [預設推薦], 'scroll': 單排水平滑動)
-            categoryLayoutMode: 'wrap',
-
-
-            // 分類專屬高對比自訂色彩字典 { [category]: "#hex" }
-            categoryColors: {},
-
-
-            // 分站獨立自訂拉伸寬度記憶字典 (px，範圍 240 ~ 450)
-            siteCardWidths: {},
-
-
-            // 雙旗艦站點偏好預設左側導覽列 (FIX-12：移除死鍵 'perplexity.ai')
-            sitePositions: {
-                'aistudio.google.com': 'sidebar',
-                'www.perplexity.ai': 'sidebar'
-            },
-
-
-            // 收納與懸浮偏好
-            collapseMode: 'orb',         // 發光小光球 (Orb)
-            dockSide: 'left',            // 螢幕左壁
-            globalCollapseSync: false,   // 全域跨站連動收納態
-            autoCollapseOnInsert: false, // 點擊插入按鈕後自動收納
-            globalIsCollapsed: false,    // 全域收納狀態
-
-
-            // 分站獨立座標與收納狀態
-            siteFloatingPositions: {},
-            siteCollapsed: {},
-
-
-            templates: [
-                { id: "init-1", title: "已知無狀態(自動搜尋)", content: "**`[已知無狀態/上下文限制/請搜尋後回復]`**\n", category: "系統提示" },
-                { id: "init-2", title: "繁體中文回答", content: "請一律使用台灣繁體中文（Traditional Chinese）回答，並使用台灣常用語彙。\n", category: "語言設定" }
-            ],
-            cloudTemplates: [
-                {
-                    title: "雲端同步與本機管理 UI 框架",
-                    url: "https://drive.google.com/file/d/1_d-mYRx55ulAb9uPdAomIks9QPNSwLfk/view?usp=drive_link",
-                    mode: "text",
-                    category: "開發指令"
-                },
-                {
-                    title: "側邊滑動抽屜 UI",
-                    url: "https://drive.google.com/file/d/1Ngx2hVx4i6agXcr43sVvF8n5p5Ay6WKl/view?usp=drive_link",
-                    mode: "text",
-                    category: "前端範例"
-                },
-                {
-                    title: "浮動按鈕UI指令",
-                    url: "https://drive.google.com/file/d/1luuEy53fEI9EcjvppAzord9MWCk-RR-d/view?usp=drive_link",
-                    mode: "url_context",
-                    category: "系統提示"
-                }
-            ],
-            customLinks: [
-                { name: "共享版雲端交接檔", url: "" },
-                { name: "個人備份配置 Doc", url: "" },
-                { name: "專案參考文件", url: "" }
-            ],
-            siteOrders: {},
-            siteFontSizes: {},
-            siteModalFontSizes: {},
-            siteInnerFontSizes: {}
-        };
-
-
-        // HF-03：預設組態初始化與救援選單優先註冊 (早於 GM_getValue 與 sanitizeConfig)
-        let config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-
-
-        if (typeof GM_registerMenuCommand !== 'undefined') {
-            GM_registerMenuCommand("⚙️ 雙軌範本管理面板", () => openManager());
-            GM_registerMenuCommand("⚙️ 📍 僅重置插字工具位置與寬度", () => resetUiPosition());
+        #ws-main-panel {
+            font-size: var(--ws-font-size-base) !important;
+            max-width: 1680px !important;
+            width: 96vw !important;
+        }
+        .ws-table, .ws-input, .ws-select, .ws-btn {
+            font-size: var(--ws-font-size-base) !important;
+        }
+        #ws-note-zoom-textarea, #ws-note-zoom-preview {
+            font-size: var(--ws-font-size-note) !important;
         }
 
-
-        // 向後相容與安全補全 (深拷貝隔離防指針污染 + HF-03 損壞陣列元素過濾)
-        function sanitizeConfig(loaded) {
-            if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) {
-                return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-            }
-
-
-            if (!['footer', 'sidebar', 'floating'].includes(loaded.position)) loaded.position = 'footer';
-            if (typeof loaded.fontSize !== 'number' || loaded.fontSize <= 0) loaded.fontSize = 17;
-            if (typeof loaded.siteModalFontSize !== 'number' || loaded.siteModalFontSize <= 0) loaded.siteModalFontSize = 20;
-            if (typeof loaded.sheetUrl !== 'string') loaded.sheetUrl = DEFAULT_CONFIG.sheetUrl;
-            if (typeof loaded.jsonSyncUrl !== 'string') loaded.jsonSyncUrl = DEFAULT_CONFIG.jsonSyncUrl;
-            if (!['local', 'cloud'].includes(loaded.activeTrack)) loaded.activeTrack = 'local';
-            if (typeof loaded.showPrefix !== 'boolean') loaded.showPrefix = true;
-
-
-            if (typeof loaded.showCategoryCount !== 'boolean') loaded.showCategoryCount = false;
-            if (typeof loaded.miniBtnFontSize !== 'number' || loaded.miniBtnFontSize < 9 || loaded.miniBtnFontSize > 24) {
-                loaded.miniBtnFontSize = 11;
-            }
-            if (!loaded.siteMiniBtnFontSizes || typeof loaded.siteMiniBtnFontSizes !== 'object' || Array.isArray(loaded.siteMiniBtnFontSizes)) {
-                loaded.siteMiniBtnFontSizes = {};
-            }
-            if (typeof loaded.enableSelectLoop !== 'boolean') loaded.enableSelectLoop = true;
-
-
-            if (!['wrap', 'scroll'].includes(loaded.categoryLayoutMode)) {
-                loaded.categoryLayoutMode = 'wrap';
-            }
-
-
-            if (!loaded.categoryColors || typeof loaded.categoryColors !== 'object' || Array.isArray(loaded.categoryColors)) {
-                loaded.categoryColors = {};
-            }
-
-
-            if (!loaded.siteCardWidths || typeof loaded.siteCardWidths !== 'object' || Array.isArray(loaded.siteCardWidths)) {
-                loaded.siteCardWidths = {};
-            }
-
-
-            if (!loaded.sitePositions || typeof loaded.sitePositions !== 'object' || Array.isArray(loaded.sitePositions)) {
-                loaded.sitePositions = JSON.parse(JSON.stringify(DEFAULT_CONFIG.sitePositions));
-            } else if ('perplexity.ai' in loaded.sitePositions) {
-                delete loaded.sitePositions['perplexity.ai'];
-            }
-
-
-            if (!['orb', 'dock', 'disabled'].includes(loaded.collapseMode)) loaded.collapseMode = 'orb';
-            if (!['left', 'right'].includes(loaded.dockSide)) loaded.dockSide = 'left';
-            if (typeof loaded.globalCollapseSync !== 'boolean') loaded.globalCollapseSync = false;
-            if (typeof loaded.autoCollapseOnInsert !== 'boolean') loaded.autoCollapseOnInsert = false;
-            if (typeof loaded.globalIsCollapsed !== 'boolean') loaded.globalIsCollapsed = false;
-
-
-            if (!loaded.siteFloatingPositions || typeof loaded.siteFloatingPositions !== 'object' || Array.isArray(loaded.siteFloatingPositions)) loaded.siteFloatingPositions = {};
-            if (!loaded.siteCollapsed || typeof loaded.siteCollapsed !== 'object' || Array.isArray(loaded.siteCollapsed)) loaded.siteCollapsed = {};
-
-
-            // HF-03：過濾非純物件並標準化陣列元素
-            if (!Array.isArray(loaded.templates)) {
-                loaded.templates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.templates));
-            } else {
-                loaded.templates = loaded.templates.filter(isPlainObject);
-            }
-            loaded.templates.forEach(t => {
-                if (!t.id) t.id = generateId();
-                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                if (typeof t.content !== 'string') t.content = t.content != null ? String(t.content) : '';
-                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                else t.category = t.category.trim();
-            });
-
-
-            if (!Array.isArray(loaded.cloudTemplates)) {
-                loaded.cloudTemplates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.cloudTemplates));
-            } else {
-                loaded.cloudTemplates = loaded.cloudTemplates.filter(isPlainObject);
-            }
-            loaded.cloudTemplates.forEach(t => {
-                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                if (typeof t.url !== 'string') t.url = t.url != null ? String(t.url) : '';
-                if (!t.mode) t.mode = 'text';
-                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                else t.category = t.category.trim();
-            });
-
-
-            if (!Array.isArray(loaded.customLinks)) {
-                loaded.customLinks = JSON.parse(JSON.stringify(DEFAULT_CONFIG.customLinks));
-            } else {
-                loaded.customLinks = loaded.customLinks.filter(isPlainObject).slice(0, 3);
-                loaded.customLinks.forEach(l => {
-                    if (typeof l.name !== 'string') l.name = l.name != null ? String(l.name) : '';
-                    if (typeof l.url !== 'string') l.url = l.url != null ? String(l.url) : '';
-                });
-                while (loaded.customLinks.length < 3) {
-                    loaded.customLinks.push({ name: `自訂連結 ${loaded.customLinks.length + 1}`, url: "" });
-                }
-            }
-
-
-            if (!loaded.siteOrders || typeof loaded.siteOrders !== 'object' || Array.isArray(loaded.siteOrders)) loaded.siteOrders = {};
-            if (!loaded.siteFontSizes || typeof loaded.siteFontSizes !== 'object' || Array.isArray(loaded.siteFontSizes)) loaded.siteFontSizes = {};
-            if (!loaded.siteModalFontSizes || typeof loaded.siteModalFontSizes !== 'object' || Array.isArray(loaded.siteModalFontSizes)) loaded.siteModalFontSizes = {};
-            if (!loaded.siteInnerFontSizes || typeof loaded.siteInnerFontSizes !== 'object' || Array.isArray(loaded.siteInnerFontSizes)) loaded.siteInnerFontSizes = {};
-
-
-            return loaded;
+        /* 💥 核心防禦：主面板與所有子彈窗隱藏權重防禦 (坑 #4 與坑 #5) */
+        #ws-main-panel.ws-hidden,
+        .ws-modal-card.ws-hidden,
+        #ws-settings-modal.ws-hidden,
+        #ws-diff-modal.ws-hidden,
+        #ws-add-modal.ws-hidden,
+        #ws-note-zoom-modal.ws-hidden,
+        #ws-export-wizard-modal.ws-hidden,
+        #ws-import-wizard-modal.ws-hidden,
+        #ws-note-hover-preview.ws-hidden,
+        #ws-note-zoom-textarea.ws-hidden,
+        #ws-note-zoom-preview.ws-hidden,
+        #ws-btn-clear-search.ws-hidden {
+            display: none !important;
         }
 
+        /* 懸浮按鈕 */
+        #ws-float-btn {
+            position: fixed;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #1e293b, #0f172a);
+            color: #38bdf8;
+            border: 2px solid #38bdf8;
+            font-size: 22px;
+            cursor: pointer;
+            z-index: 999997;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        #ws-float-btn:hover {
+            transform: scale(1.08);
+            box-shadow: 0 6px 20px rgba(56, 189, 248, 0.4);
+        }
+        #ws-float-btn:active { transform: scale(0.95); }
 
-        // HF-03：局部 try-catch 包覆初始化讀取與校驗，防範損毀 Storage 阻斷腳本載入
-        let rawInitialConfig = null;
-        try {
-            rawInitialConfig = GM_getValue('gas_quick_insert_config', null);
-            config = sanitizeConfig(rawInitialConfig ? JSON.parse(JSON.stringify(rawInitialConfig)) : null);
-        } catch (storageInitErr) {
-            console.error('[GAS Quick Insert] 本機組態讀取或清洗異常，已安全回退預設組態:', storageInitErr);
-            rawInitialConfig = null;
-            config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+        /* Toast 訊息 */
+        #ws-toast-container {
+            position: fixed;
+            top: 24px;
+            right: 24px;
+            z-index: 1000010;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            pointer-events: none;
+        }
+        .ws-toast {
+            padding: 12px 20px;
+            border-radius: 8px;
+            color: #ffffff;
+            font-size: 14px;
+            font-weight: 500;
+            background: rgba(15, 23, 42, 0.95);
+            box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+            border-left: 4px solid #38bdf8;
+            transition: opacity 0.3s ease, transform 0.3s ease;
+            pointer-events: auto;
+        }
+        .ws-toast-error { border-left-color: #ef4444; }
+        .ws-toast-success { border-left-color: #10b981; }
+        .ws-toast-fade {
+            opacity: 0;
+            transform: translateY(-8px);
         }
 
-
-        // --- 寫前讀取定點合併持久化核心引擎 (FIX-01：跨分頁防競態覆寫) ---
-        function mutateAndPersistConfig(mutator) {
-            let latestRaw = null;
-            try {
-                latestRaw = GM_getValue('gas_quick_insert_config', null);
-            } catch (e) {
-                latestRaw = null;
-            }
-            const base = latestRaw ? JSON.parse(JSON.stringify(latestRaw)) : JSON.parse(JSON.stringify(config));
-            const latest = sanitizeConfig(base);
-            mutator(latest);
-            config = latest;
-            GM_setValue('gas_quick_insert_config', config);
+        /* 原位微氣泡通知 (In-Place Contextual Toast, 妥協案 20) */
+        .ws-inplace-toast {
+            position: fixed;
+            z-index: 1000020;
+            padding: 5px 10px;
+            border-radius: 6px;
+            background: rgba(15, 23, 42, 0.96);
+            color: #f8fafc;
+            border: 1px solid #38bdf8;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6), 0 0 8px rgba(56, 189, 248, 0.3);
+            font-size: 12px !important;
+            font-weight: 600;
+            white-space: nowrap;
+            pointer-events: none !important;
+            user-select: none !important;
+            animation: ws-inplace-float-up 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
-
-
-        function persistConfigPatch(patch) {
-            if (!patch || typeof patch !== 'object') return;
-            mutateAndPersistConfig((latest) => {
-                Object.keys(patch).forEach(k => {
-                    const val = patch[k];
-                    latest[k] = (val && typeof val === 'object') ? JSON.parse(JSON.stringify(val)) : val;
-                });
-            });
+        .ws-inplace-toast-error {
+            border-color: #ef4444 !important;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6), 0 0 8px rgba(239, 68, 68, 0.3) !important;
         }
-
-
-        function persistSiteDictPatch(dictKey, host, value, isDelete = false) {
-            mutateAndPersistConfig((latest) => {
-                if (!latest[dictKey] || typeof latest[dictKey] !== 'object' || Array.isArray(latest[dictKey])) {
-                    latest[dictKey] = {};
-                }
-                if (isDelete) {
-                    delete latest[dictKey][host];
-                } else {
-                    latest[dictKey][host] = (value && typeof value === 'object') ? JSON.parse(JSON.stringify(value)) : value;
-                }
-            });
-        }
-
-
-        // FIX-05：收斂單次升級遷移守衛 (僅補齊未定義欄位與未設定之雙旗艦站點，嚴禁無條件強制覆蓋既有偏好)
-        const v304SolidifyKey = 'gas_migrated_v304_solidify_sidebar';
-        if (!GM_getValue(v304SolidifyKey, false)) {
-            if (rawInitialConfig && typeof rawInitialConfig === 'object' && !Array.isArray(rawInitialConfig)) {
-                let needsPatch = false;
-                const rawSitePos = (rawInitialConfig.sitePositions && typeof rawInitialConfig.sitePositions === 'object') ? rawInitialConfig.sitePositions : {};
-                if (rawSitePos['aistudio.google.com'] === undefined) {
-                    config.sitePositions['aistudio.google.com'] = 'sidebar';
-                    needsPatch = true;
-                }
-                if (rawSitePos['www.perplexity.ai'] === undefined) {
-                    config.sitePositions['www.perplexity.ai'] = 'sidebar';
-                    needsPatch = true;
-                }
-                if ('perplexity.ai' in rawSitePos) {
-                    delete config.sitePositions['perplexity.ai'];
-                    needsPatch = true;
-                }
-                const fillCheckKeys = [
-                    'siteModalFontSize', 'showCategoryCount', 'showPrefix',
-                    'autoCollapseOnInsert', 'globalCollapseSync', 'enableSelectLoop',
-                    'collapseMode', 'dockSide', 'categoryLayoutMode'
-                ];
-                fillCheckKeys.forEach(k => {
-                    if (rawInitialConfig[k] === undefined) {
-                        needsPatch = true;
-                    }
-                });
-                if (needsPatch) {
-                    mutateAndPersistConfig((latest) => {
-                        if (!latest.sitePositions['aistudio.google.com']) latest.sitePositions['aistudio.google.com'] = 'sidebar';
-                        if (!latest.sitePositions['www.perplexity.ai']) latest.sitePositions['www.perplexity.ai'] = 'sidebar';
-                        delete latest.sitePositions['perplexity.ai'];
-                    });
-                }
-            }
-            GM_setValue(v304SolidifyKey, true);
-        }
-
-
-        // 解耦分站預設與使用者顯式選擇權 (雙旗艦預設 sidebar；新站預設 floating)
-        function getEffectivePosition() {
-            if (config.sitePositions && config.sitePositions[currentHost]) {
-                return config.sitePositions[currentHost];
-            }
-            // 雙旗艦站點智慧預設：AI Studio 與 Perplexity 預設常駐側欄
-            if (currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai')) {
-                return 'sidebar';
-            }
-            // 純懸浮新站智慧預設：ChatGPT、Xiaomi MiMo、Dola AI 預設自由懸浮
-            if (currentHost.includes('chatgpt.com') || currentHost.includes('mimo.mi.com') || currentHost.includes('dola.com')) {
-                return 'floating';
-            }
-            if (config.position && config.position !== 'footer') {
-                return config.position;
-            }
-            return config.position || 'footer';
-        }
-
-
-        // 判定當前是否處於有效自由懸浮態 (含降級懸浮)
-        function isEffectivelyFloating() {
-            return getEffectivePosition() === 'floating' || runtimeFallbackFloatingHost === currentHost;
-        }
-
-
-        // 執行階段狀態：當前分類過濾（預設 '全部'）
-        let currentSelectedCategory = '全部';
-
-
-        // 判定當前是否為收納態 (FIX-11：納入降級懸浮態)
-        function isCurrentCollapsed() {
-            if (!isEffectivelyFloating()) return false;
-            if (config.collapseMode === 'disabled') return false;
-            if (config.globalCollapseSync) {
-                return !!config.globalIsCollapsed;
-            }
-            return !!(config.siteCollapsed && config.siteCollapsed[currentHost]);
-        }
-
-
-        function setCurrentCollapsed(collapsed) {
-            if (config.globalCollapseSync) {
-                persistConfigPatch({ globalIsCollapsed: collapsed });
-            } else {
-                persistSiteDictPatch('siteCollapsed', currentHost, collapsed);
-            }
-            renderFloatingState();
-        }
-
-
-        // URL Hash 旗標自癒救援
-        if (window.location.hash.includes('#gas-reset-pos')) {
-            runtimeFallbackFloatingHost = null;
-            mutateAndPersistConfig((latest) => {
-                if (latest.siteFloatingPositions) delete latest.siteFloatingPositions[currentHost];
-                if (latest.siteCollapsed) delete latest.siteCollapsed[currentHost];
-                if (latest.siteCardWidths) delete latest.siteCardWidths[currentHost];
-                if (!latest.sitePositions) latest.sitePositions = {};
-                if (currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai')) {
-                    latest.sitePositions[currentHost] = 'sidebar';
-                } else {
-                    delete latest.sitePositions[currentHost];
-                }
-                latest.globalIsCollapsed = false;
-            });
-            mountRetryMap[currentHost] = 0;
-            try {
-                history.replaceState(null, "", window.location.pathname + window.location.search);
-            } catch (e) {}
-            setTimeout(() => {
-                alert('🎉 [快速字串插入工具] 已成功為此站點重置座標、寬度與位置！');
-            }, 300);
-        }
-
-
-        // 字型取得
-        function getSiteFontSize() {
-            if (config.siteFontSizes && config.siteFontSizes[currentHost]) {
-                return config.siteFontSizes[currentHost];
-            }
-            if (config.fontSize && typeof config.fontSize === 'number' && config.fontSize > 0) {
-                return config.fontSize;
-            }
-            return 17;
-        }
-
-
-        function getMiniBtnFontSize() {
-            if (config.siteMiniBtnFontSizes && config.siteMiniBtnFontSizes[currentHost]) {
-                const val = parseInt(config.siteMiniBtnFontSizes[currentHost]);
-                if (!isNaN(val) && val >= 9 && val <= 24) {
-                    return val;
-                }
-            }
-            if (config.miniBtnFontSize) {
-                const val = parseInt(config.miniBtnFontSize);
-                if (!isNaN(val) && val >= 9 && val <= 24) {
-                    return val;
-                }
-            }
-            return 11;
-        }
-
-
-        function getSiteModalFontSize() {
-            if (config.siteModalFontSizes && config.siteModalFontSizes[currentHost]) {
-                return config.siteModalFontSizes[currentHost];
-            }
-            if (config.siteModalFontSize && typeof config.siteModalFontSize === 'number' && config.siteModalFontSize > 0) {
-                return config.siteModalFontSize;
-            }
-            return 20;
-        }
-
-
-        function getSiteInnerFontSize() {
-            if (config.siteInnerFontSizes && config.siteInnerFontSizes[currentHost]) {
-                return config.siteInnerFontSizes[currentHost];
-            }
-            return 11;
-        }
-
-
-        // 排序校驗 (HF-03：過濾非純物件元素)
-        function ensureIdsAndOrdersOnConfig(targetConfig) {
-            let changed = false;
-            if (!Array.isArray(targetConfig.templates)) {
-                targetConfig.templates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.templates));
-                changed = true;
-            } else {
-                const filtered = targetConfig.templates.filter(isPlainObject);
-                if (filtered.length !== targetConfig.templates.length) {
-                    targetConfig.templates = filtered;
-                    changed = true;
-                }
-            }
-            targetConfig.templates.forEach(t => {
-                if (!t.id) {
-                    t.id = generateId();
-                    changed = true;
-                }
-            });
-
-
-            if (!targetConfig.siteOrders || typeof targetConfig.siteOrders !== 'object') {
-                targetConfig.siteOrders = {};
-                changed = true;
-            }
-
-
-            if (!targetConfig.siteOrders[currentHost] || !Array.isArray(targetConfig.siteOrders[currentHost])) {
-                targetConfig.siteOrders[currentHost] = targetConfig.templates.map(t => t.id);
-                changed = true;
-            } else {
-                const existingIds = new Set(targetConfig.templates.map(t => t.id));
-                let order = targetConfig.siteOrders[currentHost].filter(id => existingIds.has(id));
-
-
-                const orderSet = new Set(order);
-                targetConfig.templates.forEach(t => {
-                    if (!orderSet.has(t.id)) {
-                        order.push(t.id);
-                    }
-                });
-
-
-                if (JSON.stringify(order) !== JSON.stringify(targetConfig.siteOrders[currentHost])) {
-                    targetConfig.siteOrders[currentHost] = order;
-                    changed = true;
-                }
-            }
-
-
-            return changed;
-        }
-
-
-        function ensureIdsAndOrders(persistIfChanged = true) {
-            const changed = ensureIdsAndOrdersOnConfig(config);
-            if (changed && persistIfChanged) {
-                mutateAndPersistConfig((latest) => {
-                    ensureIdsAndOrdersOnConfig(latest);
-                });
-            }
-        }
-
-
-        ensureIdsAndOrders(true);
-
-
-        function getOrderedTemplates() {
-            const order = config.siteOrders[currentHost];
-            if (!order || !Array.isArray(order)) {
-                return config.templates;
-            }
-
-
-            const templateMap = new Map(config.templates.map(t => [t.id, t]));
-            const ordered = [];
-            order.forEach(id => {
-                if (templateMap.has(id)) {
-                    ordered.push(templateMap.get(id));
-                }
-            });
-
-
-            const orderedIds = new Set(ordered.map(t => t.id));
-            config.templates.forEach(t => {
-                if (!orderedIds.has(t.id)) {
-                    ordered.push(t);
-                }
-            });
-
-
-            return ordered;
-        }
-
-
-        // --- CSS 樣式注入 ---
-        const styleEl = document.createElement('style');
-        styleEl.textContent = `
-            /* --- 通用側邊外側懸掛定位容器 (PPLX / Kimi / DeepSeek / Z.AI) --- */
-            #gas-kimi-wrapper, .gas-dock-wrapper, #gas-pplx-footer-dock {
-                position: absolute !important;
-                right: 100% !important;
-                bottom: 0px !important;
-                margin-right: 12px !important;
-                width: 220px !important;
-                z-index: 1000 !important;
-                height: auto !important;
-                max-height: max-content !important;
-                display: block !important;
-                user-select: none !important;
-                box-sizing: border-box !important;
-            }
-
-            /* --- 側邊欄外側掛載容器 --- */
-            #gas-sidebar-dock-wrapper {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                flex-shrink: 0 !important;
-                margin-top: auto !important;
-                padding: 4px 8px 8px 8px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                z-index: 10 !important;
-                user-select: none !important;
-            }
-
-            /* --- 主卡片容器本體 --- */
-            #gas-template-injector {
-                --gas-mini-btn-fs: 11px;
-                --gas-max-card-w: 450px;
-                display: flex;
-                flex-direction: column;
-                gap: 6px !important;
-                padding: 8px 10px 10px 10px !important;
-                background: #202124;
-                border: 1px solid #5f6368;
-                border-radius: 8px;
-                box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-                z-index: 10;
-                box-sizing: border-box !important;
-                font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            }
-
-            #gas-template-injector.gas-floating-mode {
-                position: fixed !important;
-                z-index: 2147483640 !important;
-                width: calc(255px + (var(--gas-mini-btn-fs) - 11px) * 8);
-                min-width: 240px !important;
-                max-width: var(--gas-max-card-w) !important;
-                height: auto !important;
-                margin: 0 !important;
-                box-shadow: 0 8px 24px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.08) !important;
-                cursor: default;
-                user-select: none;
-                box-sizing: border-box !important;
-                resize: horizontal !important;
-                overflow: hidden !important;
-            }
-
-            /* 收納態隱藏卡片主體 */
-            #gas-template-injector.gas-collapsed {
-                display: none !important;
-            }
-
-            body:not([data-gas-platform="kimi"]):not([data-gas-platform="docked"]):not([data-gas-platform="sidebar-dock"]) #gas-template-injector:not(.gas-floating-mode):not(.sidebar-injector) {
-                margin: 6px 12px;
-                width: calc(100% - 24px);
-            }
-
-            /* 外側懸掛卡片強制充滿物理外殼 */
-            #gas-pplx-footer-dock #gas-template-injector,
-            #gas-kimi-wrapper #gas-template-injector:not(.gas-floating-mode),
-            .gas-dock-wrapper #gas-template-injector:not(.gas-floating-mode) {
-                width: 100% !important;
-                min-width: 205px !important;
-                max-width: 240px !important;
-                margin: 0 !important;
-                box-shadow: 0 4px 16px rgba(0,0,0,0.45) !important;
-                height: auto !important;
-                flex-shrink: 0 !important;
-                box-sizing: border-box !important;
-            }
-
-            #gas-sidebar-dock-wrapper #gas-template-injector:not(.gas-floating-mode) {
-                width: 100% !important;
-                margin: 0 !important;
-                box-shadow: 0 2px 8px rgba(0,0,0,0.35) !important;
-                height: auto !important;
-                flex-shrink: 0 !important;
-            }
-
-            /* --- 控制列 (高度收斂鎖定 28px) --- */
-            .gas-ui-row-top {
-                display: flex !important;
-                justify-content: space-between !important;
-                align-items: center !important;
-                width: 100%;
-                gap: 4px;
-                height: 28px !important;
-                flex-shrink: 0;
-            }
-            .gas-floating-mode .gas-ui-row-top {
-                cursor: grab;
-            }
-            .gas-floating-mode .gas-ui-row-top:active {
-                cursor: grabbing;
-            }
-            .gas-btn-gear, .gas-btn-collapse {
-                background: transparent;
-                border: none;
-                color: #9aa0a6;
-                font-size: 16px !important;
-                height: 24px !important;
-                width: 24px !important;
-                cursor: pointer;
-                padding: 0 !important;
-                border-radius: 4px;
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                flex-shrink: 0;
-                transition: background-color 0.2s, color 0.2s;
-            }
-            .gas-btn-gear:hover, .gas-btn-collapse:hover {
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-            }
-            .gas-font-size-select {
-                background: #1e1f20;
-                color: #9aa0a6;
-                border: 1px solid #5f6368;
-                border-radius: 4px;
-                padding: 2px 4px;
-                font-size: 11px !important;
-                outline: none;
-                cursor: pointer;
-                height: 24px !important;
-                box-sizing: border-box;
-            }
-            .gas-btn-insert {
-                background: #8ab4f8;
-                color: #202124;
-                border: none;
-                border-radius: 6px;
-                padding: 0 12px !important;
-                font-size: 12px !important;
-                font-weight: bold !important;
-                cursor: pointer;
-                height: 24px !important;
-                flex-shrink: 0;
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                transition: background-color 0.2s, box-shadow 0.2s;
-            }
-            .gas-btn-insert:hover {
-                background: #aecbfa;
-                box-shadow: 0 1px 4px rgba(0,0,0,0.4);
-            }
-
-            /* --- 軌道切換膠囊 (鎖定 28px 高度，嚴禁折行，文字水平置中) --- */
-            .gas-ui-row-mid {
-                display: flex;
-                gap: 6px;
-                width: 100%;
-                height: 28px !important;
-                flex-shrink: 0;
-            }
-            .gas-track-indicators {
-                display: flex;
-                gap: 6px;
-                width: 100%;
-            }
-            .gas-indicator-btn {
-                flex: 1;
-                background: #2d2f31;
-                border: 1px solid #5f6368;
-                color: #9aa0a6;
-                border-radius: 12px;
-                font-size: var(--gas-mini-btn-fs) !important;
-                font-weight: bold;
-                cursor: pointer;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                height: 28px !important;
-                padding: 0 8px !important;
-                white-space: nowrap !important;
-                box-sizing: border-box !important;
-                user-select: none;
-                transition: all 0.2s;
-            }
-            .gas-indicator-btn.active {
-                background: #1e291b; 
-                border-color: #34a853; 
-                color: #e3e3e3;
-                box-shadow: 0 0 4px rgba(52, 168, 83, 0.4);
-            }
-            .gas-led {
-                width: 6px;
-                height: 6px;
-                border-radius: 50%;
-                background: #5f6368; 
-                display: inline-block;
-                flex-shrink: 0;
-                transition: background-color 0.2s, box-shadow 0.2s;
-            }
-            .gas-indicator-btn.active .gas-led {
-                background: #34a853; 
-                box-shadow: 0 0 6px #34a853;
-            }
-
-            /* --- 分類膠囊容器 (雙排版模式支援) --- */
-            .gas-layout-wrap .gas-category-bar {
-                display: flex !important;
-                flex-wrap: wrap !important;
-                align-items: center !important;
-                gap: 5px 6px !important;
-                width: 100% !important;
-                height: auto !important;
-                min-height: 26px !important;
-                max-height: none !important;
-                overflow: visible !important;
-                box-sizing: border-box !important;
-                padding: 2px 0 4px 0 !important;
-                margin-bottom: 4px !important;
-            }
-
-            .gas-layout-scroll .gas-category-bar {
-                display: flex !important;
-                align-items: flex-start !important;
-                gap: 5px !important;
-                width: 100% !important;
-                height: 38px !important;
-                min-height: 38px !important;
-                max-height: 38px !important;
-                overflow-x: auto !important;
-                overflow-y: hidden !important;
-                white-space: nowrap !important;
-                box-sizing: border-box !important;
-                padding-top: 2px !important;
-                padding-bottom: 14px !important;
-                margin-bottom: 2px !important;
-                color-scheme: dark !important;
-                scrollbar-width: thin !important;
-                scrollbar-color: #5f6368 transparent !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar {
-                height: 4px !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar-track {
-                background: transparent !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar-thumb {
-                background: #5f6368 !important;
-                border-radius: 4px !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar-thumb:hover {
-                background: #8ab4f8 !important;
-            }
-
-            /* 分類膠囊按鈕：1:1 等比字級與彈性釋放高度 */
-            .gas-cat-btn {
-                background: #2d2f31;
-                border: 1px solid #5f6368;
-                color: #9aa0a6;
-                border-radius: 10px !important;
-                font-size: var(--gas-mini-btn-fs) !important;
-                padding: 2px 10px !important;
-                cursor: pointer;
-                outline: none;
-                flex-shrink: 0;
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                height: auto !important;
-                min-height: 26px !important;
-                max-width: 150px !important;
-                white-space: nowrap !important;
-                overflow: hidden !important;
-                text-overflow: ellipsis !important;
-                box-sizing: border-box !important;
-                transition: all 0.15s ease-in-out;
-            }
-            .gas-cat-btn:hover {
-                background: rgba(255,255,255,0.08);
-                color: #fff;
-            }
-            .gas-cat-btn.active {
-                background: #1a73e8 !important;
-                border-color: #8ab4f8 !important;
-                color: #fff !important;
-                font-weight: bold;
-            }
-            .gas-cat-btn.empty-cat {
-                opacity: 0.45;
-            }
-
-            /* 下拉選單列 */
-            .gas-ui-row-item {
-                display: flex !important;
-                width: 100% !important;
-                height: 30px !important;
-                min-height: 30px !important;
-                max-height: 30px !important;
-                flex-shrink: 0 !important;
-                box-sizing: border-box !important;
-            }
-            .gas-select {
-                background: #1e1f20;
-                color: #e3e3e3;
-                border: 1px solid #5f6368;
-                border-radius: 6px;
-                padding: 0 8px;
-                cursor: pointer;
-                outline: none;
-                width: 100%; 
-                height: 30px !important;
-                min-height: 30px !important;
-                max-height: 30px !important;
-                box-sizing: border-box;
-                transition: border-color 0.2s, font-size 0.1s;
-                appearance: none; 
-                padding-right: 22px;
-                background-image: url("data:image/svg+xml;utf8,<svg fill='%239aa0a6' height='20' viewBox='0 0 24 24' width='20' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>");
-                background-repeat: no-repeat;
-                background-position: right 4px center;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-            }
-            .gas-select:focus {
-                border-color: #8ab4f8;
-            }
-            .gas-select:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
-                border-color: #3c4043;
-            }
-
-            /* --- 懸浮小光球 (Floating Orb) --- */
-            #gas-floating-orb {
-                position: fixed !important;
-                z-index: 2147483640 !important;
-                width: 36px !important;
-                height: 36px !important;
-                border-radius: 50% !important;
-                background: #1e1f20 !important;
-                border: 1.5px solid #8ab4f8 !important;
-                box-shadow: 0 0 12px rgba(138, 180, 248, 0.6), 0 4px 10px rgba(0,0,0,0.5) !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                cursor: grab !important;
-                user-select: none !important;
-                transition: transform 0.15s, box-shadow 0.2s;
-            }
-            #gas-floating-orb:active {
-                cursor: grabbing !important;
-                transform: scale(0.92) !important;
-            }
-            #gas-floating-orb:hover {
-                box-shadow: 0 0 16px rgba(138, 180, 248, 0.9), 0 6px 14px rgba(0,0,0,0.6) !important;
-            }
-            .gas-orb-icon {
-                font-size: 16px;
-                pointer-events: none;
-            }
-
-            /* --- 側邊吸附把手 (Edge Dock) --- */
-            #gas-edge-dock {
-                position: fixed !important;
-                z-index: 2147483640 !important;
-                width: 14px !important;
-                height: 72px !important;
-                background: #1e1f20 !important;
-                border: 1.5px solid #8ab4f8 !important;
-                box-shadow: 0 0 10px rgba(138, 180, 248, 0.7), 0 2px 8px rgba(0,0,0,0.5) !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                cursor: grab !important;
-                user-select: none !important;
-                transition: width 0.2s, background-color 0.2s, box-shadow 0.2s;
-            }
-            #gas-edge-dock:hover {
-                width: 24px !important;
-                background: #2d2f31 !important;
-                box-shadow: 0 0 15px rgba(138, 180, 248, 0.95), 0 3px 10px rgba(0,0,0,0.6) !important;
-            }
-            #gas-edge-dock.dock-left {
-                left: 0 !important;
-                border-left: none !important;
-                border-radius: 0 8px 8px 0 !important;
-            }
-            #gas-edge-dock.dock-right {
-                right: 0 !important;
-                border-right: none !important;
-                border-radius: 8px 0 0 8px !important;
-            }
-            .gas-dock-handle {
-                font-size: 14px;
-                color: #8ab4f8;
-                font-weight: bold;
-                pointer-events: none;
-            }
-
-            /* 吐司通知與遮罩 */
-            #gas-toast-container {
-                position: fixed;
-                bottom: 24px;
-                right: 24px;
-                z-index: 2147483647;
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-                pointer-events: none;
-            }
-            .gas-toast {
-                padding: 10px 18px;
-                border-radius: 6px;
-                font-family: sans-serif;
-                font-size: 14px;
-                color: #fff;
-                box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+        @keyframes ws-inplace-float-up {
+            0% {
                 opacity: 0;
-                transition: opacity 0.3s, transform 0.3s;
-                transform: translateY(20px);
-                pointer-events: auto;
-            }
-            #gas-modal-overlay, #gas-backup-wizard-overlay, #gas-batch-overlay {
-                position: fixed;
-                top: 0;
-                left: 0;
-                width: 100vw;
-                height: 100vh;
-                background: rgba(0, 0, 0, 0.7);
-                z-index: 2147483645;
-                display: flex;
-                justify-content: center;
-                align-items: center;
-                font-family: sans-serif;
-            }
-            #gas-batch-overlay {
-                z-index: 2147483646 !important;
-            }
-            
-            #gas-modal {
-                --gas-modal-fs: 20px;
-                --gas-modal-inner-fs: 11px;
-                font-size: var(--gas-modal-fs) !important;
-                background: #202124;
-                color: #e8eaed;
-                border: 1px solid #5f6368;
-                border-radius: 8px;
-                width: 780px;
-                max-width: 95%;
-                display: flex;
-                flex-direction: column;
-                box-shadow: 0 12px 24px rgba(0,0,0,0.5);
-                overflow: hidden;
-            }
-            .gas-modal-header {
-                padding: 14px 16px;
-                border-bottom: 1px solid #5f6368;
-                font-size: calc(var(--gas-modal-fs) * 1.05) !important;
-                font-weight: bold;
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                background: #1e1f20;
-            }
-            .gas-close-x {
-                background: none;
-                border: none;
-                color: #9aa0a6;
-                font-size: 22px;
-                cursor: pointer;
-                padding: 0;
-                line-height: 1;
-            }
-            .gas-close-x:hover { color: #fff; }
-
-            .gas-modal-two-col-body {
-                display: flex;
-                height: 480px; 
-                overflow: hidden;
-            }
-            .gas-modal-sidebar-tabs {
-                width: max-content;
-                min-width: 155px;
-                max-width: 210px;
-                border-right: 1px solid #5f6368;
-                display: flex;
-                flex-direction: column;
-                gap: 4px;
-                padding: 10px 0;
-                background: #1e1f20;
-                flex-shrink: 0;
-            }
-            .gas-side-tab {
-                background: transparent;
-                border: none;
-                color: #9aa0a6;
-                text-align: left;
-                padding: 12px 16px;
-                font-size: var(--gas-modal-fs) !important;
-                cursor: pointer;
-                border-left: 3px solid transparent;
-                transition: all 0.2s;
-                font-weight: bold;
-                outline: none;
-                white-space: nowrap;
-            }
-            .gas-side-tab:hover {
-                background: rgba(255, 255, 255, 0.04);
-                color: #fff;
-            }
-            .gas-side-tab.active {
-                color: #8ab4f8;
-                background: rgba(138, 180, 248, 0.08);
-                border-left-color: #8ab4f8;
-            }
-            .gas-modal-content-pane {
-                flex: 1;
-                padding: 16px;
-                overflow-y: auto; 
-                background: #202124;
-                box-sizing: border-box;
-                font-size: var(--gas-modal-fs) !important;
-                display: flex;
-                flex-direction: column;
-            }
-            
-            #gas-modal input, #gas-modal select, #gas-modal textarea, #gas-modal button, #gas-modal span, #gas-modal div, #gas-modal p {
-                font-size: inherit;
-            }
-
-            .gas-sort-num-input {
-                width: 45px;
-                text-align: center;
-                background: #1e1f20;
-                border: 1px solid #5f6368;
-                color: #fff;
-                border-radius: 4px;
-                padding: 2px;
-                font-size: calc(var(--gas-modal-fs) * 0.85) !important;
-                outline: none;
-            }
-            .gas-sort-num-input:focus { border-color: #8ab4f8; }
-
-            .gas-pane-site {
-                display: flex;
-                flex-direction: column;
-                height: 100%;
-                box-sizing: border-box;
-            }
-            
-            #gas-modal-list-local,
-            #gas-modal-list-cloud,
-            .gas-site-list-container {
-                font-size: var(--gas-modal-inner-fs, 11px) !important;
-                flex: 1 !important; 
-                overflow-y: auto;
-                border: 1px solid #5f6368;
-                border-radius: 4px;
-                padding: 6px;
-                margin-bottom: 12px;
-            }
-            #gas-modal-list-local *,
-            #gas-modal-list-cloud *,
-            .gas-site-list-container * {
-                font-size: inherit !important;
-            }
-
-            /* 按鈕盒模型標準化 */
-            .gas-btn-action-green {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 12px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: #1e8e3e !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-action-green:hover { background: #34a853 !important; }
-
-            .gas-btn-action-outline {
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 12px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: transparent !important;
-                color: #9aa0a6 !important;
-                border: 1px solid #5f6368 !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                transition: background-color 0.2s, color 0.2s, border-color 0.2s !important;
-            }
-            .gas-btn-action-outline:hover {
-                background: rgba(255, 255, 255, 0.08) !important;
-                color: #ffffff !important;
-                border-color: #9aa0a6 !important;
-            }
-
-            .gas-btn-action-primary {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 14px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: #8ab4f8 !important;
-                color: #202124 !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-action-primary:hover { background: #aecbfa !important; }
-
-            .gas-btn-copy-json {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 10px !important;
-                font-size: 13px !important;
-                background: #1a73e8 !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                font-weight: bold !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-copy-json:hover { background: #4285f4 !important; }
-
-            .gas-btn-download-json {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 10px !important;
-                font-size: 13px !important;
-                background: #5c6bc0 !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                font-weight: bold !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-download-json:hover { background: #7986cb !important; }
-
-            .gas-btn-action-amber {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 12px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: #ea8600 !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-action-amber:hover { background: #fb8c00 !important; }
-
-            .gas-sync-btn-group {
-                display: flex !important;
-                gap: 8px !important;
-                width: 100% !important;
-                box-sizing: border-box !important;
-            }
-            .gas-sync-btn-group > button { flex: 1 !important; }
-
-            /* --- Tab 5 佈局 --- */
-            .gas-export-top-grid {
-                display: grid !important;
-                grid-template-columns: 1fr 1fr !important;
-                gap: 12px !important;
-                width: 100% !important;
-                box-sizing: border-box !important;
-                margin-bottom: 12px !important;
-            }
-            .gas-sync-card, .gas-export-card {
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                padding: 12px !important;
-                border-radius: 6px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                justify-content: space-between !important;
-                box-sizing: border-box !important;
-            }
-            .gas-card-header {
-                font-weight: bold !important;
-                margin-bottom: 8px !important;
-                font-size: 14px !important;
-                color: #8ab4f8 !important;
-                display: flex !important;
-                justify-content: space-between !important;
-                align-items: center !important;
-            }
-            .gas-floating-link-btn {
-                color: #8ab4f8 !important;
-                font-size: 12px !important;
-                text-decoration: none !important;
-                cursor: pointer !important;
-                font-weight: normal !important;
-                padding: 2px 6px !important;
-                border-radius: 4px !important;
-                background: rgba(138, 180, 248, 0.08) !important;
-                border: 1px solid rgba(138, 180, 248, 0.3) !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                gap: 2px !important;
-                white-space: nowrap !important;
-                transition: all 0.2s !important;
-            }
-            .gas-floating-link-btn:hover {
-                background: rgba(138, 180, 248, 0.2) !important;
-                color: #aecbfa !important;
-            }
-            .gas-floating-link-btn.disabled {
-                opacity: 0.35 !important;
-                pointer-events: none !important;
-                border-color: #5f6368 !important;
-                color: #9aa0a6 !important;
-            }
-
-            #gas-json-sync-input {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                background: #1e1f20 !important;
-                border: 1px solid #5f6368 !important;
-                color: #fff !important;
-                padding: 6px 8px !important;
-                border-radius: 4px !important;
-                font-size: 13px !important;
-                margin-bottom: 8px !important;
-                outline: none !important;
-            }
-            #gas-json-sync-input:focus { border-color: #8ab4f8 !important; }
-
-            .gas-export-stacked-btns {
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 8px !important;
-                width: 100% !important;
-                box-sizing: border-box !important;
-                justify-content: center !important;
-            }
-
-            /* 常用雲端連結手風琴卡片 */
-            .gas-custom-links-card {
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                padding: 12px !important;
-                border-radius: 6px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 8px !important;
-                box-sizing: border-box !important;
-                margin-bottom: 12px !important;
-            }
-            .gas-accordion-toggle-btn {
-                background: transparent !important;
-                border: 1px solid #5f6368 !important;
-                color: #aecbfa !important;
-                padding: 2px 8px !important;
-                border-radius: 4px !important;
-                font-size: 12px !important;
-                cursor: pointer !important;
-            }
-            .gas-custom-link-slot {
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 4px !important;
-                background: #1e1f20 !important;
-                border: 1px solid rgba(255, 255, 255, 0.08) !important;
-                border-radius: 6px !important;
-                padding: 6px 8px !important;
-            }
-            .gas-slot-header-row {
-                display: flex !important;
-                justify-content: space-between !important;
-                align-items: center !important;
-                gap: 8px !important;
-                width: 100% !important;
-            }
-            .gas-link-name-input {
-                flex: 1 !important;
-                background: transparent !important;
-                border: none !important;
-                border-bottom: 1px solid #5f6368 !important;
-                color: #fff !important;
-                padding: 2px 4px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                outline: none !important;
-            }
-            .gas-link-name-input:focus { border-bottom-color: #8ab4f8 !important; }
-            .gas-slot-url-row {
-                width: 100% !important;
-                padding-top: 4px !important;
-            }
-            .gas-link-url-input {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                color: #e8eaed !important;
-                padding: 4px 8px !important;
-                border-radius: 4px !important;
-                font-size: 12px !important;
-                outline: none !important;
-            }
-            .gas-link-url-input:focus { border-color: #8ab4f8 !important; }
-
-            /* 完整遷移卡片 */
-            .gas-wizard-card {
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                padding: 12px !important;
-                border-radius: 6px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 8px !important;
-                box-sizing: border-box !important;
-            }
-
-            /* 備份精靈與批次精靈彈窗 */
-            #gas-backup-wizard-modal, #gas-batch-modal {
-                background: #202124;
-                color: #e8eaed;
-                border: 1px solid #5f6368;
-                border-radius: 8px;
-                width: 480px;
-                max-width: 95%;
-                display: flex;
-                flex-direction: column;
-                box-shadow: 0 16px 32px rgba(0,0,0,0.6);
-            }
-            .gas-wizard-body, .gas-batch-body {
-                padding: 16px;
-                display: flex;
-                flex-direction: column;
-                gap: 12px;
-                font-size: 13px;
-            }
-            .gas-wizard-tip {
-                color: #9aa0a6;
-                font-size: 12px;
-                margin: 0;
-                line-height: 1.4;
-            }
-            .gas-checkbox-row {
-                display: flex;
-                align-items: center;
-                gap: 8px;
-                cursor: pointer;
-            }
-            .gas-checkbox-row input[type="checkbox"] {
-                cursor: pointer;
-                width: 15px;
-                height: 15px;
-            }
-            .gas-wizard-footer, .gas-batch-footer {
-                padding: 12px 16px;
-                border-top: 1px solid #5f6368;
-                display: flex;
-                gap: 10px;
-                justify-content: flex-end;
-                background: #1e1f20;
-            }
-
-            /* 核心防護：嚴禁全域隱藏 #gas-template-injector，僅針對側欄掛載態生效 */
-            [data-state="collapsed"] .sidebar-injector, 
-            [data-state="closed"] .sidebar-injector, 
-            .collapsed .sidebar-injector, 
-            [data-sidebar-collapsible="icon"] .sidebar-injector { 
-                display: none !important; 
-            }
-
-            .sidebar-injector {
-                flex-shrink: 0 !important;
-                margin: 6px auto !important; 
-                width: calc(100% - 16px) !important;
-                box-sizing: border-box !important;
-            }
-        `;
-        nativeAppend.call(document.head || document.documentElement, styleEl);
-
-
-        // --- 吐司訊息系統 (Toast) ---
-        function showToast(message, type = 'success') {
-            if (!document.body) return;
-            let toastContainer = document.getElementById('gas-toast-container');
-            if (!toastContainer) {
-                toastContainer = document.createElement('div');
-                toastContainer.id = 'gas-toast-container';
-                nativeAppend.call(document.body, toastContainer);
-            }
-            const toast = document.createElement('div');
-            toast.className = 'gas-toast';
-            toast.style.background = type === 'success' ? '#1e8e3e' : '#d93025';
-            toast.textContent = message;
-
-
-            nativeAppend.call(toastContainer, toast);
-            toast.offsetHeight; 
-            toast.style.opacity = '1';
-            toast.style.transform = 'translateY(0)';
-
-
-            setTimeout(() => {
-                toast.style.opacity = '0';
-                toast.style.transform = 'translateY(-20px)';
-                setTimeout(() => { safeRemove(toast); }, 300);
-            }, 2500);
-        }
-
-
-        // --- 定位目標輸入框 (跨平台 + V3.0.5 四大新站與 MiniMax 屬性強化) ---
-        function getTargetInput() {
-            const host = window.location.hostname;
-
-
-            // ChatGPT 平台 (FEAT-01)
-            if (host.includes('chatgpt.com')) {
-                let el = document.querySelector('div.ProseMirror[contenteditable="true"]');
-                if (!el) el = document.querySelector('#prompt-textarea');
-                if (!el) el = Array.from(document.querySelectorAll('div[contenteditable="true"], textarea')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // MiniMax Agent & Code 平台 (FEAT-02 + FIX-02：放寬網域至 minimax.io 並強制要求 [contenteditable="true"])
-            if (host.includes('minimax.io')) {
-                let el = document.querySelector('div[data-testid="message-textarea"].tiptap.ProseMirror[contenteditable="true"]');
-                if (!el) el = document.querySelector('div[data-testid="message-textarea"][contenteditable="true"]');
-                if (!el) el = Array.from(document.querySelectorAll('.tiptap.ProseMirror[contenteditable="true"]')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Xiaomi MiMo 平台 (FEAT-03)
-            if (host.includes('mimo.mi.com')) {
-                let el = document.querySelector('div.relative.rounded-2xl textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Dola AI 平台 (FEAT-04)
-            if (host.includes('dola.com')) {
-                let el = document.querySelector('div.tiptap.ProseMirror[contenteditable="true"]');
-                if (!el) el = Array.from(document.querySelectorAll('.ProseMirror[contenteditable="true"], div[contenteditable="true"]')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Z.AI 平台
-            if (host.includes('chat.z.ai')) {
-                let el = document.querySelector('textarea[placeholder*="输入消息"]');
-                if (!el) el = document.querySelector('textarea[placeholder*="輸入消息"]');
-                if (!el) el = document.querySelector('.chat-input textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // Perplexity 平台定位器
-            if (host.includes('perplexity.ai')) {
-                let el = document.querySelector('#ask-input') || document.querySelector('div[data-lexical-editor="true"]');
-                if (!el) el = Array.from(document.querySelectorAll('textarea, div[contenteditable="true"]')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Kimi 平台
-            if (host.includes('kimi.ai') || host.includes('moonshot.cn') || host.includes('kimi.com')) {
-                let el = document.querySelector('div.chat-input-editor[contenteditable="true"]');
-                if (!el) el = document.querySelector('.chat-editor [contenteditable="true"]');
-                if (!el) el = document.querySelector('.chat-editor textarea');
-                if (!el) el = document.querySelector('textarea[class*="chat-input"]');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // 智譜 BigModel 平台
-            if (host.includes('bigmodel.cn')) {
-                let el = document.querySelector('textarea.el-textarea__inner');
-                if (!el) el = document.querySelector('textarea[placeholder*="向我发指令"]');
-                if (!el) el = document.querySelector('.search-box-input textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // 通義千問 Qwen 平台
-            if (host.includes('chat.qwen.ai')) {
-                let el = document.querySelector('textarea.message-input-textarea');
-                if (!el) el = document.querySelector('textarea[placeholder*="Qwen"]');
-                if (!el) el = document.querySelector('.message-input-wrapper textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // DeepSeek 平台
-            if (host.includes('chat.deepseek.com')) {
-                let el = document.querySelector('textarea[placeholder*="DeepSeek"]');
-                if (!el) el = document.querySelector('textarea[class*="ds-scroll-area"]');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // AI Studio
-            if (host.includes('aistudio.google.com')) {
-                let ta = document.querySelector('textarea.cdk-textarea-autosize');
-                if (!ta) ta = document.querySelector('textarea[formcontrolname="promptText"]');
-                if (!ta) ta = document.querySelector('textarea[aria-label="Enter a prompt"]');
-                if (!ta) ta = document.querySelector('ms-prompt-box textarea');
-                if (!ta) ta = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return ta;
-            }
-
-
-            // Mistral / HuggingFace 通用探測
-            let ta = document.querySelector('textarea[placeholder*="Type a message"]') || document.querySelector('textarea[placeholder*="Ask"]');
-            if (!ta) ta = document.querySelector('textarea[placeholder*="message"]');
-            if (!ta) ta = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-            return ta;
-        }
-
-
-        // --- 智慧 URL 轉譯器 ---
-        function getGoogleSheetsCsvUrl(url) {
-            if (!url) return '';
-            const idMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-            if (idMatch && idMatch[1]) {
-                const spreadsheetId = idMatch[1];
-                const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
-                const gid = (gidMatch && gidMatch[1]) ? gidMatch[1] : '0';
-                return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
-            }
-            return url;
-        }
-
-
-        function getGoogleDriveRawUrl(url) {
-            if (!url) return '';
-            const fileIdMatch = url.match(/\/file\/d\/([a-zA-Z0-9-_]+)/);
-            if (fileIdMatch && fileIdMatch[1]) {
-                return `https://drive.google.com/uc?export=download&id=${fileIdMatch[1]}`;
-            }
-            return url;
-        }
-
-
-        function getGoogleDocRawUrl(url) {
-            if (!url) return '';
-            const docMatch = url.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
-            if (docMatch && docMatch[1]) {
-                return `https://docs.google.com/document/d/${docMatch[1]}/export?format=txt`;
-            }
-            return url;
-        }
-
-
-        function isHtmlResponse(text) {
-            if (!text) return false;
-            const lower = text.toLowerCase();
-            return lower.includes('<!doctype html>') || lower.includes('<html') || lower.includes('id="login-form"') || lower.includes('accounts.google.com');
-        }
-
-
-        function sanitizeJsonString(text) {
-            if (!text) return '';
-            return text
-                .trimEnd()
-                .replace(/^\uFEFF/, '')
-                .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
-                .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'")
-                .replace(/\u2014/g, '--')
-                .replace(/\u00a0/g, ' ');
-        }
-
-
-        function ensureUrlContextEnabled() {
-            let btn = document.querySelector('button[role="switch"][aria-label="Browse the url context"]');
-            if (!btn) {
-                const h3s = Array.from(document.querySelectorAll('h3'));
-                const urlContextH3 = h3s.find(el => el.textContent.trim() === 'URL context');
-                if (urlContextH3) {
-                    const parent = urlContextH3.closest('.settings-tool') || urlContextH3.parentElement;
-                    if (parent) {
-                        btn = parent.querySelector('button[role="switch"]');
-                    }
-                }
-            }
-
-
-            if (btn) {
-                const isChecked = btn.getAttribute('aria-checked') === 'true' || btn.classList.contains('mdc-switch--selected');
-                if (!isChecked) {
-                    btn.click();
-                    showToast('已自動開啟右側 URL context 工具！', 'success');
-                }
+                transform: translateY(6px) scale(0.92);
+            }
+            15% {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+            75% {
+                opacity: 1;
+                transform: translateY(-4px) scale(1);
+            }
+            100% {
+                opacity: 0;
+                transform: translateY(-12px) scale(0.96);
             }
         }
 
+        /* 智能視口防溢出懸浮預覽氣泡 */
+        #ws-note-hover-preview {
+            position: fixed;
+            z-index: 1000030;
+            max-width: 460px;
+            min-width: 260px;
+            max-height: 280px;
+            background: rgba(15, 23, 42, 0.97);
+            border: 1px solid #0284c7;
+            border-radius: 8px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75), 0 0 12px rgba(2, 132, 199, 0.35);
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            pointer-events: none !important;
+            user-select: none !important;
+            backdrop-filter: blur(4px);
+            transition: opacity 0.15s ease;
+        }
+        .ws-preview-header {
+            font-size: 12px;
+            font-weight: 700;
+            color: #38bdf8;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 4px;
+            display: flex;
+            justify-content: space-between;
+        }
+        .ws-preview-body {
+            font-size: 12px;
+            color: #e2e8f0;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-y: hidden;
+            max-height: 200px;
+        }
+        .ws-preview-footer {
+            font-size: 11px;
+            color: #94a3b8;
+            border-top: 1px dashed #334155;
+            padding-top: 4px;
+            text-align: right;
+        }
 
-        // --- 跨框架字串寫入器 (FIX-02/04/08 + HF-05 選區置換後驗兼容) ---
-        function writeToTargetInput(textToInsert) {
-            const target = getTargetInput();
-            if (!target) {
-                showToast('找不到輸入框，請確認對話區塊存在。', 'error');
-                return false;
+        /* 背景遮罩 */
+        #ws-modal-overlay {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(4px);
+            z-index: 999998;
+        }
+        #ws-modal-overlay.ws-hidden { display: none !important; }
+
+        /* 戰情室主面板 */
+        #ws-main-panel {
+            position: fixed;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            height: 88vh;
+            background: #0f172a;
+            color: #e2e8f0;
+            border-radius: 16px;
+            border: 1px solid #334155;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8);
+            z-index: 999999;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+
+        /* 工具列 */
+        .ws-panel-header {
+            padding: 12px 20px;
+            background: #1e293b;
+            border-bottom: 1px solid #334155;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .ws-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .ws-title {
+            font-size: 18px;
+            font-weight: 700;
+            color: #f8fafc;
+            letter-spacing: 0.5px;
+        }
+        .ws-last-update {
+            font-size: 12px;
+            color: #94a3b8;
+        }
+        .ws-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .ws-select, .ws-btn {
+            background: #334155;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            cursor: pointer;
+            outline: none;
+            transition: all 0.2s ease;
+        }
+        .ws-select:hover, .ws-btn:hover {
+            background: #475569;
+            border-color: #64748b;
+        }
+        .ws-select:disabled, .ws-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .ws-btn-primary {
+            background: #0284c7;
+            border-color: #0369a1;
+            font-weight: 600;
+        }
+        .ws-btn-primary:hover { background: #0369a1; }
+        .ws-btn-danger {
+            background: #dc2626;
+            border-color: #b91c1c;
+            font-weight: 600;
+        }
+        .ws-btn-danger:hover { background: #b91c1c; }
+        .ws-btn-edit-active {
+            background: #eab308;
+            border-color: #ca8a04;
+            color: #0f172a;
+            font-weight: 700;
+        }
+        .ws-close-btn {
+            font-size: 24px;
+            background: none;
+            border: none;
+            color: #94a3b8;
+            cursor: pointer;
+            padding: 0 4px;
+            line-height: 1;
+        }
+        .ws-close-btn:hover { color: #f8fafc; }
+
+        /* 全庫更新按鈕 Loading 狀態 */
+        .ws-btn-loading {
+            animation: ws-btn-pulse 1.5s infinite ease-in-out !important;
+            opacity: 0.85 !important;
+            cursor: wait !important;
+            pointer-events: none !important;
+        }
+
+        @keyframes ws-btn-pulse {
+            0% {
+                background-color: #0284c7;
+                border-color: #0369a1;
+                box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.7);
             }
-
-
-            const tagName = (target.tagName || '').toUpperCase();
-            const isTextField = tagName === 'TEXTAREA' || tagName === 'INPUT';
-            const isEditable = target.isContentEditable === true || (typeof target.getAttribute === 'function' && target.getAttribute('contenteditable') === 'true');
-
-
-            if (!isTextField && !isEditable) {
-                showToast('目標元素不可寫入，已取消插入。', 'error');
-                return false;
+            50% {
+                background-color: #0ea5e9;
+                border-color: #38bdf8;
+                box-shadow: 0 0 10px 3px rgba(14, 165, 233, 0.5);
             }
-
-
-            target.focus();
-
-
-            if (isEditable) {
-                const beforeText = target.textContent || '';
-                const beforeLen = beforeText.length;
-
-
-                // HF-05：檢驗 target 內是否存在非折疊選取置換範圍
-                const selCheck = typeof window.getSelection === 'function' ? window.getSelection() : null;
-                const hasReplacingSelection = !!(
-                    selCheck &&
-                    selCheck.rangeCount > 0 &&
-                    !selCheck.isCollapsed &&
-                    target.contains(selCheck.getRangeAt(0).commonAncestorContainer)
-                );
-                const isWriteSucceeded = () => {
-                    const curText = target.textContent || '';
-                    return hasReplacingSelection ? (curText !== beforeText) : (curText.length > beforeLen);
-                };
-
-
-                // FIX-04：Lexical 前置攔截 + 後驗，未生效時降級至通用三防線
-                const isLexical = (typeof target.getAttribute === 'function' && target.getAttribute('data-lexical-editor') === 'true') || target.id === 'ask-input';
-                if (isLexical) {
-                    let lexicalOk = false;
-                    try {
-                        const dt = new DataTransfer();
-                        dt.setData('text/plain', textToInsert);
-                        target.dispatchEvent(new ClipboardEvent('paste', {
-                            bubbles: true,
-                            cancelable: true,
-                            clipboardData: dt
-                        }));
-                        if (isWriteSucceeded()) {
-                            lexicalOk = true;
-                        }
-                    } catch (err) {
-                        lexicalOk = false;
-                    }
-                    if (lexicalOk) {
-                        return true;
-                    }
-                    console.warn('[GAS Quick Insert] Lexical paste 事件後文字狀態未變化，自動降級至通用三防線...');
-                }
-
-
-                // 通用第一防線：execCommand('insertText')
-                let execSuccess = false;
-                try {
-                    execSuccess = document.execCommand('insertText', false, textToInsert);
-                } catch (err) {
-                    execSuccess = false;
-                }
-
-
-                let inserted = execSuccess && isWriteSucceeded();
-
-
-                // 通用第二防線：DataTransfer 合成剪貼簿 paste 事件
-                if (!inserted) {
-                    try {
-                        const dt = new DataTransfer();
-                        dt.setData('text/plain', textToInsert);
-                        const pasteEvent = new ClipboardEvent('paste', {
-                            bubbles: true,
-                            cancelable: true,
-                            clipboardData: dt
-                        });
-                        target.dispatchEvent(pasteEvent);
-                        inserted = isWriteSucceeded();
-                    } catch (e) {
-                        inserted = false;
-                    }
-                }
-
-
-                // 通用第三防線：Selection / Range 物理節點插入 (FIX-08：強制校驗 Range 歸屬 target 內部)
-                if (!inserted) {
-                    const sel = window.getSelection();
-                    let range = null;
-                    if (sel && sel.rangeCount > 0) {
-                        const candidate = sel.getRangeAt(0);
-                        if (candidate && target.contains(candidate.commonAncestorContainer)) {
-                            range = candidate;
-                        }
-                    }
-                    if (!range) {
-                        range = document.createRange();
-                        range.selectNodeContents(target);
-                        range.collapse(false);
-                    }
-                    range.deleteContents();
-                    const textNode = document.createTextNode(textToInsert);
-                    range.insertNode(textNode);
-                    range.setStartAfter(textNode);
-                    range.setEndAfter(textNode);
-                    if (sel) {
-                        sel.removeAllRanges();
-                        sel.addRange(range);
-                    }
-                }
-
-
-                // 事件收尾與合成 input 派發
-                target.dispatchEvent(new Event('input', { bubbles: true }));
-                target.focus();
-                return true;
-            } else {
-                const originalValue = target.value || '';
-                const start = (typeof target.selectionStart === 'number') ? target.selectionStart : originalValue.length;
-                const end = (typeof target.selectionEnd === 'number') ? target.selectionEnd : originalValue.length;
-                const newValue = originalValue.substring(0, start) + textToInsert + originalValue.substring(end);
-
-
-                // React 16+ / Vue / Svelte 原型鏈原生 Setter 調用
-                const proto = tagName === 'INPUT' ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
-                const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-                if (nativeSetter) {
-                    nativeSetter.call(target, newValue);
-                } else {
-                    target.value = newValue;
-                }
-
-
-                try {
-                    target.selectionStart = target.selectionEnd = start + textToInsert.length;
-                } catch (e) {}
-
-
-                // 連續派發合成事件保證狀態同調
-                target.dispatchEvent(new Event('input', { bubbles: true }));
-                target.dispatchEvent(new Event('change', { bubbles: true }));
-                target.dispatchEvent(new Event('keyup', { bubbles: true }));
-
-
-                target.focus();
-                return true;
+            100% {
+                background-color: #0284c7;
+                border-color: #0369a1;
+                box-shadow: 0 0 0 0 rgba(2, 132, 199, 0);
             }
         }
 
+        /* 視角切換器按鈕群 */
+        .ws-view-switch-group {
+            display: inline-flex;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 2px;
+            gap: 2px;
+        }
+        .ws-btn-switch {
+            background: transparent;
+            border: none;
+            color: #94a3b8;
+            padding: 4px 10px;
+            font-size: 12px !important;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            white-space: nowrap;
+        }
+        .ws-btn-switch:hover {
+            color: #f8fafc;
+            background: rgba(51, 65, 85, 0.5);
+        }
+        .ws-btn-switch.active {
+            background: #0284c7;
+            color: #ffffff;
+            font-weight: 600;
+        }
 
-        // --- 一鍵插入總分配器 (FIX-02：外層例外保護，嚴禁靜默中斷) ---
-        async function performInsert() {
+        /* 頂部即時搜尋框 */
+        .ws-search-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+        }
+        #ws-search-input {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            color: #f8fafc;
+            padding: 4px 22px 4px 8px;
+            width: 135px;
+            font-size: 12px !important;
+            outline: none;
+            transition: all 0.2s ease;
+        }
+        #ws-search-input:focus {
+            border-color: #38bdf8;
+            width: 175px;
+            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+        }
+        #ws-btn-clear-search {
+            position: absolute;
+            right: 6px;
+            background: none;
+            border: none;
+            color: #64748b;
+            cursor: pointer;
+            font-size: 13px;
+            padding: 0;
+            line-height: 1;
+        }
+        #ws-btn-clear-search:hover { color: #f8fafc; }
+
+        /* 批量操作懸浮工具列 (v2.2.7.3: 負下外距 -1px 咬合消除表頭穿透微隙) */
+        .ws-batch-bar {
+            background: #1e293b;
+            border: 1px solid #0284c7;
+            border-radius: 8px;
+            padding: 6px 14px;
+            margin: 8px 20px -1px 20px !important;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 13px;
+            color: #f8fafc;
+            box-shadow: 0 4px 12px rgba(2, 132, 199, 0.2);
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .ws-batch-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .ws-batch-divider { color: #475569; margin: 0 4px; }
+        
+        .ws-btn-filter-today {
+            color: #f59e0b !important;
+            border-color: #78350f !important;
+            background: rgba(120, 53, 15, 0.25) !important;
+        }
+        .ws-btn-filter-today:hover {
+            background: rgba(245, 158, 11, 0.3) !important;
+            color: #fbbf24 !important;
+            border-color: #f59e0b !important;
+        }
+
+        .ws-btn-filter-near {
+            color: #facc15 !important;
+            border-color: #713f12 !important;
+            background: rgba(113, 63, 18, 0.25) !important;
+        }
+        .ws-btn-filter-near:hover {
+            background: rgba(250, 204, 21, 0.3) !important;
+            color: #fef08a !important;
+            border-color: #facc15 !important;
+        }
+
+        .ws-btn-filter-passed {
+            color: #94a3b8 !important;
+            border-color: #334155 !important;
+            background: rgba(51, 65, 85, 0.3) !important;
+        }
+        .ws-btn-filter-passed:hover {
+            background: rgba(71, 85, 105, 0.5) !important;
+            color: #f8fafc !important;
+            border-color: #64748b !important;
+        }
+
+        .ws-btn-filter-buy {
+            color: #4ade80 !important;
+            border-color: #14532d !important;
+            background: rgba(20, 83, 45, 0.25) !important;
+        }
+        .ws-btn-filter-buy:hover {
+            background: rgba(74, 222, 128, 0.3) !important;
+            color: #86efac !important;
+            border-color: #4ade80 !important;
+        }
+
+        .ws-select-mini {
+            min-height: 2.2em;
+            height: auto !important;
+            padding: 0.2em 0.5em !important;
+            box-sizing: border-box;
+            font-size: 12px;
+        }
+
+        /* 表格區與排序表頭 (v2.2.7+: 修復滾動遮罩破版) */
+        .ws-table-container {
+            flex: 1;
+            overflow-y: auto;
+            padding: 0 20px 10px 20px !important; /* 頂部內邊距歸零，消除透穿縫隙 */
+            background: #0f172a;
+            position: relative;
+        }
+        .ws-table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 13px;
+        }
+        .ws-table th {
+            background: #1e293b !important; /* 實色深灰背景，禁止透明透光 */
+            color: #94a3b8;
+            font-weight: 600;
+            padding: 10px 8px;
+            position: sticky !important;
+            top: 0 !important;              /* 精確錨定於容器最頂部 */
+            z-index: 20 !important;        /* 高於所有滾動列內容 */
+            border-bottom: 2px solid #334155;
+            white-space: nowrap;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4); /* 產生輕微立體遮擋陰影 */
+        }
+        .ws-sortable-th {
+            cursor: pointer;
+            user-select: none;
+            transition: color 0.15s ease;
+        }
+        .ws-sortable-th:hover {
+            color: #38bdf8 !important;
+        }
+        .ws-sort-indicator {
+            font-size: 10px;
+            margin-left: 3px;
+            color: #38bdf8;
+        }
+
+        .ws-table td {
+            padding: 6px 8px;
+            border-bottom: 1px solid #1e293b;
+            color: #cbd5e1;
+            vertical-align: middle;
+        }
+        .ws-table tr:hover td {
+            background: rgba(51, 65, 85, 0.45);
+        }
+
+        /* 標的連結 */
+        .ws-stock-link {
+            color: #38bdf8;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .ws-stock-link:hover { text-decoration: underline; }
+
+        /* 漲跌與殖利率動態顏色 */
+        .ws-price-up { color: #ef4444 !important; font-weight: 600; }
+        .ws-price-down { color: #22c55e !important; font-weight: 600; }
+        .ws-price-flat { color: #94a3b8 !important; }
+
+        .ws-yield-high { color: var(--ws-yield-high-color) !important; font-weight: 700; }
+        .ws-yield-mid  { color: var(--ws-yield-mid-color) !important; font-weight: 600; }
+        .ws-yield-norm { color: var(--ws-yield-norm-color) !important; }
+        .ws-yield-zero { color: var(--ws-yield-zero-color) !important; }
+
+        .ws-yield-past {
+            opacity: 0.65 !important;
+            font-style: normal;
+            letter-spacing: -0.2px;
+        }
+
+        /* 輸入框 */
+        .ws-input {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            color: #f8fafc;
+            padding: 5px 6px;
+            width: 5.5em;
+            font-size: 13px;
+            text-align: right;
+            outline: none;
+            box-sizing: border-box;
+        }
+        .ws-input:focus {
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+        }
+        .ws-input-exdate {
+            width: 8.8em !important;
+            min-width: 115px;
+            text-align: center;
+        }
+        .ws-note-cell-wrap {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .ws-note-input {
+            flex: 1;
+            min-width: 140px;
+            text-align: left;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+        }
+        .ws-note-zoom-btn {
+            background: #334155;
+            border: 1px solid #475569;
+            color: #94a3b8;
+            border-radius: 4px;
+            padding: 4px 6px;
+            font-size: 11px;
+            cursor: pointer;
+        }
+        .ws-note-zoom-btn:hover {
+            background: #0284c7;
+            color: #ffffff;
+        }
+        .ws-group-item-select {
+            background: #1e293b;
+            color: #cbd5e1;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 4px 6px;
+            font-size: 12px;
+            outline: none;
+            max-width: 110px;
+        }
+
+        /* 警示徽章 */
+        .ws-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 8px;
+            border-radius: 9999px;
+            font-size: 12px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .ws-badge-buy { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.3); }
+        .ws-badge-near { background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.3); }
+        .ws-badge-wait { background: rgba(148, 163, 184, 0.15); color: #94a3b8; }
+
+        /* 排序操作按鈕 */
+        .ws-order-btn-group {
+            display: flex;
+            gap: 2px;
+        }
+        .ws-btn-mini {
+            background: #334155;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 11px;
+            cursor: pointer;
+        }
+        .ws-btn-mini:hover:not(:disabled) { background: #0284c7; }
+        .ws-btn-mini:disabled {
+            opacity: 0.25;
+            cursor: not-allowed;
+        }
+
+        /* 彈窗卡片通用 */
+        .ws-modal-card {
+            position: absolute;
+            background: #1e293b;
+            border: 1px solid #475569;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.6);
+            z-index: 1000001;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            padding: 16px;
+        }
+        .ws-modal-title {
+            font-weight: 700;
+            font-size: 14px;
+            color: #f8fafc;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .ws-custom-input {
+            width: 100%;
+            box-sizing: border-box;
+            background: #0f172a;
+            border: 1px solid #334155;
+            color: #f8fafc;
+            padding: 8px;
+            border-radius: 6px;
+            font-size: 13px;
+            outline: none;
+            resize: vertical;
+        }
+        .ws-custom-input:focus { border-color: #38bdf8; }
+
+        #ws-add-modal {
+            top: 55px;
+            right: 180px;
+            width: 360px;
+        }
+
+        /* 現代化頁籤式設定面板 */
+        #ws-settings-modal {
+            position: fixed;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: 640px;
+            height: 480px;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            z-index: 1000008;
+            overflow: hidden;
+        }
+        .ws-settings-header {
+            padding: 12px 16px;
+            background: #1e293b;
+            border-bottom: 1px solid #334155;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .ws-settings-body {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+        .ws-settings-sidebar {
+            width: 140px;
+            background: #0f172a;
+            border-right: 1px solid #334155;
+            display: flex;
+            flex-direction: column;
+            padding: 8px 0;
+        }
+        .ws-settings-tab-btn {
+            padding: 10px 16px;
+            text-align: left;
+            background: none;
+            border: none;
+            color: #94a3b8;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 500;
+            transition: all 0.2s;
+        }
+        .ws-settings-tab-btn:hover { background: #1e293b; color: #f8fafc; }
+        .ws-settings-tab-btn.active {
+            background: #1e293b;
+            color: #38bdf8;
+            border-left: 3px solid #38bdf8;
+            font-weight: 700;
+        }
+        .ws-settings-content {
+            flex: 1;
+            padding: 16px 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .ws-settings-section { display: none; }
+        .ws-settings-section.active { display: flex; flex-direction: column; gap: 12px; }
+
+        .ws-theme-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+            color: #cbd5e1;
+        }
+        .ws-theme-controls {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .ws-color-picker-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 2px 4px;
+        }
+        .ws-color-input {
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            appearance: none;
+            width: 22px;
+            height: 22px;
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 0;
+        }
+        .ws-color-input::-webkit-color-swatch-wrapper { padding: 0; }
+        .ws-color-input::-webkit-color-swatch {
+            border: 1px solid #475569;
+            border-radius: 4px;
+        }
+        .ws-hex-input {
+            width: 60px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            color: #f8fafc;
+            border-radius: 4px;
+            padding: 2px 4px;
+            font-size: 11px;
+            text-align: center;
+            font-family: monospace;
+        }
+        .ws-threshold-input {
+            width: 48px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            color: #f8fafc;
+            border-radius: 4px;
+            padding: 2px 4px;
+            font-size: 12px;
+            text-align: right;
+        }
+
+        .ws-font-stepper {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 2px 8px;
+        }
+        .ws-font-stepper button {
+            background: none;
+            border: none;
+            color: #38bdf8;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 14px;
+            padding: 2px 6px;
+        }
+        .ws-font-stepper button:hover {
+            color: #ffffff;
+        }
+
+        .ws-sort-item-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 4px 8px;
+        }
+        .ws-group-item-check {
+            cursor: pointer;
+            transform: scale(1.1);
+        }
+        .ws-sort-number-input {
+            width: 38px !important;
+            background: #1e293b;
+            border: 1px solid #475569;
+            border-radius: 4px;
+            color: #f8fafc;
+            text-align: center;
+            font-weight: 700;
+            padding: 3px 0;
+            font-size: 13px;
+            outline: none;
+        }
+        .ws-sort-number-input:focus {
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+        }
+        .ws-sort-group-name {
+            flex: 1;
+            font-size: 13px;
+            color: #f8fafc;
+            font-weight: 500;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .ws-btn-del-group {
+            background: none;
+            border: none;
+            color: #ef4444;
+            cursor: pointer;
+            font-size: 14px;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+        .ws-btn-del-group:hover {
+            background: rgba(239, 68, 68, 0.2);
+        }
+
+        /* Diff 彈窗 */
+        .ws-diff-modal {
+            position: fixed;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: 580px;
+            max-height: 85vh;
+            z-index: 1000005;
+            box-shadow: 0 25px 50px rgba(0,0,0,0.85);
+        }
+        .ws-diff-top-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 4px;
+            background: #1e293b;
+            border-radius: 6px;
+            margin: 4px 0 8px 0;
+        }
+        .ws-diff-list-container {
+            max-height: 380px;
+            overflow-y: auto;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 8px;
+            background: #0f172a;
+            font-size: 13px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .ws-diff-item {
+            padding: 6px 10px;
+            border-radius: 4px;
+            background: #1e293b;
+            border: 1px solid #334155;
+        }
+        .ws-diff-item-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+        }
+        .ws-diff-group-check {
+            margin-top: 3px;
+            cursor: pointer;
+            transform: scale(1.15);
+        }
+        .ws-diff-item-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .ws-diff-item-title {
+            font-weight: 600;
+            color: #38bdf8;
+        }
+        .ws-diff-tag-new { color: #4ade80; font-weight: 600; }
+        .ws-diff-tag-del { color: #f87171; font-weight: 600; }
+        .ws-diff-tag-same { color: #94a3b8; }
+        .ws-diff-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+        /* 策略筆記全景自適應視窗 */
+        .ws-note-zoom-modal {
+            position: fixed;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: min(1100px, 94vw) !important;
+            max-width: 1200px;
+            min-width: 380px;
+            height: auto;
+            max-height: 86vh;
+            z-index: 1000006;
+            box-shadow: 0 25px 60px rgba(0,0,0,0.9);
+            border: 1px solid #0284c7;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 16px 20px;
+        }
+        .ws-note-zoom-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 8px;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .ws-note-zoom-tools {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .ws-note-zoom-hint {
+            font-size: 11px;
+            color: #94a3b8;
+        }
+        #ws-note-zoom-textarea {
+            flex: 1;
+            min-height: 480px;
+            resize: vertical;
+            line-height: 1.6;
+            padding: 12px;
+            background: #090d16;
+            border: 1px solid #334155;
+            color: #f8fafc;
+            border-radius: 6px;
+            box-sizing: border-box;
+            outline: none;
+            font-family: inherit;
+        }
+        #ws-note-zoom-textarea:focus {
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+        }
+
+        /* 筆記 Markdown 雙模預覽展示區與擴充語法 (v2.2.7+: 研報級排版擴充) */
+        #ws-note-zoom-preview {
+            flex: 1;
+            min-height: 480px;
+            max-height: 60vh;
+            overflow-y: auto;
+            padding: 14px 18px;
+            background: #090d16;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            line-height: 1.7;
+            color: #f8fafc;
+            box-sizing: border-box;
+            word-break: break-word;
+        }
+        .ws-md-h4 {
+            font-weight: 700;
+            color: #38bdf8;
+            margin: 8px 0 4px 0;
+            font-size: 1.15em;
+        }
+        .ws-md-bold {
+            color: #fbbf24;
+            font-weight: 700;
+        }
+        .ws-md-li {
+            padding-left: 12px;
+            color: #e2e8f0;
+            margin: 2px 0;
+        }
+        .ws-md-code {
+            background: rgba(56, 189, 248, 0.15);
+            color: #38bdf8;
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.9em;
+            margin: 0 2px;
+        }
+        .ws-md-hr {
+            border: 0;
+            border-top: 1px dashed #334155;
+            margin: 10px 0;
+        }
+
+        /* Markdown 階梯決策表格 (v2.2.7+) */
+        .ws-md-table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            margin: 10px 0;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            background: #0b1120;
+        }
+        .ws-md-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.92em;
+            color: #cbd5e1;
+            text-align: left;
+        }
+        .ws-md-table th {
+            background: #1e293b !important;
+            color: #38bdf8 !important;
+            font-weight: 700;
+            padding: 8px 10px;
+            border-bottom: 2px solid #334155;
+            white-space: nowrap;
+        }
+        .ws-md-table td {
+            padding: 8px 10px;
+            border-bottom: 1px solid #1e293b;
+            line-height: 1.5;
+            vertical-align: top;
+        }
+        .ws-md-table tr:nth-child(even) td {
+            background: rgba(30, 41, 59, 0.35);
+        }
+        .ws-md-table tr:hover td {
+            background: rgba(56, 189, 248, 0.08);
+        }
+
+        /* 區塊引言 / 機構審查放行重點框 (v2.2.7+) */
+        .ws-md-quote {
+            border-left: 3px solid #38bdf8;
+            background: rgba(15, 23, 42, 0.7);
+            padding: 6px 12px;
+            margin: 6px 0;
+            border-radius: 0 6px 6px 0;
+            color: #cbd5e1;
+            font-size: 0.95em;
+            line-height: 1.55;
+        }
+
+        /* 情境壓力測試 / 數學估值公式卡片 (v2.2.7+) */
+        .ws-md-math-block {
+            background: #0f172a;
+            border: 1px solid #1e293b;
+            border-left: 3px solid #fbbf24;
+            border-radius: 4px;
+            padding: 8px 12px;
+            margin: 6px 0;
+            font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+            font-size: 0.9em;
+            color: #f1f5f9;
+            overflow-x: auto;
+            line-height: 1.6;
+        }
+
+        .ws-note-zoom-footer {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            padding-top: 4px;
+        }
+    `);
+
+
+    /* ==========================================================================
+       3. 核心安全管線、原位微氣泡與工具函式
+       ========================================================================== */
+    function escapeHtml(str) {
+        if (str == null) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+
+    function parseNumeric(str) {
+        if (str == null) return 0;
+        const cleaned = String(str).replace(/[,，]/g, '').replace(/[+,%]/g, '').trim();
+        const val = parseFloat(cleaned);
+        return isNaN(val) ? 0 : val;
+    }
+
+
+    function parseLocalDate(dateStr) {
+        if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+        const [year, month, day] = dateStr.split('-').map(Number);
+        const d = new Date(year, month - 1, day);
+        d.setHours(0, 0, 0, 0);
+        return d;
+    }
+
+
+    function getTodayISO() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+
+    function applyFontSizes(base, note) {
+        document.documentElement.style.setProperty('--ws-font-size-base', `${base}px`);
+        document.documentElement.style.setProperty('--ws-font-size-note', `${note}px`);
+    }
+
+
+    function applyYieldTheme(db) {
+        const root = document.documentElement;
+        root.style.setProperty('--ws-yield-high-color', db.yieldColorHigh || '#f43f5e');
+        root.style.setProperty('--ws-yield-mid-color', db.yieldColorMid || '#fbbf24');
+        root.style.setProperty('--ws-yield-norm-color', db.yieldColorNorm || '#38bdf8');
+        root.style.setProperty('--ws-yield-zero-color', db.yieldColorZero || '#64748b');
+    }
+
+
+    function sanitizeConfig(db) {
+        if (!db) db = { ...DEFAULT_DB };
+        if (!db.customGroups || !Array.isArray(db.customGroups)) db.customGroups = [...DEFAULT_DB.customGroups];
+        if (!db.customGroupStocks || typeof db.customGroupStocks !== 'object') db.customGroupStocks = {};
+        db.customGroups.forEach(g => {
+            if (!Array.isArray(db.customGroupStocks[g])) db.customGroupStocks[g] = [];
+        });
+        if (!db.groups || typeof db.groups !== 'object') db.groups = {};
+        if (!db.stocks || typeof db.stocks !== 'object') db.stocks = {};
+        db.fontSizeBase = db.fontSizeBase || 13;
+        db.fontSizeNote = db.fontSizeNote || 14;
+        db.defaultViewMode = db.defaultViewMode || 'target';
+        db.hotkeyToggle = db.hotkeyToggle || '!w';
+        db.autoOpenNoteOnSingleAdd = !!db.autoOpenNoteOnSingleAdd;
+
+
+        if (db.yieldThresholdHigh == null) db.yieldThresholdHigh = 7.0;
+        if (db.yieldThresholdMid == null) db.yieldThresholdMid = 5.0;
+        if (!db.yieldColorHigh) db.yieldColorHigh = '#f43f5e';
+        if (!db.yieldColorMid) db.yieldColorMid = '#fbbf24';
+        if (!db.yieldColorNorm) db.yieldColorNorm = '#38bdf8';
+        if (!db.yieldColorZero) db.yieldColorZero = '#64748b';
+        if (db.yieldPastBrackets == null) db.yieldPastBrackets = true;
+        if (db.yieldPastDimming == null) db.yieldPastDimming = true;
+
+
+        Object.keys(db.stocks).forEach(code => {
+            const s = db.stocks[code];
+            if (!s.volume) s.volume = '-';
+            if (!s.pe) s.pe = '-';
+            if (!s.groups) s.groups = [];
+            if (s.targetPre == null) s.targetPre = 0;
+            if (s.targetPost == null) s.targetPost = 0;
+            if (s.note == null) s.note = '';
+            if (s.exDate == null) s.exDate = '';
+            if (s.dividendCash == null) s.dividendCash = 0;
+            if (s.dividendStock == null) s.dividendStock = 0;
+        });
+        return db;
+    }
+
+
+    function getDB() {
+        let db = GM_getValue(DB_KEY, null);
+        if (!db) {
+            const v130Db = GM_getValue('ws_sniper_database_v130', null);
+            const oldDb = GM_getValue('ws_sniper_database', null);
+            db = v130Db || oldDb || DEFAULT_DB;
+        }
+        return sanitizeConfig(db);
+    }
+
+
+    function saveDB(db) {
+        GM_setValue(DB_KEY, sanitizeConfig(db));
+    }
+
+
+    function getExCache() {
+        return GM_getValue(EX_CACHE_KEY, {});
+    }
+
+
+    function saveExCache(cache) {
+        GM_setValue(EX_CACHE_KEY, cache);
+    }
+
+
+    function saveViewState(group, status, viewMode) {
+        GM_setValue(VIEW_STATE_KEY, { group, status, viewMode });
+    }
+
+
+    function loadViewState() {
+        return GM_getValue(VIEW_STATE_KEY, { group: 'ALL', status: 'ALL', viewMode: 'target' });
+    }
+
+
+    // AHK 語法熱鍵解析器
+    function parseAhkHotkey(hotkeyStr) {
+        if (!hotkeyStr || typeof hotkeyStr !== 'string') return null;
+        let s = hotkeyStr.trim();
+        let ctrl = false;
+        let alt = false;
+        let shift = false;
+
+
+        if (s.includes('^')) ctrl = true;
+        if (s.includes('!')) alt = true;
+        if (s.includes('+')) shift = true;
+
+
+        let cleanKey = s.replace(/[\^!+]/g, '').trim().toLowerCase();
+        if (!cleanKey) return null;
+
+
+        return { ctrl, alt, shift, key: cleanKey };
+    }
+
+
+    // 全域右上角 Toast
+    function wsShowToast(msg, isError = false) {
+        let container = document.getElementById('ws-toast-container');
+        if (!container) {
+            container = document.createElement('div');
+            container.id = 'ws-toast-container';
+            document.body.appendChild(container);
+        }
+        const toast = document.createElement('div');
+        toast.className = `ws-toast ${isError ? 'ws-toast-error' : 'ws-toast-success'}`;
+        toast.innerText = msg;
+        container.appendChild(toast);
+        setTimeout(() => {
+            toast.classList.add('ws-toast-fade');
+            setTimeout(() => toast.remove(), 400);
+        }, 3000);
+    }
+
+
+    // 原位微氣泡通知 (In-Place Contextual Toast，防溢出 Clamp 演算法)
+    function wsShowInPlaceToast(targetOrEvent, message, isError = false) {
+        let posX = 0;
+        let posY = 0;
+
+
+        if (targetOrEvent && typeof targetOrEvent.clientX === 'number' && typeof targetOrEvent.clientY === 'number') {
+            posX = targetOrEvent.clientX;
+            posY = targetOrEvent.clientY - 10;
+        } else if (targetOrEvent && typeof targetOrEvent.getBoundingClientRect === 'function') {
+            const rect = targetOrEvent.getBoundingClientRect();
+            posX = rect.left + (rect.width / 2);
+            posY = rect.top - 8;
+        } else {
+            wsShowToast(message, isError);
+            return;
+        }
+
+
+        const badge = document.createElement('div');
+        badge.className = `ws-inplace-toast ${isError ? 'ws-inplace-toast-error' : ''}`;
+        badge.innerText = message;
+        document.body.appendChild(badge);
+
+
+        const badgeWidth = badge.offsetWidth || 120;
+        const badgeHeight = badge.offsetHeight || 28;
+
+
+        const finalLeft = Math.max(10, Math.min(window.innerWidth - badgeWidth - 10, posX - (badgeWidth / 2)));
+        const finalTop = Math.max(10, Math.min(window.innerHeight - badgeHeight - 10, posY - badgeHeight));
+
+
+        badge.style.left = `${finalLeft}px`;
+        badge.style.top = `${finalTop}px`;
+
+
+        setTimeout(() => {
+            badge.remove();
+        }, 1800);
+    }
+
+
+    // 雙軌通知包裝協議
+    function wsFeedback(anchorOrEvent, message, isError = false) {
+        wsShowInPlaceToast(anchorOrEvent, message, isError);
+        wsShowToast(message, isError);
+    }
+
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+
+    function createInitialStock(code, name = '', groupName = '') {
+        return {
+            code,
+            name: name || code,
+            price: 0,
+            change: 0,
+            changePercent: 0,
+            volume: '-',
+            pe: '-',
+            groups: groupName ? [groupName] : [],
+            customGroup: '',
+            targetPre: 0,
+            targetPost: 0,
+            note: '',
+            exDate: '',
+            dividendCash: 0,
+            dividendStock: 0,
+            exType: 'cash',
+            updatedAt: ''
+        };
+    }
+
+
+    /* ==========================================================================
+       4. 網路退避防護與股利解析引擎
+       ========================================================================== */
+    async function fetchWithRetry(url, options = {}, retries = 2) {
+        for (let i = 0; i <= retries; i++) {
             try {
-                const isLocal = config.activeTrack === 'local';
-
-
-                if (isLocal) {
-                    const select = document.getElementById('gas-select-local');
-                    if (!select) return;
-                    const id = select.value;
-                    if (!id) {
-                        showToast('目前分類無符合短語！', 'error');
-                        return;
-                    }
-                    const tmpl = config.templates.find(t => t.id === id);
-                    if (!tmpl) {
-                        showToast('無效的範本選擇！', 'error');
-                        return;
-                    }
-                    if (writeToTargetInput(tmpl.content)) {
-                        showToast(`已插入本機短語："${tmpl.title}"`);
-                        if (config.autoCollapseOnInsert && isEffectivelyFloating()) {
-                            setCurrentCollapsed(true);
-                        }
-                    }
-                } else {
-                    const select = document.getElementById('gas-select-cloud');
-                    if (!select) return;
-                    const idx = parseInt(select.value);
-                    if (isNaN(idx) || idx < 0 || idx >= config.cloudTemplates.length) {
-                        showToast('目前分類無符合雲端範本！', 'error');
-                        return;
-                    }
-                    const tmpl = config.cloudTemplates[idx];
-
-
-                    if (tmpl.mode === 'url_context') {
-                        if (writeToTargetInput(tmpl.url)) {
-                            showToast(`已插入雲端網址："${tmpl.title}"`);
-                            ensureUrlContextEnabled();
-                            if (config.autoCollapseOnInsert && isEffectivelyFloating()) {
-                                setCurrentCollapsed(true);
-                            }
-                        }
-                    } else {
-                        showToast('正在從雲端抓取文字...', 'success');
-                        try {
-                            const rawUrl = tmpl.url.includes('/document/d/') ? getGoogleDocRawUrl(tmpl.url) : getGoogleDriveRawUrl(tmpl.url);
-                            const text = await fetchCloudData(rawUrl);
-                            if (isHtmlResponse(text)) {
-                                showToast('此字串於雲端非共享狀態，請至雲端確認檔案狀態。', 'error');
-                                alert('⚠️ 下載失敗！\n此字串於雲端非共享狀態，請至雲端確認檔案共享狀態。');
-                                return;
-                            }
-                            if (text) {
-                                if (writeToTargetInput(text)) {
-                                    showToast(`已下載並插入長篇："${tmpl.title}"`);
-                                    if (config.autoCollapseOnInsert && isEffectivelyFloating()) {
-                                        setCurrentCollapsed(true);
-                                    }
-                                }
-                            } else {
-                                throw new Error('未獲取到任何純文字內容。');
-                            }
-                        } catch (err) {
-                            console.error(err);
-                            showToast('雲端下載失敗，請檢查網路或共享權限。', 'error');
-                        }
-                    }
+                const res = await fetch(url, options);
+                if (res.status === 429) {
+                    const delay = 1000 * Math.pow(2, i);
+                    console.warn(`[WS] 遭遇 429 限制，等待 ${delay}ms 後重試...`);
+                    await sleep(delay);
+                    continue;
                 }
+                return res;
             } catch (err) {
-                console.error('[GAS Quick Insert] 插入執行異常:', err);
-                showToast('寫入輸入框時發生異常，請確認目標輸入框狀態。', 'error');
+                if (i === retries) throw err;
+                await sleep(1000);
             }
+        }
+        return null;
+    }
+
+
+    async function fetchSingleStockQuote(code) {
+        try {
+            const res = await fetchWithRetry(`https://www.cmoney.tw/forum/stock/${code}`);
+            if (!res || !res.ok) return null;
+            const html = await res.text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+
+
+            const name = doc.querySelector('.stockData__name')?.innerText.trim() || code;
+            const price = parseNumeric(doc.querySelector('.stockData__price')?.innerText);
+            const quotePrice = parseNumeric(doc.querySelector('.stockData__quotePrice')?.innerText);
+            const quotePercent = parseNumeric(doc.querySelector('.stockData__quote')?.innerText);
+            const volume = doc.querySelector('.stockData__vol')?.innerText.trim() || '-';
+
+
+            return { name, price, change: quotePrice, changePercent: quotePercent, volume };
+        } catch (e) {
+            console.warn(`[WS] 獨立抓取 ${code} 失敗:`, e);
+            return null;
+        }
+    }
+
+
+    async function fetchDividendDetails(code) {
+        const cache = getExCache();
+        const now = Date.now();
+        const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+
+
+        if (cache[code] && (now - cache[code].cachedAt < SEVEN_DAYS) && cache[code].dividendCash !== undefined) {
+            return cache[code];
         }
 
 
-        // --- 指針捕捉拖曳引擎與邊界約束 (5px 動靜分離防誤觸 + HF-05 clickKiller 超時保險) ---
-        function clampContainerToViewport(x, y, w, h) {
-            const minX = 10;
-            const maxX = Math.max(10, window.innerWidth - w - 10);
-            const minY = 10;
-            const maxY = Math.max(10, window.innerHeight - h - 10);
-            return {
-                x: Math.max(minX, Math.min(x, maxX)),
-                y: Math.max(minY, Math.min(y, maxY))
+        try {
+            const res = await fetchWithRetry(`https://www.cmoney.tw/forum/stock/${code}?s=dividend`);
+            if (!res || !res.ok) return cache[code] || { exDate: '', dividendCash: 0, dividendStock: 0 };
+            const html = await res.text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+
+
+            const firstRow = doc.querySelector('.dividend__wrapper--table tbody tr, .stockPanel__view table tbody tr');
+            let foundDate = '';
+            let foundCash = 0;
+            let foundStock = 0;
+
+
+            if (firstRow) {
+                const cells = Array.from(firstRow.querySelectorAll('td')).map(td => td.innerText.trim());
+                if (cells.length >= 3) {
+                    foundCash = parseNumeric(cells[1]);
+
+
+                    const dateMatch = cells[2].match(/\d{4}[\/\-]\d{2}[\/\-]\d{2}/);
+                    if (dateMatch) {
+                        foundDate = dateMatch[0].replace(/\//g, '-');
+                    }
+
+
+                    const isETF = code.startsWith('00');
+                    if (!isETF && cells.length >= 10) {
+                        foundStock = parseNumeric(cells[6]);
+                    }
+                }
+            }
+
+
+            const resultObj = {
+                exDate: foundDate,
+                dividendCash: Number(foundCash.toFixed(3)),
+                dividendStock: Number(foundStock.toFixed(3)),
+                cachedAt: now
             };
+
+
+            cache[code] = resultObj;
+            saveExCache(cache);
+            return resultObj;
+        } catch (e) {
+            console.warn(`[WS] 抓取 ${code} 股利明細失敗:`, e);
+            return cache[code] || { exDate: '', dividendCash: 0, dividendStock: 0 };
+        }
+    }
+
+
+    async function runAllBackgroundQuoteUpdate() {
+        if (isScraping) return;
+        const db = getDB();
+        const codes = Object.keys(db.stocks);
+        if (codes.length === 0) {
+            wsShowToast('⚠️ 資料庫目前無標的，請先新增或比對匯入自選清單', true);
+            return;
         }
 
 
-        function makeDraggable(element, handle, onDragEnd) {
-            let isTracking = false;
-            let isDragging = false;
-            let startX = 0;
-            let startY = 0;
-            let origX = 0;
-            let origY = 0;
+        isScraping = true;
+        const fetchBtn = document.getElementById('ws-fetch-btn');
+        const updateText = document.getElementById('ws-last-update-text');
+        const origLastUpdate = db.lastUpdateDate;
 
 
-            handle.addEventListener('pointerdown', (e) => {
-                if (e.target.tagName === 'BUTTON' || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') {
-                    return;
-                }
-                isTracking = true;
-                isDragging = false;
-                startX = e.clientX;
-                startY = e.clientY;
-
-
-                const rect = element.getBoundingClientRect();
-                origX = rect.left;
-                origY = rect.top;
-
-
-                handle.setPointerCapture(e.pointerId);
-            });
-
-
-            handle.addEventListener('pointermove', (e) => {
-                if (!isTracking) return;
-                const dx = e.clientX - startX;
-                const dy = e.clientY - startY;
-
-
-                if (!isDragging && Math.hypot(dx, dy) > 5) {
-                    isDragging = true;
-                }
-
-
-                if (isDragging) {
-                    const rect = element.getBoundingClientRect();
-                    const clamped = clampContainerToViewport(origX + dx, origY + dy, rect.width, rect.height);
-                    element.style.left = `${clamped.x}px`;
-                    element.style.top = `${clamped.y}px`;
-                    element.style.right = 'auto';
-                    element.style.bottom = 'auto';
-                }
-            });
-
-
-            const endHandler = (e) => {
-                if (!isTracking) return;
-                try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
-                isTracking = false;
-
-
-                if (isDragging) {
-                    isDragging = false;
-                    const clickKiller = (clickEvent) => {
-                        clickEvent.stopImmediatePropagation();
-                        clickEvent.preventDefault();
-                    };
-                    window.addEventListener('click', clickKiller, { capture: true, once: true });
-                    setTimeout(() => {
-                        window.removeEventListener('click', clickKiller, { capture: true });
-                    }, 100);
-
-
-                    const rect = element.getBoundingClientRect();
-                    if (typeof onDragEnd === 'function') {
-                        onDragEnd(rect.left, rect.top);
-                    }
-                }
-            };
-
-
-            handle.addEventListener('pointerup', endHandler);
-            handle.addEventListener('pointercancel', endHandler);
+        if (fetchBtn) {
+            fetchBtn.classList.add('ws-btn-loading');
+            fetchBtn.innerText = '⏳ 更新中...';
+            fetchBtn.disabled = true;
         }
 
 
-        // 局部更新單站懸浮子座標 (card / orb / dock) 防同站覆蓋
-        function persistFloatingSubPos(subKey, coords) {
-            mutateAndPersistConfig((latest) => {
-                if (!latest.siteFloatingPositions || typeof latest.siteFloatingPositions !== 'object') {
-                    latest.siteFloatingPositions = {};
+        try {
+            let updatedCount = 0;
+            for (let i = 0; i < codes.length; i++) {
+                const code = codes[i];
+                const pct = Math.round(((i + 1) / codes.length) * 100);
+                if (updateText) {
+                    updateText.innerHTML = `<span style="color:#38bdf8; font-weight:600;">⏳ 更新報價 [${i + 1}/${codes.length}] ${code} (${pct}%)...</span>`;
                 }
-                const prevHostPos = (latest.siteFloatingPositions[currentHost] && typeof latest.siteFloatingPositions[currentHost] === 'object')
-                    ? latest.siteFloatingPositions[currentHost]
-                    : {};
-                latest.siteFloatingPositions[currentHost] = {
-                    ...prevHostPos,
-                    [subKey]: coords
-                };
-            });
+
+
+                const quote = await fetchSingleStockQuote(code);
+                if (quote) {
+                    db.stocks[code].name = quote.name || db.stocks[code].name;
+                    db.stocks[code].price = quote.price;
+                    db.stocks[code].change = quote.change;
+                    db.stocks[code].changePercent = quote.changePercent;
+                    db.stocks[code].volume = quote.volume;
+                    db.stocks[code].updatedAt = new Date().toLocaleDateString();
+                    updatedCount++;
+                }
+                await sleep(150);
+            }
+
+
+            if (updateText) updateText.innerHTML = `<span style="color:#f59e0b; font-weight:600;">📅 正在同步除息日程與股利...</span>`;
+            const chunkSize = 3;
+            for (let i = 0; i < codes.length; i += chunkSize) {
+                const chunk = codes.slice(i, i + chunkSize);
+                await Promise.all(chunk.map(async (code) => {
+                    const details = await fetchDividendDetails(code);
+                    if (details && db.stocks[code]) {
+                        db.stocks[code].exDate = details.exDate || '';
+                        db.stocks[code].dividendCash = details.dividendCash || 0;
+                        db.stocks[code].dividendStock = details.dividendStock || 0;
+                    }
+                }));
+                await sleep(400);
+            }
+
+
+            const now = new Date();
+            db.lastUpdateDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            saveDB(db);
+
+
+            wsShowToast(`✅ 報價與除息日程更新完成！共更新 ${updatedCount} 檔標的`);
+            renderDashboardTable();
+        } catch (error) {
+            console.error('[WS] 背景更新異常:', error);
+            wsShowToast('❌ 更新過程發生錯誤', true);
+            if (updateText) updateText.innerText = `最後更新: ${origLastUpdate || '無紀錄'}`;
+        } finally {
+            isScraping = false;
+            if (fetchBtn) {
+                fetchBtn.classList.remove('ws-btn-loading');
+                fetchBtn.innerText = '🔄 全庫報價更新';
+                fetchBtn.disabled = false;
+            }
         }
-
-
-        // --- 萃取分類與計數 ---
-        function extractCategories() {
-            const catSet = new Set();
-            catSet.add('全部');
-            config.templates.forEach(t => catSet.add(t.category || '一般'));
-            config.cloudTemplates.forEach(t => catSet.add(t.category || '一般'));
-            return Array.from(catSet);
-        }
-
-
-        function getCategoryCounts(category, track) {
-            if (category === '全部') {
-                return track === 'local' ? config.templates.length : config.cloudTemplates.length;
-            }
-            if (track === 'local') {
-                return config.templates.filter(t => (t.category || '一般') === category).length;
-            } else {
-                return config.cloudTemplates.filter(t => (t.category || '一般') === category).length;
-            }
-        }
-
-
-        // --- 膠囊文字格式化演算法 ---
-        function formatCategoryButtonText(categoryName, count, showCount) {
-            if (showCount) {
-                return `${categoryName} (${count})`;
-            }
-            return categoryName;
-        }
-
-
-        // --- 建立主卡片 DOM 實體 ---
-        function createInjectorCardDOM() {
-            const injector = document.createElement('div');
-            injector.id = 'gas-template-injector';
-
-
-            const effectiveFloating = isEffectivelyFloating();
-
-
-            // 佈局模式 Class 標記
-            const layoutMode = config.categoryLayoutMode || 'wrap';
-            injector.classList.add(layoutMode === 'wrap' ? 'gas-layout-wrap' : 'gas-layout-scroll');
-
-
-            // 容器 CSS 變數掛載
-            const miniFs = getMiniBtnFontSize();
-            injector.style.setProperty('--gas-mini-btn-fs', `${miniFs}px`);
-
-
-            if (effectiveFloating) {
-                injector.classList.add('gas-floating-mode');
-
-
-                // 手動拉伸記憶寬度套用 (240 ~ 450)
-                if (config.siteCardWidths && config.siteCardWidths[currentHost]) {
-                    const savedW = config.siteCardWidths[currentHost];
-                    if (savedW >= MIN_CARD_WIDTH && savedW <= MAX_CARD_WIDTH) {
-                        injector.style.setProperty('width', `${savedW}px`, 'important');
-                    }
-                }
-
-
-                // 監聽手動拉伸寬度並定點合併持久化記憶
-                let preResizeWidth = 0;
-                injector.addEventListener('pointerdown', () => {
-                    preResizeWidth = Math.round(injector.getBoundingClientRect().width);
-                });
-                injector.addEventListener('pointerup', () => {
-                    setTimeout(() => {
-                        const newW = Math.round(injector.getBoundingClientRect().width);
-                        if (Math.abs(newW - preResizeWidth) > 3) {
-                            const clampedW = Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, newW));
-                            injector.style.setProperty('width', `${clampedW}px`, 'important');
-                            persistSiteDictPatch('siteCardWidths', currentHost, clampedW);
-                        }
-                    }, 50);
-                });
-            }
-
-
-            // Row 1: ⚙️ | [🗕] | Font size | [插入]
-            const rowTop = document.createElement('div');
-            rowTop.className = 'gas-ui-row-top';
-
-
-            const btnManage = document.createElement('button');
-            btnManage.className = 'gas-btn-gear';
-            btnManage.textContent = '⚙️';
-            btnManage.title = '管理快速範本';
-            btnManage.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                openManager();
-            };
-            nativeAppend.call(rowTop, btnManage);
-
-
-            if (effectiveFloating && config.collapseMode !== 'disabled') {
-                const btnCollapse = document.createElement('button');
-                btnCollapse.className = 'gas-btn-collapse';
-                btnCollapse.textContent = '🗕';
-                btnCollapse.title = '收納為捷徑';
-                btnCollapse.onclick = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setCurrentCollapsed(true);
-                };
-                nativeAppend.call(rowTop, btnCollapse);
-            }
-
-
-            const titleSpan = document.createElement('span');
-            titleSpan.className = 'gas-ui-title';
-            titleSpan.style.flexGrow = '1';
-            nativeAppend.call(rowTop, titleSpan);
-
-
-            const fontSizeSelect = document.createElement('select');
-            fontSizeSelect.className = 'gas-font-size-select';
-            const currentSize = getSiteFontSize();
-            const standardSizes = [10, 12, 14, 16, 17, 18];
-            const isCustom = !standardSizes.includes(currentSize);
-
-
-            standardSizes.forEach(size => {
-                const opt = document.createElement('option');
-                opt.value = size;
-                opt.textContent = `${size}px`;
-                if (size === currentSize) opt.selected = true;
-                nativeAppend.call(fontSizeSelect, opt);
-            });
-
-
-            const customOpt = document.createElement('option');
-            customOpt.value = 'custom';
-            customOpt.textContent = isCustom ? `${currentSize}px` : '自訂...';
-            if (isCustom) customOpt.selected = true;
-            nativeAppend.call(fontSizeSelect, customOpt);
-
-
-            fontSizeSelect.onchange = (e) => {
-                const val = e.target.value;
-                let parsed;
-                if (val === 'custom') {
-                    const promptVal = prompt('請輸入自訂字型大小 (px)：', currentSize);
-                    parsed = parseInt(promptVal);
-                    if (isNaN(parsed) || parsed <= 0) {
-                        fontSizeSelect.value = isCustom ? 'custom' : currentSize.toString();
-                        return;
-                    }
-                } else {
-                    parsed = parseInt(val);
-                }
-                mutateAndPersistConfig((latest) => {
-                    if (!latest.siteFontSizes || typeof latest.siteFontSizes !== 'object') latest.siteFontSizes = {};
-                    latest.siteFontSizes[currentHost] = parsed;
-                    latest.fontSize = parsed;
-                });
-                injectUI(true);
-            };
-            nativeAppend.call(rowTop, fontSizeSelect);
-
-
-            const btnInsert = document.createElement('button');
-            btnInsert.className = 'gas-btn-insert';
-            btnInsert.textContent = '插入';
-            btnInsert.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                performInsert();
-            };
-            nativeAppend.call(rowTop, btnInsert);
-
-
-            // Row 2: 膠囊指示器
-            const rowMid = document.createElement('div');
-            rowMid.className = 'gas-ui-row-mid';
-
-
-            const indicatorsWrapper = document.createElement('div');
-            indicatorsWrapper.className = 'gas-track-indicators';
-
-
-            const indLocal = document.createElement('button');
-            indLocal.id = 'gas-indicator-local';
-            indLocal.className = 'gas-indicator-btn';
-            const ledLocal = document.createElement('span');
-            ledLocal.className = 'gas-led';
-            nativeAppend.call(indLocal, ledLocal);
-            nativeAppend.call(indLocal, document.createTextNode(' 本機'));
-
-
-            const indCloud = document.createElement('button');
-            indCloud.id = 'gas-indicator-cloud';
-            indCloud.className = 'gas-indicator-btn';
-            const ledCloud = document.createElement('span');
-            ledCloud.className = 'gas-led';
-            nativeAppend.call(indCloud, ledCloud);
-            nativeAppend.call(indCloud, document.createTextNode(' 雲端'));
-
-
-            nativeAppend.call(indicatorsWrapper, indLocal);
-            nativeAppend.call(indicatorsWrapper, indCloud);
-            nativeAppend.call(rowMid, indicatorsWrapper);
-
-
-            // Row 3: 分類膠囊列
-            const catBar = document.createElement('div');
-            catBar.className = 'gas-category-bar';
-
-
-            if (layoutMode === 'scroll') {
-                catBar.addEventListener('wheel', (e) => {
-                    if (e.deltaY !== 0) {
-                        e.preventDefault();
-                        catBar.scrollLeft += e.deltaY;
-                    }
-                }, { passive: false });
-            }
-
-
-            // Row 4: A 軌下拉選單容器
-            const rowItemA = document.createElement('div');
-            rowItemA.className = 'gas-ui-row-item';
-
-
-            const selectLocal = document.createElement('select');
-            selectLocal.id = 'gas-select-local';
-            selectLocal.className = 'gas-select';
-            selectLocal.style.fontSize = `${getSiteFontSize()}px`;
-            nativeAppend.call(rowItemA, selectLocal);
-
-
-            // Row 5: B 軌下拉選單容器
-            const rowItemB = document.createElement('div');
-            rowItemB.className = 'gas-ui-row-item';
-
-
-            const selectCloud = document.createElement('select');
-            selectCloud.id = 'gas-select-cloud';
-            selectCloud.className = 'gas-select';
-            selectCloud.style.fontSize = `${getSiteFontSize()}px`;
-            nativeAppend.call(rowItemB, selectCloud);
-
-
-            // 下拉選單滑鼠滾輪項次切換與循環演算法通用綁定器
-            function attachSelectWheelNavigation(selectEl) {
-                selectEl.addEventListener('wheel', (e) => {
-                    if (selectEl.disabled || selectEl.options.length <= 1) return;
-                    if (selectEl.value === '' || (selectEl.selectedOptions[0] && selectEl.selectedOptions[0].disabled)) return;
-
-
-                    e.preventDefault();
-                    e.stopPropagation();
-
-
-                    const step = e.deltaY > 0 ? 1 : (e.deltaY < 0 ? -1 : 0);
-                    if (step === 0) return;
-
-
-                    const len = selectEl.options.length;
-                    const cur = selectEl.selectedIndex;
-                    const enableLoop = config.enableSelectLoop !== false;
-                    let next = cur;
-
-
-                    if (enableLoop) {
-                        next = (cur + step + len) % len;
-                    } else {
-                        next = Math.max(0, Math.min(len - 1, cur + step));
-                    }
-
-
-                    if (next !== cur) {
-                        selectEl.selectedIndex = next;
-                        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-                }, { passive: false });
-            }
-
-
-            attachSelectWheelNavigation(selectLocal);
-            attachSelectWheelNavigation(selectCloud);
-
-
-            // 【P0 物理紅線】：僅更新膠囊標籤按鈕的文字與高亮，並支援智慧尋優切軌！
-            function updateCategoryBarOnly() {
-                catBar.textContent = '';
-                const allCategories = extractCategories();
-                const showCount = config.showCategoryCount !== false;
-                const colors = config.categoryColors || {};
-
-
-                allCategories.forEach(cat => {
-                    const count = getCategoryCounts(cat, config.activeTrack);
-                    const btn = document.createElement('button');
-                    const isActive = cat === currentSelectedCategory;
-                    btn.className = 'gas-cat-btn' + (isActive ? ' active' : '') + (count === 0 ? ' empty-cat' : '');
-                    
-                    btn.textContent = formatCategoryButtonText(cat, count, showCount);
-                    btn.title = count === 0 ? '當前軌道此分類無內容' : `分類：${cat} (${count} 筆)`;
-
-
-                    // 高對比自訂色彩渲染
-                    if (colors[cat]) {
-                        const customColor = colors[cat];
-                        if (isActive) {
-                            btn.style.setProperty('background', customColor, 'important');
-                            btn.style.setProperty('border-color', customColor, 'important');
-                            btn.style.setProperty('color', '#ffffff', 'important');
-                            btn.style.setProperty('font-weight', 'bold', 'important');
-                        } else {
-                            btn.style.setProperty('border', `1px solid ${customColor}`, 'important');
-                            btn.style.setProperty('background', `${customColor}22`, 'important');
-                            btn.style.setProperty('color', '#ffffff', 'important');
-                        }
-                    }
-
-
-                    btn.onclick = (e) => {
-                        e.preventDefault();
-                        currentSelectedCategory = cat;
-
-
-                        // 分類無項目智慧尋優切軌演算法
-                        const curTrack = config.activeTrack;
-                        const altTrack = curTrack === 'local' ? 'cloud' : 'local';
-                        const curCount = getCategoryCounts(cat, curTrack);
-                        const altCount = getCategoryCounts(cat, altTrack);
-
-
-                        if (curCount === 0 && altCount > 0) {
-                            setTrackState(altTrack);
-                        }
-
-
-                        refreshSelectDropdowns();
-                    };
-                    nativeAppend.call(catBar, btn);
-                });
-            }
-
-
-            // 【P0 物理紅線】：僅在真正切換分類標籤時才執行下拉選單重建，且記住原先選取的項目
-            function refreshSelectDropdowns() {
-                const prevLocalVal = selectLocal.value;
-                const prevCloudVal = selectCloud.value;
-
-
-                // 1. 刷新 Local Select
-                selectLocal.textContent = '';
-                const ordered = getOrderedTemplates();
-                const filteredLocal = ordered.filter(t => currentSelectedCategory === '全部' || (t.category || '一般') === currentSelectedCategory);
-
-
-                if (filteredLocal.length === 0) {
-                    const opt = document.createElement('option');
-                    opt.disabled = true;
-                    opt.selected = true;
-                    opt.textContent = '(無符合項目)';
-                    nativeAppend.call(selectLocal, opt);
-                    selectLocal.disabled = true;
-                } else {
-                    selectLocal.disabled = false;
-                    let foundPrevious = false;
-                    filteredLocal.forEach((item) => {
-                        const opt = document.createElement('option');
-                        opt.value = item.id;
-                        opt.textContent = config.showPrefix ? `[本機] ${item.title}` : item.title;
-                        if (item.id === prevLocalVal) {
-                            opt.selected = true;
-                            foundPrevious = true;
-                        }
-                        nativeAppend.call(selectLocal, opt);
-                    });
-                    if (!foundPrevious && filteredLocal.length > 0) {
-                        selectLocal.selectedIndex = 0;
-                    }
-                }
-
-
-                // 2. 刷新 Cloud Select
-                selectCloud.textContent = '';
-                const filteredCloud = [];
-                config.cloudTemplates.forEach((t, idx) => {
-                    if (currentSelectedCategory === '全部' || (t.category || '一般') === currentSelectedCategory) {
-                        filteredCloud.push({ item: t, originalIdx: idx });
-                    }
-                });
-
-
-                if (filteredCloud.length === 0) {
-                    const opt = document.createElement('option');
-                    opt.disabled = true;
-                    opt.selected = true;
-                    opt.textContent = '(無符合項目)';
-                    nativeAppend.call(selectCloud, opt);
-                    selectCloud.disabled = true;
-                } else {
-                    selectCloud.disabled = false;
-                    let foundPrevious = false;
-                    filteredCloud.forEach(({ item, originalIdx }) => {
-                        const opt = document.createElement('option');
-                        opt.value = originalIdx.toString();
-                        opt.textContent = config.showPrefix ? `[雲端] ${item.title}` : item.title;
-                        if (originalIdx.toString() === prevCloudVal) {
-                            opt.selected = true;
-                            foundPrevious = true;
-                        }
-                        nativeAppend.call(selectCloud, opt);
-                    });
-                    if (!foundPrevious && filteredCloud.length > 0) {
-                        selectCloud.selectedIndex = 0;
-                    }
-                }
-
-
-                // 3. 同步更新膠囊按鈕狀態
-                updateCategoryBarOnly();
-            }
-
-
-            // 【P0 物理紅線】：設定軌道狀態時，僅更新外觀與計數，嚴禁清空/觸碰 Select Dropdown！
-            const setTrackState = (track) => {
-                persistConfigPatch({ activeTrack: track });
-
-
-                if (track === 'local') {
-                    indLocal.classList.add('active');
-                    indCloud.classList.remove('active');
-                } else {
-                    indCloud.classList.add('active');
-                    indLocal.classList.remove('active');
-                }
-
-
-                updateCategoryBarOnly();
-            };
-
-
-            // 初次裝配：構建選單
-            refreshSelectDropdowns();
-
-
-            // 初始高亮
-            if (config.activeTrack === 'local') {
-                indLocal.classList.add('active');
-                indCloud.classList.remove('active');
-            } else {
-                indCloud.classList.add('active');
-                indLocal.classList.remove('active');
-            }
-
-
-            indLocal.onclick = (e) => { e.preventDefault(); setTrackState('local'); };
-            indCloud.onclick = (e) => { e.preventDefault(); setTrackState('cloud'); };
-
-
-            selectLocal.onchange = () => {
-                if (config.activeTrack !== 'local') setTrackState('local');
-            };
-            selectLocal.onclick = () => {
-                if (config.activeTrack !== 'local') setTrackState('local');
-            };
-            selectCloud.onchange = () => {
-                if (config.activeTrack !== 'cloud') setTrackState('cloud');
-            };
-            selectCloud.onclick = () => {
-                if (config.activeTrack !== 'cloud') setTrackState('cloud');
-            };
-
-
-            nativeAppend.call(injector, rowTop);
-            nativeAppend.call(injector, rowMid);
-            nativeAppend.call(injector, catBar);
-            nativeAppend.call(rowItemA, selectLocal);
-            nativeAppend.call(rowItemB, selectCloud);
-            nativeAppend.call(injector, rowItemA);
-            nativeAppend.call(injector, rowItemB);
-
-
-            if (effectiveFloating) {
-                makeDraggable(injector, rowTop, (x, y) => {
-                    persistFloatingSubPos('card', { left: x, top: y });
-                });
-            }
-
-
-            return injector;
-        }
-
-
-        // --- 建立收納態組件 (HF-05：dockUp clickKiller 超時保險) ---
-        function createCollapsedComponentDOM() {
-            if (config.collapseMode === 'orb') {
-                const orb = document.createElement('div');
-                orb.id = 'gas-floating-orb';
-                const icon = document.createElement('span');
-                icon.className = 'gas-orb-icon';
-                icon.textContent = '🎯';
-                nativeAppend.call(orb, icon);
-
-
-                orb.onclick = () => setCurrentCollapsed(false);
-
-
-                makeDraggable(orb, orb, (x, y) => {
-                    persistFloatingSubPos('orb', { left: x, top: y });
-                });
-
-
-                return orb;
-            } else if (config.collapseMode === 'dock') {
-                const dock = document.createElement('div');
-                dock.id = 'gas-edge-dock';
-                dock.className = config.dockSide === 'right' ? 'dock-right' : 'dock-left';
-                const handle = document.createElement('div');
-                handle.className = 'gas-dock-handle';
-                handle.textContent = config.dockSide === 'right' ? '‹' : '›';
-                nativeAppend.call(dock, handle);
-
-
-                dock.onclick = () => setCurrentCollapsed(false);
-
-
-                let isTracking = false;
-                let isDragging = false;
-                let startY = 0;
-                let origY = 0;
-
-
-                dock.addEventListener('pointerdown', (e) => {
-                    isTracking = true;
-                    isDragging = false;
-                    startY = e.clientY;
-                    origY = dock.getBoundingClientRect().top;
-                    dock.setPointerCapture(e.pointerId);
-                });
-
-
-                dock.addEventListener('pointermove', (e) => {
-                    if (!isTracking) return;
-                    const dy = e.clientY - startY;
-                    if (!isDragging && Math.abs(dy) > 5) isDragging = true;
-                    if (isDragging) {
-                        const clampedY = Math.max(10, Math.min(origY + dy, window.innerHeight - 80));
-                        dock.style.top = `${clampedY}px`;
-                    }
-                });
-
-
-                const dockUp = (e) => {
-                    if (!isTracking) return;
-                    try { dock.releasePointerCapture(e.pointerId); } catch (err) {}
-                    isTracking = false;
-                    if (isDragging) {
-                        isDragging = false;
-                        const clickKiller = (ev) => {
-                            ev.stopImmediatePropagation();
-                            ev.preventDefault();
-                        };
-                        window.addEventListener('click', clickKiller, { capture: true, once: true });
-                        setTimeout(() => {
-                            window.removeEventListener('click', clickKiller, { capture: true });
-                        }, 100);
-
-
-                        persistFloatingSubPos('dock', { top: dock.getBoundingClientRect().top });
-                    }
-                };
-
-
-                dock.addEventListener('pointerup', dockUp);
-                dock.addEventListener('pointercancel', dockUp);
-
-
-                return dock;
-            }
+    }
+
+
+    /* ==========================================================================
+       5. 防錯位即時元數據提取與雙模掃描引擎 (A/B 測試多型適配)
+       ========================================================================== */
+    async function scanSiteWatchlists() {
+        if (!location.href.includes('/forum/watchlist')) {
+            wsShowToast('⚠️ 請至 CMoney 自選股頁面 (/forum/watchlist) 執行掃描比對', true);
             return null;
         }
 
 
-        // --- 渲染懸浮模式位置與展開/收納狀態 (FIX-11：納入降級懸浮態) ---
-        function renderFloatingState() {
-            const injector = document.getElementById('gas-template-injector');
-            let orb = document.getElementById('gas-floating-orb');
-            let dock = document.getElementById('gas-edge-dock');
+        const siteGroupMap = {};
+        const stockInfoMap = {};
+        const statusText = document.getElementById('ws-diff-status-text');
 
 
-            if (!isEffectivelyFloating()) {
-                safeRemove(orb);
-                safeRemove(dock);
-                if (injector) injector.classList.remove('gas-collapsed');
-                return;
-            }
+        const extractCurrentTableStocks = () => {
+            const rows = document.querySelectorAll('tr.watchlistTable__row, tbody .watchlistTable__row, .table__body .table__row');
+            const groupCodes = [];
 
 
-            const collapsed = isCurrentCollapsed();
-            const hostPositions = (config.siteFloatingPositions && config.siteFloatingPositions[currentHost]) || {};
+            rows.forEach(row => {
+                const link = row.querySelector('a.stockTitle__link, a[href*="/stock/"]');
+                if (!link || link.closest('#ws-main-panel')) return;
 
 
-            if (collapsed) {
-                if (injector) injector.classList.add('gas-collapsed');
+                const idEl = row.querySelector('.stockTitle__id');
+                let code = idEl ? idEl.innerText.trim().toUpperCase() : '';
+                if (!code) {
+                    const m = link.href.match(/\/stock\/([A-Za-z0-9]+)/);
+                    if (m && m[1]) code = m[1].toUpperCase();
+                }
+                if (!code) return;
+                groupCodes.push(code);
 
 
-                if (config.collapseMode === 'orb') {
-                    safeRemove(dock);
-                    if (!orb) {
-                        orb = createCollapsedComponentDOM();
-                        if (orb) nativeAppend.call(document.body, orb);
-                    }
-                    if (orb) {
-                        const pos = hostPositions.orb || { left: 24, top: Math.max(10, window.innerHeight - 120) };
-                        const clamped = clampContainerToViewport(pos.left, pos.top, 36, 36);
-                        orb.style.left = `${clamped.x}px`;
-                        orb.style.top = `${clamped.y}px`;
-                        orb.style.right = 'auto';
-                        orb.style.bottom = 'auto';
-                    }
-                } else if (config.collapseMode === 'dock') {
-                    safeRemove(orb);
-                    if (!dock) {
-                        dock = createCollapsedComponentDOM();
-                        if (dock) nativeAppend.call(document.body, dock);
-                    }
-                    if (dock) {
-                        const top = (hostPositions.dock && hostPositions.dock.top) || 200;
-                        const clampedY = Math.max(10, Math.min(top, window.innerHeight - 80));
-                        dock.style.top = `${clampedY}px`;
-                    }
+                const nameEl = row.querySelector('.stockTitle__name, .stockTitle');
+                let rawName = nameEl ? nameEl.innerText.trim() : link.innerText.trim();
+                rawName = rawName.replace(code, '').replace(/\r?\n|\r/g, ' ').trim();
+
+
+                const priceEl = row.querySelector('.textQuote__value, td.watchlistTable__quote, td:nth-child(2)');
+                let price = priceEl ? parseNumeric(priceEl.innerText) : 0;
+                if (price === parseNumeric(code)) price = 0;
+
+
+                let change = 0, changePercent = 0;
+                const priceChangeEl = row.querySelector('.watchlistTable__quotePrice');
+                const rateChangeEl = row.querySelector('.watchlistTable__quoteRate');
+
+
+                if (priceChangeEl && rateChangeEl) {
+                    change = parseNumeric(priceChangeEl.innerText);
+                    changePercent = parseNumeric(rateChangeEl.innerText);
                 } else {
-                    safeRemove(orb);
-                    safeRemove(dock);
+                    const combinedEl = row.querySelector('td.watchlistTable__quote--up, td.watchlistTable__quote--down, td:nth-child(3)');
+                    if (combinedEl) {
+                        const parts = combinedEl.innerText.trim().split(/[\s\n\r]+/).filter(Boolean);
+                        if (parts.length >= 2) {
+                            change = parseNumeric(parts[0]);
+                            changePercent = parseNumeric(parts[1]);
+                        } else if (parts.length === 1) {
+                            change = parseNumeric(parts[0]);
+                            const percentEl = row.querySelector('td:nth-child(4)');
+                            changePercent = percentEl ? parseNumeric(percentEl.innerText) : 0;
+                        }
+                    }
                 }
-            } else {
-                safeRemove(orb);
-                safeRemove(dock);
-                if (injector) {
-                    injector.classList.remove('gas-collapsed');
-                    const pos = hostPositions.card || { left: 24, top: Math.max(10, window.innerHeight - 250) };
 
 
-                    const cardW = injector.offsetWidth || (config.siteCardWidths && config.siteCardWidths[currentHost]) || 255;
-                    const cardH = injector.offsetHeight || 220;
+                stockInfoMap[code] = {
+                    name: rawName || code,
+                    price,
+                    change,
+                    changePercent,
+                    volume: '-',
+                    pe: '-'
+                };
+            });
+            return Array.from(new Set(groupCodes));
+        };
 
 
-                    const clamped = clampContainerToViewport(pos.left, pos.top, cardW, cardH);
-                    injector.style.left = `${clamped.x}px`;
-                    injector.style.top = `${clamped.y}px`;
-                    injector.style.right = 'auto';
-                    injector.style.bottom = 'auto';
+        // 模式 1：Tab 導航架構
+        const groupTabsNav = document.querySelector('nav.groupTabs__nav');
+        if (groupTabsNav) {
+            const tabs = Array.from(groupTabsNav.querySelectorAll('button.groupTabs__tab'));
+            const moreBtn = document.querySelector('.groupTabs__more button.groupTabs__tab');
+
+
+            let totalCount = tabs.length;
+            if (moreBtn) {
+                moreBtn.click();
+                await sleep(300);
+                totalCount += document.querySelectorAll('.groupTabs__dropdown button.groupTabs__dropdownItem').length;
+                moreBtn.click();
+                await sleep(200);
+            }
+
+
+            let currentIndex = 0;
+
+
+            for (const tab of tabs) {
+                const nameEl = tab.querySelector('.groupTabs__name');
+                if (!nameEl) continue;
+                const groupName = nameEl.innerText.trim();
+                currentIndex++;
+
+
+                if (statusText) statusText.innerText = `⏳ 正在掃描 [${currentIndex}/${totalCount}] ${groupName}...`;
+                tab.click();
+                await sleep(800);
+
+
+                const seeMore = document.querySelector('button.watchlistTable__moreLink');
+                if (seeMore && seeMore.offsetParent !== null) {
+                    seeMore.click();
+                    await sleep(500);
+                }
+
+
+                siteGroupMap[groupName] = extractCurrentTableStocks();
+            }
+
+
+            if (moreBtn) {
+                moreBtn.click();
+                await sleep(400);
+                const dropdownCount = document.querySelectorAll('.groupTabs__dropdown button.groupTabs__dropdownItem').length;
+
+
+                for (let i = 0; i < dropdownCount; i++) {
+                    const currentMoreBtn = document.querySelector('.groupTabs__more button.groupTabs__tab');
+                    const currentDropdown = document.querySelector('.groupTabs__dropdown');
+                    if (currentDropdown && !currentDropdown.offsetParent) {
+                        currentMoreBtn?.click();
+                        await sleep(300);
+                    }
+
+
+                    const items = Array.from(document.querySelectorAll('.groupTabs__dropdown button.groupTabs__dropdownItem'));
+                    const targetItem = items[i];
+                    if (!targetItem) continue;
+
+
+                    const groupName = targetItem.querySelector('.groupTabs__name')?.innerText.trim();
+                    if (!groupName || siteGroupMap[groupName]) continue;
+
+
+                    currentIndex++;
+                    if (statusText) statusText.innerText = `⏳ 正在掃描 [${currentIndex}/${totalCount}] ${groupName}...`;
+
+
+                    targetItem.click();
+                    await sleep(800);
+
+
+                    const seeMore = document.querySelector('button.watchlistTable__moreLink');
+                    if (seeMore && seeMore.offsetParent !== null) {
+                        seeMore.click();
+                        await sleep(500);
+                    }
+
+
+                    siteGroupMap[groupName] = extractCurrentTableStocks();
                 }
             }
+            return { siteGroupMap, stockInfoMap };
         }
 
 
-        window.addEventListener('resize', () => {
-            if (isEffectivelyFloating()) {
-                renderFloatingState();
+        // 模式 2：經典下拉選單架構
+        const selectBar = document.querySelector('.selectBar, .selectBar__btn');
+        if (selectBar) {
+            selectBar.click();
+            await sleep(400);
+            const items = Array.from(document.querySelectorAll('.selectBar__dropdown li, .selectBar ul li, .selectBar__item'))
+                .map(el => el.innerText.trim())
+                .filter(t => t && !t.includes('最新') && !t.includes('最熱'));
+            selectBar.click();
+            await sleep(300);
+
+
+            for (let i = 0; i < items.length; i++) {
+                const groupName = items[i];
+                if (statusText) statusText.innerText = `⏳ 正在掃描 [${i + 1}/${items.length}] ${groupName}...`;
+
+
+                selectBar.click();
+                await sleep(300);
+                const optList = Array.from(document.querySelectorAll('.selectBar__dropdown li, .selectBar ul li, .selectBar__item'));
+                const target = optList.find(el => el.innerText.trim() === groupName);
+                if (target) {
+                    target.click();
+                    await sleep(800);
+
+
+                    const seeMore = Array.from(document.querySelectorAll('button, a, .table__text'))
+                        .find(el => {
+                            if (el.closest('#ws-main-panel') || el.closest('header') || el.closest('nav')) return false;
+                            return (el.innerText || '').includes('查看更多');
+                        });
+                    if (seeMore) {
+                        seeMore.click();
+                        await sleep(500);
+                    }
+
+
+                    siteGroupMap[groupName] = extractCurrentTableStocks();
+                }
+            }
+            return { siteGroupMap, stockInfoMap };
+        }
+
+
+        return null;
+    }
+
+
+    function computeGroupDiff(siteGroupMap, db) {
+        const diffs = [];
+        for (const [groupName, siteCodes] of Object.entries(siteGroupMap)) {
+            const localCodes = db.groups[groupName] || [];
+            const newCodes = siteCodes.filter(c => !localCodes.includes(c));
+            const removedCodes = localCodes.filter(c => !siteCodes.includes(c));
+            diffs.push({ groupName, siteCodes, localCodes, newCodes, removedCodes });
+        }
+        return diffs;
+    }
+
+
+    async function triggerDiffSyncWizard(e) {
+        if (!location.href.includes('/forum/watchlist')) {
+            wsFeedback(e?.currentTarget || document.getElementById('ws-diff-sync-btn'), '⚠️ 比對匯入僅限在自選股主頁執行', true);
+            return;
+        }
+        const diffModal = document.getElementById('ws-diff-modal');
+        const statusText = document.getElementById('ws-diff-status-text');
+        const listContainer = document.getElementById('ws-diff-list');
+
+
+        if (diffModal) diffModal.classList.remove('ws-hidden');
+        if (statusText) statusText.innerText = '⏳ 正在準備輪巡掃描 CMoney 自選頁面群組與標的代碼...';
+        if (listContainer) listContainer.innerHTML = '<div style="text-align:center; padding:20px; color:#94a3b8;">掃描中，請稍候...</div>';
+
+
+        const scanResult = await scanSiteWatchlists();
+        if (!scanResult || !scanResult.siteGroupMap || Object.keys(scanResult.siteGroupMap).length === 0) {
+            if (statusText) statusText.innerText = '❌ 未能掃描到 CMoney 自選股群組，請確認頁面加載完成';
+            if (listContainer) listContainer.innerHTML = '<div style="text-align:center; padding:20px; color:#ef4444;">掃描失敗</div>';
+            return;
+        }
+
+
+        const { siteGroupMap, stockInfoMap } = scanResult;
+        window._ws_scanned_stock_info = stockInfoMap;
+
+
+        const db = getDB();
+        currentDiffData = computeGroupDiff(siteGroupMap, db);
+
+
+        if (statusText) statusText.innerText = `✅ 掃描完成！共發現 ${currentDiffData.length} 個站點群組：`;
+        let html = '';
+
+
+        currentDiffData.forEach((d, idx) => {
+            html += `
+                <div class="ws-diff-item">
+                    <div class="ws-diff-item-row">
+                        <input type="checkbox" class="ws-diff-group-check" data-index="${idx}" checked>
+                        <div class="ws-diff-item-content">
+                            <div class="ws-diff-item-title">📁 ${escapeHtml(d.groupName)} (站點 ${d.siteCodes.length} 檔 / 本地 ${d.localCodes.length} 檔)</div>
+                            <div>
+                                ${d.newCodes.length > 0 ? `<span class="ws-diff-tag-new">➕ 新增 (${d.newCodes.length}): ${escapeHtml(d.newCodes.join(', '))}</span><br>` : ''}
+                                ${d.removedCodes.length > 0 ? `<span class="ws-diff-tag-del">➖ 站點無/本地有 (${d.removedCodes.length}): ${escapeHtml(d.removedCodes.join(', '))}</span><br>` : ''}
+                                ${d.newCodes.length === 0 && d.removedCodes.length === 0 ? `<span class="ws-diff-tag-same">✔️ 清單完全一致 (${d.siteCodes.length} 檔)</span>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+        if (listContainer) listContainer.innerHTML = html;
+    }
+
+
+    function getCheckedDiffs() {
+        if (!currentDiffData) return [];
+        const checkedBoxes = Array.from(document.querySelectorAll('.ws-diff-group-check:checked'));
+        const checkedIndices = checkedBoxes.map(cb => parseInt(cb.getAttribute('data-index'), 10));
+        return currentDiffData.filter((_, idx) => checkedIndices.includes(idx));
+    }
+
+
+    function applyDiffMerge() {
+        const selectedDiffs = getCheckedDiffs();
+        if (selectedDiffs.length === 0) {
+            wsShowToast('⚠️ 請至少勾選一個欲同步的群組', true);
+            return;
+        }
+
+
+        const db = getDB();
+        const stockInfoMap = window._ws_scanned_stock_info || {};
+        let addedCount = 0;
+
+
+        selectedDiffs.forEach(({ groupName, siteCodes }) => {
+            if (!db.groups[groupName]) db.groups[groupName] = [];
+            siteCodes.forEach(code => {
+                const info = stockInfoMap[code] || {};
+                if (!db.stocks[code]) {
+                    db.stocks[code] = createInitialStock(code, info.name || code, groupName);
+                    if (info.price) db.stocks[code].price = info.price;
+                    if (info.change) db.stocks[code].change = info.change;
+                    if (info.changePercent) db.stocks[code].changePercent = info.changePercent;
+                    addedCount++;
+                } else {
+                    if (db.stocks[code].name === code && info.name) db.stocks[code].name = info.name;
+                    if (info.price) db.stocks[code].price = info.price;
+                    if (info.change) db.stocks[code].change = info.change;
+                    if (info.changePercent) db.stocks[code].changePercent = info.changePercent;
+                }
+                if (!db.groups[groupName].includes(code)) db.groups[groupName].push(code);
+                if (!db.stocks[code].groups.includes(groupName)) db.stocks[code].groups.push(groupName);
+            });
+        });
+
+
+        const now = new Date();
+        db.lastUpdateDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        saveDB(db);
+
+
+        wsShowToast(`✅ 成功增量匯入 ${selectedDiffs.length} 個群組 (共新增/補全 ${addedCount} 檔標的)`);
+        document.getElementById('ws-diff-modal')?.classList.add('ws-hidden');
+        renderDashboardTable();
+    }
+
+
+    function applyDiffOverwrite() {
+        const selectedDiffs = getCheckedDiffs();
+        if (selectedDiffs.length === 0) {
+            wsShowToast('⚠️ 請至少勾選一個欲同步的群組', true);
+            return;
+        }
+
+
+        if (!confirm(`⚠️ 確定要依據 CMoney 站點覆蓋勾選的 ${selectedDiffs.length} 個群組清單嗎？`)) return;
+
+
+        const db = getDB();
+        const stockInfoMap = window._ws_scanned_stock_info || {};
+
+
+        selectedDiffs.forEach(({ groupName, siteCodes }) => {
+            db.groups[groupName] = [...siteCodes];
+            siteCodes.forEach(code => {
+                const info = stockInfoMap[code] || {};
+                if (!db.stocks[code]) {
+                    db.stocks[code] = createInitialStock(code, info.name || code, groupName);
+                } else if (db.stocks[code].name === code && info.name) {
+                    db.stocks[code].name = info.name;
+                }
+                if (info.price) db.stocks[code].price = info.price;
+                if (info.change) db.stocks[code].change = info.change;
+                if (info.changePercent) db.stocks[code].changePercent = info.changePercent;
+
+
+                if (!db.stocks[code].groups.includes(groupName)) db.stocks[code].groups.push(groupName);
+            });
+        });
+
+
+        const now = new Date();
+        db.lastUpdateDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        saveDB(db);
+
+
+        wsShowToast(`⚠️ 已覆蓋更新 ${selectedDiffs.length} 個群組清單！`);
+        document.getElementById('ws-diff-modal')?.classList.add('ws-hidden');
+        renderDashboardTable();
+    }
+
+
+    /* ==========================================================================
+       6. 每日自動盤後更新
+       ========================================================================== */
+    function checkDailyAutoUpdate() {
+        const db = getDB();
+        if (!db.autoDailyUpdate) return;
+        if (!location.href.includes('/forum/watchlist')) return;
+
+
+        const todayStr = getTodayISO();
+        const lastDateStr = db.lastUpdateDate
+            ? db.lastUpdateDate.split(' ')[0].replace(/\//g, '-')
+            : '';
+
+
+        if (todayStr !== lastDateStr) {
+            setTimeout(runAllBackgroundQuoteUpdate, 2000);
+        }
+    }
+
+
+    /* ==========================================================================
+       7. 殖利率格式化與呈現解析
+       ========================================================================== */
+    function getYieldRenderDetails(yieldVal, isExPassed, stockName, exDate, thHigh, thMid, useBrackets, useDimming) {
+        if (yieldVal <= 0) {
+            return {
+                text: '-',
+                className: 'ws-yield-zero',
+                titleText: '尚未公布股利或無配息'
+            };
+        }
+
+
+        let baseClass = 'ws-yield-norm';
+        if (yieldVal >= thHigh) {
+            baseClass = 'ws-yield-high';
+        } else if (yieldVal >= thMid) {
+            baseClass = 'ws-yield-mid';
+        }
+
+
+        let formattedText = yieldVal.toFixed(2) + '%';
+        let finalClass = baseClass;
+        let titleText = `最新公布配息試算殖利率：${formattedText}`;
+
+
+        if (isExPassed) {
+            if (useBrackets) formattedText = `(${formattedText})`;
+            if (useDimming) finalClass += ' ws-yield-past';
+            
+            const displayExDate = exDate ? exDate.replace(/-/g, '/') : '';
+            titleText = `⭕ ${stockName} 已於 ${displayExDate} 除息完畢。此數值為已發放股利之歷史試算，供下年度評估參考。`;
+        }
+
+
+        return {
+            text: formattedText,
+            className: finalClass,
+            titleText: titleText
+        };
+    }
+
+
+    /* ==========================================================================
+       8. 數值化群組管理、模組化精靈與 CSV 報表管線 (含 Tab 3 批量管理)
+       ========================================================================== */
+    function renderCustomGroupsSortList() {
+        const db = getDB();
+        const listContainer = document.getElementById('ws-custom-groups-sort-list');
+        if (!listContainer) return;
+
+
+        const groups = db.customGroups || [];
+        if (groups.length === 0) {
+            listContainer.innerHTML = '<div style="text-align:center; padding:15px; color:#64748b; font-size:12px;">目前無任何自訂分組，請於下方新增</div>';
+            return;
+        }
+
+
+        let html = '';
+        groups.forEach((gName, index) => {
+            const count = (db.customGroupStocks[gName] || []).length;
+            html += `
+                <div class="ws-sort-item-row" data-group="${escapeHtml(gName)}">
+                    <input type="checkbox" class="ws-group-item-check" data-group="${escapeHtml(gName)}">
+                    <input type="number" class="ws-sort-number-input" value="${index + 1}" min="1" max="999">
+                    <span class="ws-sort-group-name">${escapeHtml(gName)} <span style="font-size:11px; color:#94a3b8;">(${count}檔)</span></span>
+                    <button class="ws-btn-del-group" data-group="${escapeHtml(gName)}" title="刪除此自訂群組">🗑️</button>
+                </div>
+            `;
+        });
+        listContainer.innerHTML = html;
+
+
+        listContainer.querySelectorAll('.ws-btn-del-group').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const g = e.currentTarget.getAttribute('data-group');
+                if (!confirm(`確定要刪除自訂分組 [${g}] 嗎？\n（群組內的標的將被解除分組標籤，但不會自資料庫刪除）`)) return;
+
+
+                const currentDb = getDB();
+                currentDb.customGroups = currentDb.customGroups.filter(x => x !== g);
+                delete currentDb.customGroupStocks[g];
+                Object.keys(currentDb.stocks).forEach(code => {
+                    if (currentDb.stocks[code].customGroup === g) {
+                        currentDb.stocks[code].customGroup = '';
+                    }
+                });
+                saveDB(currentDb);
+                renderCustomGroupsSortList();
+                renderDashboardTable();
+                wsShowToast(`🗑️ 已刪除自訂分組 [${g}]`);
+            });
+        });
+    }
+
+
+    function handleReorderCustomGroupsByNumbers(e) {
+        const anchor = e?.currentTarget || document.getElementById('ws-btn-reorder-groups');
+        const listContainer = document.getElementById('ws-custom-groups-sort-list');
+        if (!listContainer) return;
+        const rows = listContainer.querySelectorAll('.ws-sort-item-row');
+        if (rows.length === 0) return;
+
+
+        const items = [];
+        rows.forEach((row, originalIndex) => {
+            const gName = row.getAttribute('data-group');
+            const numInput = row.querySelector('.ws-sort-number-input');
+            let orderNum = parseInt(numInput.value, 10);
+            if (isNaN(orderNum)) orderNum = originalIndex + 1;
+            items.push({ name: gName, order: orderNum, originalIndex });
+        });
+
+
+        // 穩定排序演算法
+        items.sort((a, b) => a.order - b.order || a.originalIndex - b.originalIndex);
+
+
+        const newGroups = items.map(item => item.name);
+        const db = getDB();
+        db.customGroups = newGroups;
+        saveDB(db);
+
+
+        renderCustomGroupsSortList();
+        renderDashboardTable();
+        wsFeedback(anchor, '✅ 自訂分組順序已依照數值成功重排！');
+    }
+
+
+    function handleBatchDeleteCustomGroups(e) {
+        const anchor = e?.currentTarget || document.getElementById('ws-group-batch-del-btn');
+        const checkedBoxes = Array.from(document.querySelectorAll('.ws-group-item-check:checked'));
+        if (checkedBoxes.length === 0) {
+            wsFeedback(anchor, '⚠️ 請先勾選欲刪除的自訂群組', true);
+            return;
+        }
+
+
+        const selectedGroups = checkedBoxes.map(cb => cb.getAttribute('data-group'));
+        if (!confirm(`確定要刪除選取的 ${selectedGroups.length} 個自訂分組嗎？\n（群組內的標的將被解除分組標籤，但不會從資料庫刪除）`)) {
+            return;
+        }
+
+
+        const db = getDB();
+        db.customGroups = db.customGroups.filter(g => !selectedGroups.includes(g));
+        selectedGroups.forEach(g => {
+            delete db.customGroupStocks[g];
+        });
+
+
+        Object.keys(db.stocks).forEach(code => {
+            if (selectedGroups.includes(db.stocks[code].customGroup)) {
+                db.stocks[code].customGroup = '';
             }
         });
 
 
-        // --- DeepSeek 導覽列四防線混合防禦錨點檢索器 ---
-        function getDeepSeekSidebarAnchor() {
-            // 防線 0：側欄收折守衛
-            const sidebarContainer = document.querySelector('aside') ||
-                                     document.querySelector('nav') ||
-                                     document.querySelector('div[class*="sidebar"]') ||
-                                     document.body.firstElementChild;
-            if (sidebarContainer) {
-                const sRect = sidebarContainer.getBoundingClientRect();
-                if (sRect.width > 0 && sRect.width < 60) {
-                    return null; // 收折窄條態，平滑降級至 Footer
-                }
-            }
-
-
-            // 防線 1：結構特徵優先末端過濾
-            const candidateNodes = Array.from(document.querySelectorAll('div[tabindex="0"], div[role="button"], button'));
-            const bottomCandidates = candidateNodes.filter(el => {
-                const r = el.getBoundingClientRect();
-                return r.left >= 0 && r.left < 280 && r.bottom > (window.innerHeight - 120) && r.height >= 36;
-            });
-
-
-            if (bottomCandidates.length > 0) {
-                const lastNode = bottomCandidates[bottomCandidates.length - 1];
-                let curr = lastNode;
-                while (curr && curr !== document.body) {
-                    const r = curr.getBoundingClientRect();
-                    const p = curr.parentElement;
-                    const pr = p ? p.getBoundingClientRect() : null;
-                    if (r.height >= 40 && r.height <= 90 && pr && pr.height > 150) {
-                        return curr;
-                    }
-                    curr = curr.parentElement;
-                }
-                return lastNode;
-            }
-
-
-            // 防線 2：幾何座標保底採樣
-            const hitEl = document.elementFromPoint(50, window.innerHeight - 30);
-            if (hitEl && hitEl !== document.body && hitEl !== document.documentElement) {
-                let curr = hitEl;
-                while (curr && curr !== document.body) {
-                    const r = curr.getBoundingClientRect();
-                    const p = curr.parentElement;
-                    const pr = p ? p.getBoundingClientRect() : null;
-                    if (r.height >= 40 && r.height <= 90 && pr && pr.height > 150) {
-                        return curr;
-                    }
-                    curr = curr.parentElement;
-                }
-            }
-
-
-            return null; // 防線 3：皆未命中，降級至 Footer
-        }
-
-
-        // Perplexity 側邊欄常駐錨點檢索器 (精確鎖定升級列上方)
-        function getPerplexitySidebarAnchor() {
-            const upgradeBtn = Array.from(document.querySelectorAll('button, a, div[role="button"]')).find(el => {
-                const t = el.textContent || '';
-                return t.includes('升級') || t.includes('Upgrade');
-            });
-
-
-            let bottomWrapper = null;
-            if (upgradeBtn) {
-                bottomWrapper = upgradeBtn.closest('div.empty\\:hidden') ||
-                                upgradeBtn.closest('div[class*="py-"]') ||
-                                upgradeBtn.parentElement?.parentElement;
-            }
-            if (!bottomWrapper) {
-                const acc = document.querySelector('div.flex.h-10');
-                if (acc) bottomWrapper = acc.parentElement;
-            }
-            if (bottomWrapper && bottomWrapper.parentNode) {
-                return bottomWrapper;
-            }
-            return null;
-        }
-
-
-        // --- UI 注入器分配與掛載 (含 SPA 異步水合延遲防早產降級機制) ---
-        function injectUI(forceRebuild = false) {
-            if (!document.body) return;
-            const existing = document.getElementById('gas-template-injector');
-            const existingOrb = document.getElementById('gas-floating-orb');
-            const existingDock = document.getElementById('gas-edge-dock');
-
-
-            if (existing && !forceRebuild) {
-                if (document.body.contains(existing)) {
-                    if (isEffectivelyFloating()) renderFloatingState();
-                    return;
-                } else {
-                    safeRemove(existing);
-                }
-            } else if (!forceRebuild && isEffectivelyFloating() && isCurrentCollapsed() && (existingOrb || existingDock)) {
-                renderFloatingState();
-                return;
-            } else if (existing && forceRebuild) {
-                safeRemove(existing);
-            }
-
-
-            // 若強制重建或宿主節點曾卸載重試，清除降級旗標以重新探測正常錨點
-            runtimeFallbackFloatingHost = null;
-
-
-            const host = window.location.hostname;
-            const effectivePos = getEffectivePosition();
-
-
-            // 優先支援懸浮模式 (含 ChatGPT / MiMo / Dola 預設 floating)
-            if (effectivePos === 'floating') {
-                mountRetryMap[currentHost] = 0;
-                document.body.removeAttribute('data-gas-platform');
-                safeRemove(document.getElementById('gas-kimi-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                safeRemove(document.getElementById('gas-mistral-wrapper'));
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                const injector = createInjectorCardDOM();
-                nativeAppend.call(document.body, injector);
-                renderFloatingState();
-                return;
-            }
-
-
-            safeRemove(document.getElementById('gas-floating-orb'));
-            safeRemove(document.getElementById('gas-edge-dock'));
-
-
-            // 輔助函式：失聯自動降級懸浮保底 (FIX-11：連動 runtimeFallbackFloatingHost 與收納/拖拽)
-            const fallbackToFloating = (reason) => {
-                runtimeFallbackFloatingHost = currentHost;
-                document.body.removeAttribute('data-gas-platform');
-                safeRemove(document.getElementById('gas-kimi-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                safeRemove(document.getElementById('gas-mistral-wrapper'));
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                const injector = createInjectorCardDOM();
-                nativeAppend.call(document.body, injector);
-                renderFloatingState();
-                showToast('⚠️ 未偵測到側欄或輸入框錨點，已自動切換為左側自由懸浮保底！', 'error');
-            };
-
-
-            // 輔助函式：SPA 水合延遲閘門決策 (4 次輪詢約 6 秒窗口)
-            const handleMountMissing = (reason) => {
-                const currentRetries = mountRetryMap[currentHost] || 0;
-                if (currentRetries < 4) {
-                    mountRetryMap[currentHost] = currentRetries + 1;
-                    return; // 靜默返回，等待下次輪詢
-                }
-                mountRetryMap[currentHost] = 0;
-                fallbackToFloating(reason);
-            };
-
-
-            // 輔助函式：外側懸掛掛載
-            const mountDockedWrapper = (anchor, isKimiPlatform = false) => {
-                mountRetryMap[currentHost] = 0;
-                runtimeFallbackFloatingHost = null;
-                document.body.setAttribute('data-gas-platform', isKimiPlatform ? 'kimi' : 'docked');
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                safeRemove(document.getElementById('gas-mistral-wrapper'));
-
-
-                if (window.getComputedStyle(anchor).position === 'static') {
-                    anchor.style.position = 'relative';
-                }
-
-
-                let kimiWrapper = document.getElementById('gas-kimi-wrapper');
-                if (!kimiWrapper) {
-                    kimiWrapper = document.createElement('div');
-                    kimiWrapper.id = 'gas-kimi-wrapper';
-                    kimiWrapper.className = 'gas-dock-wrapper';
-                }
-
-
-                const injector = createInjectorCardDOM();
-                nativeAppend.call(kimiWrapper, injector);
-                nativeAppend.call(anchor, kimiWrapper);
-            };
-
-
-            // 1. Google AI Studio 平台 (預設 sidebar)
-            if (host.includes('aistudio.google.com')) {
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                safeRemove(document.getElementById('gas-kimi-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-
-
-                if (effectivePos === 'sidebar') {
-                    const nav = document.querySelector('nav') || document.querySelector('ms-navbar');
-                    const bottomActions = nav ? (nav.querySelector('.bottom-actions') || nav.querySelector('div[class*="empty-space"]') || nav.lastElementChild) : null;
-                    if (nav && bottomActions && bottomActions.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(bottomActions.parentNode, injector, bottomActions);
-                        return;
-                    }
-                    handleMountMissing('AI Studio sidebar bottom-actions not found');
-                    return;
-                } else {
-                    // footer 模式優先檢索鏈
-                    let footerAnchor = document.querySelector('ms-prompt-box div.prompt-box-container');
-                    if (!footerAnchor) footerAnchor = document.querySelector('ms-prompt-box');
-                    if (!footerAnchor) footerAnchor = document.querySelector('footer.ng-star-inserted');
-                    if (!footerAnchor) footerAnchor = document.querySelector('section.chunk-editor-main');
-
-
-                    if (footerAnchor && footerAnchor.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        const injector = createInjectorCardDOM();
-                        nativeInsertBefore.call(footerAnchor.parentNode, injector, footerAnchor);
-                        return;
-                    }
-
-
-                    // 次級智慧駐留機制 (/library 等無輸入框路由)
-                    const nav = document.querySelector('nav') || document.querySelector('ms-navbar');
-                    const bottomActions = nav ? (nav.querySelector('.bottom-actions') || nav.querySelector('div[class*="empty-space"]') || nav.lastElementChild) : null;
-                    if (nav && bottomActions && bottomActions.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(bottomActions.parentNode, injector, bottomActions);
-                        return;
-                    }
-
-
-                    handleMountMissing('AI Studio prompt-box & secondary nav retention not found');
-                    return;
-                }
-            }
-
-
-            // 2. DeepSeek 平台
-            if (host.includes('chat.deepseek.com')) {
-                if (effectivePos === 'sidebar') {
-                    const anchor = getDeepSeekSidebarAnchor();
-                    if (anchor && anchor.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(anchor.parentNode, injector, anchor);
-                        return;
-                    }
-                }
-
-
-                // footer 模式 (或 sidebar 降級)
-                const target = getTargetInput();
-                let anchor = null;
-                if (target) {
-                    anchor = target.parentElement?.parentElement?.parentElement?.parentElement ||
-                             target.parentElement?.parentElement?.parentElement;
-                }
-                if (anchor) {
-                    mountDockedWrapper(anchor, false);
-                    return;
-                }
-                handleMountMissing('DeepSeek input wrapper anchor not found');
-                return;
-            }
-
-
-            // 3. Z.AI 平台
-            if (host.includes('chat.z.ai')) {
-                if (effectivePos === 'sidebar') {
-                    const aside = document.querySelector('aside') || document.querySelector('#sidebar');
-                    if (aside) {
-                        const settingBtn = aside.querySelector('button[aria-label*="Setting"]') ||
-                                           aside.querySelector('button[aria-label*="setting"]') ||
-                                           aside.querySelector('button[aria-label*="设置"]');
-                        const userBarAnchor = settingBtn ?
-                            (settingBtn.closest('div[class*="user-bar"]') || settingBtn.closest('div.mt-auto') || settingBtn.closest('div[class*="border-t"]') || settingBtn.parentElement) :
-                            aside.lastElementChild;
-                        if (userBarAnchor && userBarAnchor.parentNode) {
-                            mountRetryMap[currentHost] = 0;
-                            document.body.removeAttribute('data-gas-platform');
-                            safeRemove(document.getElementById('gas-kimi-wrapper'));
-                            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                            const injector = createInjectorCardDOM();
-                            injector.classList.add('sidebar-injector');
-                            nativeInsertBefore.call(userBarAnchor.parentNode, injector, userBarAnchor);
-                            return;
-                        }
-                    }
-                    handleMountMissing('Z.AI sidebar anchor not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const anchor = target ? (target.closest('div.rounded-xl') || target.parentElement?.parentElement) : null;
-                    if (anchor) {
-                        mountDockedWrapper(anchor, false);
-                        return;
-                    }
-                    handleMountMissing('Z.AI chat input card anchor not found');
-                    return;
-                }
-            }
-
-
-            // 4. MiniMax Agent & Code 平台 (FEAT-02：放寬至 minimax.io 同源復用)
-            if (host.includes('minimax.io')) {
-                if (effectivePos === 'sidebar') {
-                    const baseCard = document.querySelector('div[data-testid="sidebar-base-card"]');
-                    if (baseCard) {
-                        const bottomCardAnchor = baseCard.querySelector('div.relative.flex-shrink-0') || baseCard.lastElementChild;
-                        if (bottomCardAnchor && bottomCardAnchor.parentNode) {
-                            mountRetryMap[currentHost] = 0;
-                            document.body.removeAttribute('data-gas-platform');
-                            safeRemove(document.getElementById('gas-kimi-wrapper'));
-                            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                            const injector = createInjectorCardDOM();
-                            injector.classList.add('sidebar-injector');
-                            nativeInsertBefore.call(bottomCardAnchor.parentNode, injector, bottomCardAnchor);
-                            return;
-                        }
-                    }
-                    handleMountMissing('MiniMax sidebar base card not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const anchor = target ? (target.closest('.rich-text-wrapper')?.parentElement?.parentElement || target.closest('div[data-testid="message-textarea"]')?.parentElement) : null;
-                    if (anchor) {
-                        mountDockedWrapper(anchor, false);
-                        return;
-                    }
-                    handleMountMissing('MiniMax message textarea outer card not found');
-                    return;
-                }
-            }
-
-
-            // 5. 通義千問 Qwen 平台
-            if (host.includes('chat.qwen.ai')) {
-                if (effectivePos === 'sidebar') {
-                    const sidebarSide = document.querySelector('div.sidebar-side') || document.querySelector('aside');
-                    if (sidebarSide) {
-                        const bottomUserBar = sidebarSide.lastElementChild;
-                        if (bottomUserBar && bottomUserBar.parentNode) {
-                            mountRetryMap[currentHost] = 0;
-                            document.body.removeAttribute('data-gas-platform');
-                            safeRemove(document.getElementById('gas-kimi-wrapper'));
-                            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                            const injector = createInjectorCardDOM();
-                            injector.classList.add('sidebar-injector');
-                            nativeInsertBefore.call(bottomUserBar.parentNode, injector, bottomUserBar);
-                            return;
-                        }
-                    }
-                    handleMountMissing('Qwen sidebar-side not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const anchor = document.querySelector('.message-input-wrapper') ||
-                                   document.querySelector('.message-input') ||
-                                   (target ? (target.closest('.message-input-wrapper') || target.closest('.message-input')) : null);
-                    if (anchor) {
-                        mountDockedWrapper(anchor, false);
-                        return;
-                    }
-                    handleMountMissing('Qwen message input wrapper not found');
-                    return;
-                }
-            }
-
-
-            // 6. Kimi 平台 (雙態兼顧)
-            if (host.includes('kimi.ai') || host.includes('moonshot.cn') || host.includes('kimi.com')) {
-                if (effectivePos === 'sidebar') {
-                    const aside = document.querySelector('aside');
-                    const nextSidebarFooter = aside ? (aside.querySelector('.next-sidebar__footer') || document.querySelector('.next-sidebar__footer') || aside.lastElementChild) : null;
-                    if (aside && nextSidebarFooter && nextSidebarFooter.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(nextSidebarFooter.parentNode, injector, nextSidebarFooter);
-                        return;
-                    }
-                    handleMountMissing('Kimi sidebar footer not found');
-                    return;
-                } else {
-                    let anchor = document.querySelector('.chat-editor-wrap') ||
-                                 document.querySelector('.chat-editor') ||
-                                 document.querySelector('.chat-action .chat-editor') ||
-                                 document.querySelector('.chat-action') ||
-                                 document.querySelector('#chat-container .chat-editor');
-                    if (anchor) {
-                        mountDockedWrapper(anchor, true);
-                        return;
-                    }
-                    handleMountMissing('Kimi chat editor wrapper not found');
-                    return;
-                }
-            }
-
-
-            // 7. Perplexity 平台 (雙態精確掛載：完全杜絕 Radix 誤殺與內層裁切)
-            if (host.includes('perplexity.ai')) {
-                if (effectivePos === 'sidebar') {
-                    const bottomCardAnchor = getPerplexitySidebarAnchor();
-                    if (bottomCardAnchor && bottomCardAnchor.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-
-
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(bottomCardAnchor.parentNode, injector, bottomCardAnchor);
-                        return;
-                    }
-                    handleMountMissing('Perplexity sidebar bottom wrapper not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const chatCard = target ? (
-                        target.closest('div[class*="rounded-[20px]"]') ||
-                        target.closest('form') ||
-                        target.parentElement?.parentElement?.parentElement
-                    ) : null;
-
-
-                    if (chatCard && chatCard.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-
-
-                        if (window.getComputedStyle(chatCard).position === 'static') {
-                            chatCard.style.position = 'relative';
-                        }
-
-
-                        let dockWrapper = document.getElementById('gas-pplx-footer-dock');
-                        if (!dockWrapper) {
-                            dockWrapper = document.createElement('div');
-                            dockWrapper.id = 'gas-pplx-footer-dock';
-                            dockWrapper.className = 'gas-dock-wrapper';
-                            dockWrapper.style.cssText = 'position: absolute !important; right: 100% !important; bottom: 0px !important; margin-right: 12px !important; width: 220px !important; z-index: 1000 !important;';
-                        }
-
-
-                        const injector = createInjectorCardDOM();
-                        nativeAppend.call(dockWrapper, injector);
-                        nativeAppend.call(chatCard, dockWrapper);
-                        return;
-                    }
-                    handleMountMissing('Perplexity chat card anchor not found');
-                    return;
-                }
-            }
-
-
-            // 8. Mistral Console 畫布與 Playground 容錯掛載
-            if (host.includes('console.mistral.ai') && effectivePos === 'footer') {
-                const instTextarea = document.querySelector('textarea#instructions') || 
-                                     document.querySelector('textarea[name="instructions"]') ||
-                                     document.querySelector('textarea[placeholder*="system" i]') ||
-                                     document.querySelector('textarea[placeholder*="Type a message"]') ||
-                                     document.querySelector('textarea');
-
-
-                const instCard = instTextarea ? (instTextarea.closest('div[class*="rounded"]') || instTextarea.parentElement) : null;
-
-
-                if (instCard) {
-                    mountRetryMap[currentHost] = 0;
-                    document.body.removeAttribute('data-gas-platform');
-                    safeRemove(document.getElementById('gas-mistral-wrapper'));
-                    safeRemove(document.getElementById('gas-kimi-wrapper'));
-                    safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                    safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-
-
-                    if (window.getComputedStyle(instCard).position === 'static') {
-                        instCard.style.position = 'relative';
-                    }
-                    instCard.style.setProperty('overflow', 'visible', 'important');
-
-
-                    let mistralWrapper = document.getElementById('gas-mistral-wrapper');
-                    if (!mistralWrapper) {
-                        mistralWrapper = document.createElement('div');
-                        mistralWrapper.id = 'gas-mistral-wrapper';
-                        mistralWrapper.style.cssText = 'position: absolute !important; right: 12px !important; bottom: 12px !important; z-index: 50 !important; width: 220px !important; display: flex !important; flex-direction: column-reverse !important; align-items: flex-end !important; user-select: none !important;';
-                    }
-
-
-                    const injector = createInjectorCardDOM();
-                    nativeAppend.call(mistralWrapper, injector);
-                    nativeAppend.call(instCard, mistralWrapper);
-                    return;
-                }
-                handleMountMissing('Mistral canvas instructions/chat card anchor not found');
-                return;
-            }
-
-
-            // 9. 智譜 BigModel 平台
-            if (host.includes('bigmodel.cn')) {
-                const target = getTargetInput();
-                const anchor = document.querySelector('.search-box') ||
-                               document.querySelector('.search-box-container') ||
-                               (target ? (target.closest('.search-box') || target.closest('.search-box-container')) : null);
-                if (anchor) {
-                    mountDockedWrapper(anchor, false);
-                    return;
-                }
-                handleMountMissing('BigModel search box anchor not found');
-                return;
-            }
-
-
-            // 10. 傳統流式嵌入群 (Mistral 側欄 / Hugging Face)
-            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-            safeRemove(document.getElementById('gas-kimi-wrapper'));
-            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-            safeRemove(document.getElementById('gas-mistral-wrapper'));
-
-
-            let target = null;
-            let insertBeforeRef = null;
-
-
-            if (host.includes('console.mistral.ai')) {
-                const aside = document.querySelector('aside') || document.querySelector('div[class*="sidebar-wrapper"]');
-                const userWorkspace = aside ? (aside.querySelector('div[class*="mt-auto"]') || aside.querySelector('div[class*="border-t"]') || aside.lastElementChild) : null;
-                if (userWorkspace && userWorkspace.parentNode) {
-                    target = userWorkspace.parentNode;
-                    insertBeforeRef = userWorkspace;
-                } else {
-                    const scrollContainer = document.querySelector('div.-mx-3.min-h-0.overflow-y-auto') || document.querySelector('div[class*="overflow-y-auto"]');
-                    if (scrollContainer && scrollContainer.parentNode) {
-                        target = scrollContainer.parentNode;
-                        insertBeforeRef = scrollContainer.nextSibling;
-                    } else {
-                        target = document.querySelector('aside nav') || document.querySelector('aside');
-                    }
-                }
-            } else if (host.includes('huggingface.co')) {
-                const scrollContainer = document.querySelector('nav div.scrollbar-custom');
-                if (scrollContainer && scrollContainer.parentNode) {
-                    target = scrollContainer.parentNode;
-                    insertBeforeRef = scrollContainer.nextSibling;
-                } else {
-                    target = document.querySelector('nav');
-                }
-            }
-
-
-            if (!target) {
-                handleMountMissing('traditional stream target not found');
-                return;
-            }
-
-
-            mountRetryMap[currentHost] = 0;
-            document.body.removeAttribute('data-gas-platform');
-
-
-            const injector = createInjectorCardDOM();
-            injector.classList.add('sidebar-injector');
-
-
-            if (insertBeforeRef) {
-                nativeInsertBefore.call(target, injector, insertBeforeRef);
-            } else {
-                nativeAppend.call(target, injector);
-            }
-        }
-
-
-        // --- 跨網域抓取資料 ---
-        function fetchCloudData(url) {
-            return fetch(url, { credentials: 'omit' })
-                .then(res => {
-                    if (!res.ok) throw new Error("HTTP 狀態碼: " + res.status);
-                    return res.text();
-                })
-                .catch(err => {
-                    console.warn("優先匿名 fetch 失敗，自動啟用備用 GM_xmlhttpRequest 管道...", err);
-                    return new Promise((resolve, reject) => {
-                        if (typeof GM_xmlhttpRequest !== 'undefined') {
-                            GM_xmlhttpRequest({
-                                method: "GET",
-                                url: url,
-                                anonymous: true,
-                                onload: function(response) {
-                                    if (response.status >= 200 && response.status < 300) {
-                                        resolve(response.responseText);
-                                    } else {
-                                        reject(new Error("備用管道回應狀態碼: " + response.status));
-                                    }
-                                },
-                                onerror: function(xhrErr) {
-                                    reject(new Error("備用連線失敗，請確認共享設定。"));
-                                }
-                            });
-                        } else {
-                            reject(err);
-                        }
-                    });
-                });
-        }
-
-
-        // --- CSV 解析器 (自動感應 2 欄與 3 欄雙軌相容) ---
-        function parseCSV(text) {
-            if (!text) return [];
-            const cleanText = text.trim().replace(/^\uFEFF/, '');
-            const lines = [];
-            let row = [""];
-            lines.push(row);
-            let inQuotes = false;
-            for (let i = 0; i < cleanText.length; i++) {
-                const c = cleanText[i];
-                const next = cleanText[i+1];
-                if (c === '"') {
-                    if (inQuotes && next === '"') {
-                        row[row.length - 1] += '"';
-                        i++;
-                    } else {
-                        inQuotes = !inQuotes;
-                    }
-                } else if (c === ',' && !inQuotes) {
-                    row.push("");
-                } else if ((c === '\r' || c === '\n') && !inQuotes) {
-                    if (c === '\r' && next === '\n') {
-                        i++;
-                    }
-                    row = [""];
-                    lines.push(row);
-                } else {
-                    row[row.length - 1] += c;
-                }
-            }
-
-
-            if (lines.length === 0) return [];
-
-
-            let titleCol = 0;
-            let contentCol = 1;
-            let categoryCol = -1;
-            let startIndex = 0;
-
-
-            const header = lines[0].map(c => c.trim().toLowerCase());
-            const hasHeader = header.some(h => ['title', 'name', '名稱', '範本', 'content', '內容', 'category', 'tag', '分類', '標籤', '分組'].includes(h));
-
-
-            if (hasHeader) {
-                startIndex = 1;
-                header.forEach((h, idx) => {
-                    if (/^(title|name|名稱|範本)$/i.test(h)) titleCol = idx;
-                    else if (/^(content|內容)$/i.test(h)) contentCol = idx;
-                    else if (/^(category|tag|分類|標籤|分組)$/i.test(h)) categoryCol = idx;
-                });
-            } else {
-                if (lines[0].length >= 3) categoryCol = 2;
-            }
-
-
-            const templates = [];
-            for (let i = startIndex; i < lines.length; i++) {
-                const r = lines[i];
-                if (r.length >= 2) {
-                    const title = r[titleCol] ? r[titleCol].trim() : '';
-                    const content = r[contentCol] !== undefined ? r[contentCol] : '';
-                    let category = '一般';
-                    if (categoryCol !== -1 && r[categoryCol] && r[categoryCol].trim() !== '') {
-                        category = r[categoryCol].trim();
-                    }
-                    if (title) {
-                        templates.push({ id: generateId(), title, content, category });
-                    }
-                }
-            }
-            return templates;
-        }
-
-
-        // --- 快取與寫前合併粒度分離儲存發送 (FIX-01 + HF-02) ---
-        function saveAllDataExternally(localTemplates, cloudTemplates, localSheetUrl, localJsonSyncUrl, localShowPrefix, localCustomLinks, newPrefs = {}, scopeOpts = {}) {
-            mutateAndPersistConfig((latest) => {
-                if (scopeOpts.updateLocal) {
-                    latest.templates = JSON.parse(JSON.stringify(localTemplates));
-                }
-                if (scopeOpts.updateCloud) {
-                    latest.cloudTemplates = JSON.parse(JSON.stringify(cloudTemplates));
-                }
-                if (scopeOpts.updateMeta) {
-                    latest.sheetUrl = localSheetUrl;
-                    latest.jsonSyncUrl = localJsonSyncUrl;
-                    latest.showPrefix = localShowPrefix;
-                    if (localCustomLinks) {
-                        latest.customLinks = JSON.parse(JSON.stringify(localCustomLinks.slice(0, 3)));
-                    }
-
-
-                    if (newPrefs.collapseMode) latest.collapseMode = newPrefs.collapseMode;
-                    if (newPrefs.dockSide) latest.dockSide = newPrefs.dockSide;
-                    if (typeof newPrefs.globalCollapseSync === 'boolean') latest.globalCollapseSync = newPrefs.globalCollapseSync;
-                    if (typeof newPrefs.autoCollapseOnInsert === 'boolean') latest.autoCollapseOnInsert = newPrefs.autoCollapseOnInsert;
-
-
-                    if (typeof newPrefs.showCategoryCount === 'boolean') latest.showCategoryCount = newPrefs.showCategoryCount;
-                    if (typeof newPrefs.miniBtnFontSize === 'number') latest.miniBtnFontSize = newPrefs.miniBtnFontSize;
-                    if (typeof newPrefs.enableSelectLoop === 'boolean') latest.enableSelectLoop = newPrefs.enableSelectLoop;
-                    if (newPrefs.categoryLayoutMode) latest.categoryLayoutMode = newPrefs.categoryLayoutMode;
-                    if (newPrefs.categoryColors) latest.categoryColors = JSON.parse(JSON.stringify(newPrefs.categoryColors));
-                }
-
-
-                if (scopeOpts && Array.isArray(scopeOpts.siteOrder)) {
-                    if (!latest.siteOrders || typeof latest.siteOrders !== 'object') latest.siteOrders = {};
-                    latest.siteOrders[currentHost] = [...scopeOpts.siteOrder];
-                }
-
-
-                ensureIdsAndOrdersOnConfig(latest);
-            });
-
-
-            injectUI(true);
-        }
-
-
-        // Google AI Studio 與 Perplexity 歸位重置鎖定為 sidebar (FIX-11：清零降級旗標)
-        function resetUiPosition() {
-            runtimeFallbackFloatingHost = null;
-            mutateAndPersistConfig((latest) => {
-                if (!latest.siteFloatingPositions) latest.siteFloatingPositions = {};
-                delete latest.siteFloatingPositions[currentHost];
-                if (!latest.siteCollapsed) latest.siteCollapsed = {};
-                delete latest.siteCollapsed[currentHost];
-                if (!latest.siteCardWidths) latest.siteCardWidths = {};
-                delete latest.siteCardWidths[currentHost];
-
-
-                if (!latest.sitePositions) latest.sitePositions = {};
-                if (currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai')) {
-                    latest.sitePositions[currentHost] = 'sidebar';
-                } else {
-                    delete latest.sitePositions[currentHost];
-                }
-                latest.globalIsCollapsed = false;
-            });
-
-
-            mountRetryMap[currentHost] = 0;
-            injectUI(true);
-            const isSidebarDefault = currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai');
-            showToast(isSidebarDefault ? 
-                '已成功為此站點歸位至左側導覽列！' : 
-                '已成功為此站點重置懸浮座標至安全區間並展開！'
-            );
-        }
-
-
-        // --- 管理面板 UI ---
-        function openManager() {
-            if (!document.body || document.getElementById('gas-modal-overlay')) return;
-
-
-            let localTemplates = JSON.parse(JSON.stringify(config.templates || []));
-            let cloudTemplates = JSON.parse(JSON.stringify(config.cloudTemplates || []));
-            cloudTemplates.forEach(t => {
-                if (!t.mode) t.mode = 'text';
-                if (!t.category) t.category = '一般';
-            });
-
-
-            let localPosition = getEffectivePosition();
-            let localSheetUrl = config.sheetUrl || '';
-            let localJsonSyncUrl = config.jsonSyncUrl || '';
-            let localShowPrefix = config.showPrefix !== false;
-            let localCustomLinks = JSON.parse(JSON.stringify(config.customLinks || DEFAULT_CONFIG.customLinks)).slice(0, 3);
-            while (localCustomLinks.length < 3) {
-                localCustomLinks.push({ name: `自訂連結 ${localCustomLinks.length + 1}`, url: "" });
-            }
-
-
-            let localCollapseMode = config.collapseMode || 'orb';
-            let localDockSide = config.dockSide || 'left';
-            let localGlobalCollapseSync = !!config.globalCollapseSync;
-            let localAutoCollapseOnInsert = !!config.autoCollapseOnInsert;
-
-
-            let localShowCategoryCount = !!config.showCategoryCount;
-            let localMiniBtnFontSize = getMiniBtnFontSize();
-            let localEnableSelectLoop = config.enableSelectLoop !== false;
-            let localCategoryLayoutMode = config.categoryLayoutMode || 'wrap';
-            let localCategoryColors = JSON.parse(JSON.stringify(config.categoryColors || {}));
-
-
-            const modalOverlay = document.createElement('div');
-            modalOverlay.id = 'gas-modal-overlay';
-
-
-            const closeModalWithBlurGuard = () => {
-                onRemoteConfigHydrated = null;
-                if (document.activeElement && typeof document.activeElement.blur === 'function') {
-                    try { document.activeElement.blur(); } catch (e) {}
-                }
-                safeRemove(modalOverlay);
-            };
-
-
-            const modalContainer = document.createElement('div');
-            modalContainer.id = 'gas-modal';
-
-
-            // Header (V3.0.5)
-            const modalHeader = document.createElement('div');
-            modalHeader.className = 'gas-modal-header';
-            
-            const headerTitle = document.createElement('span');
-            headerTitle.textContent = '⚙️ 快速字串插入工具管理器 (V3.0.5)';
-            nativeAppend.call(modalHeader, headerTitle);
-
-
-            const headerSpacer = document.createElement('div');
-            headerSpacer.style.cssText = 'flex-grow: 1;';
-            nativeAppend.call(modalHeader, headerSpacer);
-
-
-            const bigUiSizeLabel = document.createElement('span');
-            bigUiSizeLabel.style.cssText = 'font-size:14px; font-weight:normal; color:#9aa0a6; display:inline-flex; align-items:center; gap:4px; margin-right:16px; flex-shrink: 0;';
-            bigUiSizeLabel.textContent = '大UI:';
-            
-            const bigUiInput = document.createElement('input');
-            bigUiInput.type = 'number';
-            bigUiInput.style.cssText = 'width:55px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:2px; border-radius:4px; text-align:center; font-size:14px; outline:none;';
-            bigUiInput.value = getSiteModalFontSize();
-
-
-            let modalSizeInput = null;
-
-
-            function previewModalFontSize(val) {
-                const parsed = parseInt(val);
-                if (!isNaN(parsed) && parsed > 0) {
-                    bigUiInput.value = parsed;
-                    if (modalSizeInput) modalSizeInput.value = parsed;
-                    modalContainer.style.setProperty('--gas-modal-fs', `${parsed}px`);
-                }
-            }
-
-
-            function saveModalFontSize(val) {
-                const parsed = parseInt(val);
-                if (!isNaN(parsed) && parsed > 0) {
-                    mutateAndPersistConfig((latest) => {
-                        latest.siteModalFontSize = parsed;
-                        if (!latest.siteModalFontSizes || typeof latest.siteModalFontSizes !== 'object') latest.siteModalFontSizes = {};
-                        latest.siteModalFontSizes[currentHost] = parsed;
-                    });
-                    previewModalFontSize(parsed);
-                }
-            }
-
-
-            bigUiInput.oninput = (e) => previewModalFontSize(e.target.value);
-            bigUiInput.onchange = (e) => saveModalFontSize(e.target.value);
-            
-            nativeAppend.call(bigUiSizeLabel, bigUiInput);
-            nativeAppend.call(bigUiSizeLabel, document.createTextNode('px'));
-            nativeAppend.call(modalHeader, bigUiSizeLabel);
-
-
-            const closeX = document.createElement('button');
-            closeX.className = 'gas-close-x';
-            closeX.textContent = '×';
-            closeX.onclick = closeModalWithBlurGuard;
-            nativeAppend.call(modalHeader, closeX);
-            nativeAppend.call(modalContainer, modalHeader);
-
-
-            modalContainer.style.setProperty('--gas-modal-fs', `${getSiteModalFontSize()}px`);
-            modalContainer.style.setProperty('--gas-modal-inner-fs', `${getSiteInnerFontSize()}px`);
-
-
-            // Body
-            const modalBody = document.createElement('div');
-            modalBody.className = 'gas-modal-two-col-body';
-
-
-            const paneSite = document.createElement('div');
-            const paneLocal = document.createElement('div');
-            const paneCloud = document.createElement('div');
-            const paneInterface = document.createElement('div');
-            const paneExport = document.createElement('div');
-
-
-            paneLocal.style.display = 'none';
-            paneCloud.style.display = 'none';
-            paneInterface.style.display = 'none';
-            paneExport.style.display = 'none';
-
-
-            const sideTabsDiv = document.createElement('div');
-            sideTabsDiv.className = 'gas-modal-sidebar-tabs';
-
-
-            const contentPane = document.createElement('div');
-            contentPane.className = 'gas-modal-content-pane';
-
-
-            nativeAppend.call(contentPane, paneSite);
-            nativeAppend.call(contentPane, paneLocal);
-            nativeAppend.call(contentPane, paneCloud);
-            nativeAppend.call(contentPane, paneInterface);
-            nativeAppend.call(contentPane, paneExport);
-
-
-            const tabNames = [
-                { id: 'tab-site', text: '📍 本站專屬', pane: paneSite },
-                { id: 'tab-local', text: '💻 本機短語', pane: paneLocal },
-                { id: 'tab-cloud', text: '☁️ 雲端長篇', pane: paneCloud },
-                { id: 'tab-interface', text: '🎨 介面設定', pane: paneInterface },
-                { id: 'tab-export', text: '📤 雙向匯出', pane: paneExport }
-            ];
-
-
-            const tabButtons = [];
-            tabNames.forEach((t, i) => {
-                const btn = document.createElement('button');
-                btn.className = 'gas-side-tab' + (i === 3 ? ' active' : ''); // 預設聚焦介面設定
-                btn.textContent = t.text;
-                btn.setAttribute('data-tab', t.id);
-                btn.onclick = () => {
-                    tabButtons.forEach(b => b.classList.remove('active'));
-                    btn.classList.add('active');
-
-
-                    paneSite.style.display = 'none';
-                    paneLocal.style.display = 'none';
-                    paneCloud.style.display = 'none';
-                    paneInterface.style.display = 'none';
-                    paneExport.style.display = 'none';
-
-
-                    t.pane.style.display = 'block';
-
-
-                    if (t.id === 'tab-site') renderListSite();
-                    else if (t.id === 'tab-interface') renderPaneInterface();
-                    else if (t.id === 'tab-export') renderPaneExport();
-                };
-                nativeAppend.call(sideTabsDiv, btn);
-                tabButtons.push(btn);
-            });
-
-
-            // 初始預設開啟介面設定頁籤
-            paneSite.style.display = 'none';
-            paneInterface.style.display = 'block';
-
-
-            nativeAppend.call(modalBody, sideTabsDiv);
-            nativeAppend.call(modalBody, contentPane);
-            nativeAppend.call(modalContainer, modalBody);
-
-
-            // HF-02：粒度分離存檔輔助函式
-            function saveAllData(scopeOpts = {}) {
-                saveAllDataExternally(
-                    localTemplates,
-                    cloudTemplates,
-                    localSheetUrl,
-                    localJsonSyncUrl,
-                    localShowPrefix,
-                    localCustomLinks,
-                    {
-                        collapseMode: localCollapseMode,
-                        dockSide: localDockSide,
-                        globalCollapseSync: localGlobalCollapseSync,
-                        autoCollapseOnInsert: localAutoCollapseOnInsert,
-                        showCategoryCount: localShowCategoryCount,
-                        miniBtnFontSize: localMiniBtnFontSize,
-                        enableSelectLoop: localEnableSelectLoop,
-                        categoryLayoutMode: localCategoryLayoutMode,
-                        categoryColors: localCategoryColors
-                    },
-                    scopeOpts
-                );
-            }
-
-
-            // --- 批次分類管理精靈彈窗 ---
-            function openBatchCategoryWizard(targetTrack) {
-                const isLocal = targetTrack === 'local';
-                const items = isLocal ? localTemplates : cloudTemplates;
-
-
-                if (items.length === 0) {
-                    showToast('目前無任何項目可進行批次分類！', 'error');
-                    return;
-                }
-
-
-                const batchOverlay = document.createElement('div');
-                batchOverlay.id = 'gas-batch-overlay';
-
-
-                const batchModal = document.createElement('div');
-                batchModal.id = 'gas-batch-modal';
-
-
-                const bHeader = document.createElement('div');
-                bHeader.className = 'gas-modal-header';
-                bHeader.textContent = `🏷️ 批次修改分類標籤 (${isLocal ? '本機短語' : '雲端長篇'})`;
-
-
-                const bClose = document.createElement('button');
-                bClose.className = 'gas-close-x';
-                bClose.textContent = '×';
-                bClose.onclick = () => safeRemove(batchOverlay);
-                nativeAppend.call(bHeader, bClose);
-                nativeAppend.call(batchModal, bHeader);
-
-
-                const bBody = document.createElement('div');
-                bBody.className = 'gas-batch-body';
-
-
-                const bInputRow = document.createElement('div');
-                bInputRow.style.cssText = 'display:flex; flex-direction:column; gap:6px;';
-
-
-                const bInputLabel = document.createElement('span');
-                bInputLabel.textContent = '新分類標籤名稱：';
-                bInputLabel.style.cssText = 'font-weight:bold; font-size:12px; color:#aecbfa;';
-                nativeAppend.call(bInputRow, bInputLabel);
-
-
-                const bCatInput = document.createElement('input');
-                bCatInput.type = 'text';
-                bCatInput.placeholder = '請輸入分類名稱 (如: 系統提示、PM專用，空白則為「一般」)';
-                bCatInput.style.cssText = 'width:100%; box-sizing:border-box; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:6px 8px; border-radius:4px; font-size:12px; outline:none;';
-                nativeAppend.call(bInputRow, bCatInput);
-                nativeAppend.call(bBody, bInputRow);
-
-
-                const bToolbar = document.createElement('div');
-                bToolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0;';
-
-
-                const bToolLeft = document.createElement('div');
-                bToolLeft.style.cssText = 'display:flex; gap:6px; align-items:center;';
-
-
-                const btnSelectAll = document.createElement('button');
-                btnSelectAll.className = 'gas-btn-action-outline';
-                btnSelectAll.style.cssText = 'width:auto !important; height:24px !important; min-height:24px !important; font-size:11px !important; padding:2px 8px !important;';
-                btnSelectAll.textContent = '全選';
-
-
-                const btnSelectNone = document.createElement('button');
-                btnSelectNone.className = 'gas-btn-action-outline';
-                btnSelectNone.style.cssText = 'width:auto !important; height:24px !important; min-height:24px !important; font-size:11px !important; padding:2px 8px !important;';
-                btnSelectNone.textContent = '全不選';
-
-
-                nativeAppend.call(bToolLeft, btnSelectAll);
-                nativeAppend.call(bToolLeft, btnSelectNone);
-                nativeAppend.call(bToolbar, bToolLeft);
-
-
-                const bCountSpan = document.createElement('span');
-                bCountSpan.style.cssText = 'font-size:12px; color:#8ab4f8; font-weight:bold;';
-                bCountSpan.textContent = '(已勾選 0 筆)';
-                nativeAppend.call(bToolbar, bCountSpan);
-                nativeAppend.call(bBody, bToolbar);
-
-
-                const bListBox = document.createElement('div');
-                bListBox.style.cssText = 'height:220px; overflow-y:auto; border:1px solid #5f6368; border-radius:4px; padding:6px; background:#1e1f20; display:flex; flex-direction:column; gap:4px; box-sizing:border-box;';
-
-
-                const checkboxes = [];
-
-
-                function updateCount() {
-                    const cnt = checkboxes.filter(cb => cb.checked).length;
-                    bCountSpan.textContent = `(已勾選 ${cnt} 筆)`;
-                }
-
-
-                items.forEach((item, idx) => {
-                    const row = document.createElement('label');
-                    row.className = 'gas-checkbox-row';
-                    row.style.cssText = 'display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:4px; cursor:pointer; user-select:none; border-bottom:1px solid rgba(255,255,255,0.04);';
-                    row.onmouseenter = () => row.style.background = 'rgba(255,255,255,0.05)';
-                    row.onmouseleave = () => row.style.background = 'transparent';
-
-
-                    const cb = document.createElement('input');
-                    cb.type = 'checkbox';
-                    cb.setAttribute('data-id', isLocal ? item.id : idx.toString());
-                    cb.onchange = updateCount;
-                    checkboxes.push(cb);
-
-
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; color:#aecbfa; padding:1px 6px; border-radius:4px; font-size:10px; flex-shrink:0;';
-                    catBadge.textContent = item.category || '一般';
-
-
-                    const titleSpan = document.createElement('span');
-                    titleSpan.textContent = item.title;
-                    titleSpan.style.cssText = 'font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; text-align:left;';
-
-
-                    nativeAppend.call(row, cb);
-                    nativeAppend.call(row, catBadge);
-                    nativeAppend.call(row, titleSpan);
-                    nativeAppend.call(bListBox, row);
-                });
-
-
-                btnSelectAll.onclick = () => {
-                    checkboxes.forEach(cb => cb.checked = true);
-                    updateCount();
-                };
-
-
-                btnSelectNone.onclick = () => {
-                    checkboxes.forEach(cb => cb.checked = false);
-                    updateCount();
-                };
-
-
-                nativeAppend.call(bBody, bListBox);
-                nativeAppend.call(batchModal, bBody);
-
-
-                const bFooter = document.createElement('div');
-                bFooter.className = 'gas-batch-footer';
-
-
-                const cancelBtn = document.createElement('button');
-                cancelBtn.className = 'gas-btn-action-outline';
-                cancelBtn.style.cssText = 'width:auto !important; padding:4px 14px !important;';
-                cancelBtn.textContent = '取消';
-                cancelBtn.onclick = () => safeRemove(batchOverlay);
-
-
-                const applyBtn = document.createElement('button');
-                applyBtn.className = 'gas-btn-action-primary';
-                applyBtn.style.cssText = 'width:auto !important; padding:4px 18px !important;';
-                applyBtn.textContent = '確認套用變更';
-                applyBtn.onclick = () => {
-                    const selectedBoxes = checkboxes.filter(cb => cb.checked);
-                    if (selectedBoxes.length === 0) {
-                        showToast('請至少勾選一筆項目！', 'error');
-                        return;
-                    }
-
-
-                    const finalCategory = bCatInput.value.trim() || '一般';
-                    const selectedKeys = new Set(selectedBoxes.map(cb => cb.getAttribute('data-id')));
-
-
-                    if (isLocal) {
-                        localTemplates.forEach(t => {
-                            if (selectedKeys.has(t.id)) {
-                                t.category = finalCategory;
-                            }
-                        });
-                        saveAllData({ updateLocal: true });
-                        renderListA();
-                    } else {
-                        selectedKeys.forEach(idxStr => {
-                            const i = parseInt(idxStr);
-                            if (!isNaN(i) && i >= 0 && i < cloudTemplates.length) {
-                                cloudTemplates[i].category = finalCategory;
-                            }
-                        });
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    }
-
-
-                    safeRemove(batchOverlay);
-                    showToast(`已成功將 ${selectedBoxes.length} 筆項目分類變更為 [${finalCategory}]！`);
-                };
-
-
-                nativeAppend.call(bFooter, cancelBtn);
-                nativeAppend.call(bFooter, applyBtn);
-                nativeAppend.call(batchModal, bFooter);
-
-
-                nativeAppend.call(batchOverlay, batchModal);
-                nativeAppend.call(document.body, batchOverlay);
-            }
-
-
-            // --- Tab 1: 本站專屬 ---
-            function renderListSite() {
-                paneSite.textContent = '';
-                paneSite.className = 'gas-pane-site';
-
-
-                const headerRow = document.createElement('div');
-                headerRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;';
-
-
-                const siteHeader = document.createElement('div');
-                siteHeader.style.cssText = 'font-weight: bold; color: #8ab4f8;';
-                siteHeader.textContent = `📍 當前活躍站點: ${currentHost}`;
-                nativeAppend.call(headerRow, siteHeader);
-
-
-                const smallUiSizeDiv = document.createElement('div');
-                smallUiSizeDiv.style.cssText = 'display: flex; align-items: center; gap: 6px; background: #2d2f31; border: 1px solid #5f6368; padding: 4px 8px; border-radius: 6px;';
-                
-                const smallUiLabel = document.createElement('span');
-                smallUiLabel.style.cssText = 'font-size: 11px; font-weight: bold; color: #aecbfa;';
-                smallUiLabel.textContent = '小UI字型:';
-                
-                const smallUiInput = document.createElement('input');
-                smallUiInput.type = 'number';
-                smallUiInput.style.cssText = 'width: 50px; background: #1e1f20; border: 1px solid #5f6368; color: #fff; padding: 2px; border-radius: 4px; text-align: center; font-size: 11px; outline: none;';
-                smallUiInput.value = getSiteFontSize();
-                smallUiInput.onchange = (e) => {
-                    const parsed = parseInt(e.target.value);
-                    if (!isNaN(parsed) && parsed > 0) {
-                        mutateAndPersistConfig((latest) => {
-                            if (!latest.siteFontSizes || typeof latest.siteFontSizes !== 'object') latest.siteFontSizes = {};
-                            latest.siteFontSizes[currentHost] = parsed;
-                            latest.fontSize = parsed;
-                        });
-                        injectUI(true);
-                    }
-                };
-
-
-                nativeAppend.call(smallUiSizeDiv, smallUiLabel);
-                nativeAppend.call(smallUiSizeDiv, smallUiInput);
-                nativeAppend.call(smallUiSizeDiv, document.createTextNode('px'));
-                nativeAppend.call(headerRow, smallUiSizeDiv);
-                nativeAppend.call(paneSite, headerRow);
-
-
-                const desc = document.createElement('p');
-                desc.style.cssText = 'font-size: 12px; color: #9aa0a6; margin-bottom: 12px; line-height: 1.4;';
-                desc.textContent = '此處排序決定主頁面「本機選單」在此站點的先後順序。更改前方數字並點擊重排按鈕即可生效。';
-                nativeAppend.call(paneSite, desc);
-
-
-                const listContainer = document.createElement('div');
-                listContainer.className = 'gas-site-list-container';
-                nativeAppend.call(paneSite, listContainer);
-
-
-                const ordered = getOrderedTemplates();
-                if (ordered.length === 0) {
-                    const noData = document.createElement('div');
-                    noData.style.cssText = 'color:#9aa0a6; text-align:center; padding:10px;';
-                    noData.textContent = '本機無短語可排序。';
-                    nativeAppend.call(listContainer, noData);
-                    return;
-                }
-
-
-                const inputsMap = [];
-                ordered.forEach((item, index) => {
-                    const row = document.createElement('div');
-                    row.style.cssText = 'display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.05);';
-
-
-                    const input = document.createElement('input');
-                    input.type = 'number';
-                    input.className = 'gas-sort-num-input';
-                    input.value = index + 1;
-
-
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background: #1e1f20; border: 1px solid #5f6368; color: #aecbfa; padding: 1px 6px; border-radius: 4px; font-size: 10px;';
-                    catBadge.textContent = item.category || '一般';
-
-
-                    const name = document.createElement('span');
-                    name.textContent = item.title;
-                    name.style.cssText = 'font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;';
-
-
-                    nativeAppend.call(row, input);
-                    nativeAppend.call(row, catBadge);
-                    nativeAppend.call(row, name);
-                    nativeAppend.call(listContainer, row);
-
-
-                    inputsMap.push({ id: item.id, inputEl: input, originalIndex: index });
-                });
-
-
-                const reorderBtn = document.createElement('button');
-                reorderBtn.className = 'gas-btn-action-green';
-                reorderBtn.style.cssText = 'margin-top: auto;';
-                reorderBtn.textContent = '🔢 依照數值重排';
-                reorderBtn.onclick = () => {
-                    const sortedData = inputsMap.map(item => {
-                        const valStr = item.inputEl.value.trim();
-                        let parsedVal = parseInt(valStr);
-                        if (isNaN(parsedVal)) parsedVal = 999;
-                        return { id: item.id, typedValue: parsedVal, originalIndex: item.originalIndex };
-                    });
-
-
-                    sortedData.sort((a, b) => {
-                        if (a.typedValue !== b.typedValue) return a.typedValue - b.typedValue;
-                        return a.originalIndex - b.originalIndex;
-                    });
-
-
-                    saveAllData({ siteOrder: sortedData.map(d => d.id) });
-                    renderListSite();
-                    showToast('順序已更新！');
-                };
-                nativeAppend.call(paneSite, reorderBtn);
-            }
-
-
-            // --- Tab 2: 本機短語 ---
-            const syncSection = document.createElement('div');
-            syncSection.style.cssText = 'background:#2d2f31; border:1px dashed #5f6368; padding:12px; border-radius:6px; margin-bottom:12px;';
-
-
-            const syncHeader = document.createElement('div');
-            syncHeader.style.cssText = 'font-weight:bold; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; font-size:13px;';
-
-
-            const syncTitle = document.createElement('span');
-            syncTitle.textContent = '☁️ 試算表 CSV 同步 (自動感應 2 欄或 3 欄分類)';
-            nativeAppend.call(syncHeader, syncTitle);
-
-
-            const syncLink = document.createElement('a');
-            syncLink.target = '_blank';
-            syncLink.style.cssText = 'color:#8ab4f8; font-size:12px; text-decoration:none; font-weight:normal; cursor:pointer;';
-            syncLink.textContent = '🔗 試算表編輯 ↗';
-            // HF-04：白名單協定校驗
-            const updateSyncLink = () => {
-                const candidate = (localSheetUrl || DEFAULT_CONFIG.sheetUrl || '').trim();
-                if (isSafeHttpUrl(candidate)) {
-                    syncLink.href = candidate;
-                    syncLink.classList.remove('disabled');
-                } else {
-                    syncLink.href = '#';
-                    syncLink.classList.add('disabled');
-                }
-            };
-            updateSyncLink();
-
-
-            nativeAppend.call(syncHeader, syncLink);
-            nativeAppend.call(syncSection, syncHeader);
-
-
-            const sheetInput = document.createElement('input');
-            sheetInput.type = 'text';
-            sheetInput.placeholder = '貼上個人 Google 試算表共用連結';
-            sheetInput.value = localSheetUrl;
-            sheetInput.style.cssText = 'width:100%; box-sizing:border-box; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:6px 10px; border-radius:4px; font-size:12px; margin-bottom:10px;';
-            // HF-02：單鍵 Patch 化，嚴禁觸碰 templates / cloudTemplates
-            sheetInput.onchange = (e) => {
-                localSheetUrl = e.target.value.trim();
-                updateSyncLink();
-                persistConfigPatch({ sheetUrl: localSheetUrl });
-            };
-            nativeAppend.call(syncSection, sheetInput);
-
-
-            const syncBtnGroup = document.createElement('div');
-            syncBtnGroup.className = 'gas-sync-btn-group';
-
-
-            const syncBtn = document.createElement('button');
-            syncBtn.className = 'gas-btn-action-green';
-            syncBtn.textContent = '🔄 雲端覆蓋';
-            syncBtn.onclick = () => syncFromSheets(false);
-
-
-            const appendBtn = document.createElement('button');
-            appendBtn.className = 'gas-btn-action-outline';
-            appendBtn.textContent = '➕ 雲端追加';
-            appendBtn.onclick = () => syncFromSheets(true);
-
-
-            nativeAppend.call(syncBtnGroup, syncBtn);
-            nativeAppend.call(syncBtnGroup, appendBtn);
-            nativeAppend.call(syncSection, syncBtnGroup);
-            nativeAppend.call(paneLocal, syncSection);
-
-
-            const batchBarA = document.createElement('div');
-            batchBarA.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;';
-
-
-            const listTitleA = document.createElement('span');
-            listTitleA.style.cssText = 'font-weight:bold; font-size:12px; color:#8ab4f8;';
-            listTitleA.textContent = '📋 本機短語清單：';
-
-
-            const batchBtnA = document.createElement('button');
-            batchBtnA.className = 'gas-btn-action-outline';
-            batchBtnA.style.cssText = 'width:auto !important; height:26px !important; min-height:26px !important; font-size:11px !important; padding:2px 10px !important;';
-            batchBtnA.textContent = '🏷️ 批次分類管理...';
-            batchBtnA.onclick = () => openBatchCategoryWizard('local');
-
-
-            nativeAppend.call(batchBarA, listTitleA);
-            nativeAppend.call(batchBarA, batchBtnA);
-            nativeAppend.call(paneLocal, batchBarA);
-
-
-            const listA = document.createElement('div');
-            listA.id = 'gas-modal-list-local';
-            listA.style.cssText = 'max-height:140px; overflow-y:auto; border:1px solid #5f6368; border-radius:4px; padding:6px; margin-bottom:10px;';
-            nativeAppend.call(paneLocal, listA);
-
-
-            const addTitleA = document.createElement('h5');
-            addTitleA.textContent = '新增/編輯本機短語：';
-            addTitleA.style.margin = '10px 0 5px 0';
-            nativeAppend.call(paneLocal, addTitleA);
-
-
-            const rowFormA = document.createElement('div');
-            rowFormA.style.cssText = 'display: flex; gap: 8px; margin-bottom: 6px;';
-
-
-            const formTitleA = document.createElement('input');
-            formTitleA.placeholder = '短語名稱';
-            formTitleA.style.cssText = 'flex: 2; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            const formCategoryA = document.createElement('input');
-            formCategoryA.placeholder = '分類標籤 (預設: 一般)';
-            formCategoryA.style.cssText = 'flex: 1; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            nativeAppend.call(rowFormA, formTitleA);
-            nativeAppend.call(rowFormA, formCategoryA);
-            nativeAppend.call(paneLocal, rowFormA);
-
-
-            const formContentA = document.createElement('textarea');
-            formContentA.placeholder = '欲插入的文字內容';
-            formContentA.rows = 3;
-            formContentA.style.cssText = 'width:100%; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; margin-bottom:8px; font-size:12px; resize:vertical;';
-            nativeAppend.call(paneLocal, formContentA);
-
-
-            const submitA = document.createElement('button');
-            submitA.className = 'gas-btn-action-primary';
-            submitA.textContent = '新增本機短語';
-            let editingIdxA = -1;
-            submitA.onclick = () => {
-                const title = formTitleA.value.trim();
-                const content = formContentA.value;
-                const category = formCategoryA.value.trim() || '一般';
-                if (!title) { showToast('請輸入名稱', 'error'); return; }
-                if (editingIdxA === -1) {
-                    localTemplates.push({ id: generateId(), title, content, category });
-                } else {
-                    const originalId = localTemplates[editingIdxA] ? localTemplates[editingIdxA].id : null;
-                    localTemplates[editingIdxA] = { id: originalId || generateId(), title, content, category };
-                    editingIdxA = -1;
-                    submitA.textContent = '新增本機短語';
-                }
-                formTitleA.value = '';
-                formCategoryA.value = '';
-                formContentA.value = '';
-                saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                renderListA();
-            };
-            nativeAppend.call(paneLocal, submitA);
-
-
-            // --- Tab 3: 雲端長篇 ---
-            const batchBarB = document.createElement('div');
-            batchBarB.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;';
-
-
-            const listTitleB = document.createElement('span');
-            listTitleB.style.cssText = 'font-weight:bold; font-size:12px; color:#8ab4f8;';
-            listTitleB.textContent = '☁️ 雲端長篇對照清單：';
-
-
-            const batchBtnB = document.createElement('button');
-            batchBtnB.className = 'gas-btn-action-outline';
-            batchBtnB.style.cssText = 'width:auto !important; height:26px !important; min-height:26px !important; font-size:11px !important; padding:2px 10px !important;';
-            batchBtnB.textContent = '🏷️ 批次分類管理...';
-            batchBtnB.onclick = () => openBatchCategoryWizard('cloud');
-
-
-            nativeAppend.call(batchBarB, listTitleB);
-            nativeAppend.call(batchBarB, batchBtnB);
-            nativeAppend.call(paneCloud, batchBarB);
-
-
-            const listB = document.createElement('div');
-            listB.id = 'gas-modal-list-cloud';
-            listB.style.cssText = 'max-height:140px; overflow-y:auto; border:1px solid #5f6368; border-radius:4px; padding:6px; margin-bottom:10px;';
-            nativeAppend.call(paneCloud, listB);
-
-
-            const cloudFormHeader = document.createElement('div');
-            cloudFormHeader.className = 'gas-card-header';
-            cloudFormHeader.style.cssText = 'margin-top: 10px; margin-bottom: 6px;';
-
-
-            const addTitleB = document.createElement('span');
-            addTitleB.textContent = '新增/編輯雲端長篇對照：';
-            addTitleB.style.cssText = 'font-weight: bold; font-size: 13px; color: #8ab4f8;';
-
-
-            const cloudDirectLink = document.createElement('a');
-            cloudDirectLink.className = 'gas-floating-link-btn disabled';
-            cloudDirectLink.target = '_blank';
-            cloudDirectLink.href = '#';
-            cloudDirectLink.textContent = '🔗 雲端直達 ↗';
-            cloudDirectLink.title = '請先輸入或載入有效連結';
-
-
-            nativeAppend.call(cloudFormHeader, addTitleB);
-            nativeAppend.call(cloudFormHeader, cloudDirectLink);
-            nativeAppend.call(paneCloud, cloudFormHeader);
-
-
-            const rowFormB = document.createElement('div');
-            rowFormB.style.cssText = 'display: flex; gap: 8px; margin-bottom: 6px;';
-
-
-            const formTitleB = document.createElement('input');
-            formTitleB.placeholder = '名稱 (如: 浮動按鈕UI指令)';
-            formTitleB.style.cssText = 'flex: 2; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            const formCategoryB = document.createElement('input');
-            formCategoryB.placeholder = '分類 (預設: 一般)';
-            formCategoryB.style.cssText = 'flex: 1; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            nativeAppend.call(rowFormB, formTitleB);
-            nativeAppend.call(rowFormB, formCategoryB);
-            nativeAppend.call(paneCloud, rowFormB);
-
-
-            const formUrlB = document.createElement('input');
-            formUrlB.placeholder = 'Google Drive / Doc 可共享連結';
-            formUrlB.style.cssText = 'width:100%; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; margin-bottom:6px; font-size:13px;';
-
-
-            // HF-04：白名單協定校驗
-            const updateCloudDirectLink = () => {
-                const urlVal = formUrlB.value.trim();
-                if (isSafeHttpUrl(urlVal)) {
-                    cloudDirectLink.href = urlVal;
-                    cloudDirectLink.classList.remove('disabled');
-                    cloudDirectLink.title = '於新分頁開啟此雲端文件 ↗';
-                } else {
-                    cloudDirectLink.href = '#';
-                    cloudDirectLink.classList.add('disabled');
-                    cloudDirectLink.title = urlVal ? '網址協定不安全，僅支援 http/https' : '請先輸入或載入有效連結';
-                }
-            };
-            formUrlB.oninput = updateCloudDirectLink;
-            formUrlB.onchange = updateCloudDirectLink;
-            nativeAppend.call(paneCloud, formUrlB);
-
-
-            const formModeB = document.createElement('select');
-            formModeB.className = 'gas-select';
-            formModeB.style.cssText = 'width:100%; margin-bottom:10px; font-size:13px;';
-            const optMode1 = document.createElement('option');
-            optMode1.value = 'text';
-            optMode1.textContent = '📥 下載並直接插入文字';
-            const optMode2 = document.createElement('option');
-            optMode2.value = 'url_context';
-            optMode2.textContent = '🔗 插入網址 + 自動開啟 URL Context 側邊欄';
-            nativeAppend.call(formModeB, optMode1);
-            nativeAppend.call(formModeB, optMode2);
-            nativeAppend.call(paneCloud, formModeB);
-
-
-            const submitB = document.createElement('button');
-            submitB.className = 'gas-btn-action-primary';
-            submitB.textContent = '新增雲端對照';
-            let editingIdxB = -1;
-            submitB.onclick = () => {
-                const title = formTitleB.value.trim();
-                const url = formUrlB.value.trim();
-                const mode = formModeB.value;
-                const category = formCategoryB.value.trim() || '一般';
-                if (!title || !url) { showToast('請填寫完整資訊', 'error'); return; }
-                if (editingIdxB === -1) {
-                    cloudTemplates.push({ title, url, mode, category });
-                } else {
-                    cloudTemplates[editingIdxB] = { title, url, mode, category };
-                    editingIdxB = -1;
-                    submitB.textContent = '新增雲端對照';
-                }
-                formTitleB.value = '';
-                formCategoryB.value = '';
-                formUrlB.value = '';
-                formModeB.value = 'text';
-                updateCloudDirectLink();
-                saveAllData({ updateCloud: true });
-                renderListB();
-            };
-            nativeAppend.call(paneCloud, submitB);
-
-
-            // --- Tab 4: 介面設定 (HF-02：所有控制項全面單鍵 Patch 化) ---
-            function renderPaneInterface() {
-                paneInterface.textContent = '';
-                const paneInterfaceContainer = document.createElement('div');
-                paneInterfaceContainer.style.cssText = 'display:flex; flex-direction:column; gap:12px;';
-
-
-                const globSection = document.createElement('div');
-                globSection.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-
-
-                const globTitle = document.createElement('div');
-                globTitle.style.cssText = 'font-weight:bold; font-size:14px; color:#8ab4f8;';
-                globTitle.textContent = '⚙️ 全域定位與收納設定';
-                nativeAppend.call(globSection, globTitle);
-
-
-                // 位置模式 (三態) + [📍 歸位] 按鈕
-                const posRow = document.createElement('div');
-                posRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px;';
-                
-                const posLabel = document.createElement('span');
-                posLabel.textContent = '工具按鈕位置：';
-                posLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const posControls = document.createElement('div');
-                posControls.style.cssText = 'display:flex; align-items:center; gap:6px;';
-
-
-                const posSelect = document.createElement('select');
-                posSelect.className = 'gas-select';
-                posSelect.style.width = '160px';
-                const optFooter = document.createElement('option');
-                optFooter.value = 'footer';
-                optFooter.textContent = '底部輸入框旁';
-                const optSidebar = document.createElement('option');
-                optSidebar.value = 'sidebar';
-                optSidebar.textContent = '左側導覽列';
-                const optFloating = document.createElement('option');
-                optFloating.value = 'floating';
-                optFloating.textContent = '自由懸浮 (Floating)';
-
-
-                nativeAppend.call(posSelect, optFooter);
-                nativeAppend.call(posSelect, optSidebar);
-                nativeAppend.call(posSelect, optFloating);
-                posSelect.value = localPosition;
-                posSelect.onchange = (e) => {
-                    localPosition = e.target.value;
-                    runtimeFallbackFloatingHost = null;
-                    mountRetryMap[currentHost] = 0;
-                    persistSiteDictPatch('sitePositions', currentHost, localPosition);
-                    injectUI(true);
-                };
-
-
-                const resetPosBtn = document.createElement('button');
-                resetPosBtn.className = 'gas-btn-action-outline';
-                resetPosBtn.style.cssText = 'width:auto !important; padding:4px 8px !important; font-size:12px !important;';
-                resetPosBtn.textContent = '📍 歸位';
-                resetPosBtn.title = '重置當前站點位置偏好至預設位置並展開';
-                resetPosBtn.onclick = () => {
-                    resetUiPosition();
-                    localPosition = getEffectivePosition();
-                    posSelect.value = localPosition;
-                };
-
-
-                nativeAppend.call(posControls, posSelect);
-                nativeAppend.call(posControls, resetPosBtn);
-                nativeAppend.call(posRow, posLabel);
-                nativeAppend.call(posRow, posControls);
-                nativeAppend.call(globSection, posRow);
-
-
-                // 懸浮收納態外觀
-                const collapseModeRow = document.createElement('div');
-                collapseModeRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between;';
-                const collapseLabel = document.createElement('span');
-                collapseLabel.textContent = '懸浮收納態外觀：';
-                collapseLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const collapseSelect = document.createElement('select');
-                collapseSelect.className = 'gas-select';
-                collapseSelect.style.width = '160px';
-                const optOrb = document.createElement('option');
-                optOrb.value = 'orb';
-                optOrb.textContent = '🎯 發光小光球 (Orb)';
-                const optDock = document.createElement('option');
-                optDock.value = 'dock';
-                optDock.textContent = '側邊貼邊把手 (Dock)';
-                const optDis = document.createElement('option');
-                optDis.value = 'disabled';
-                optDis.textContent = '完全停用收納';
-                nativeAppend.call(collapseSelect, optOrb);
-                nativeAppend.call(collapseSelect, optDock);
-                nativeAppend.call(collapseSelect, optDis);
-                collapseSelect.value = localCollapseMode;
-                collapseSelect.onchange = (e) => {
-                    localCollapseMode = e.target.value;
-                    persistConfigPatch({ collapseMode: localCollapseMode });
-                    injectUI(true);
-                };
-                nativeAppend.call(collapseModeRow, collapseLabel);
-                nativeAppend.call(collapseModeRow, collapseSelect);
-                nativeAppend.call(globSection, collapseModeRow);
-
-
-                // 貼邊把手預設側
-                const dockSideRow = document.createElement('div');
-                dockSideRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between;';
-                const dockSideLabel = document.createElement('span');
-                dockSideLabel.textContent = '貼邊把手預設側：';
-                dockSideLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const dockSideSelect = document.createElement('select');
-                dockSideSelect.className = 'gas-select';
-                dockSideSelect.style.width = '160px';
-                const optLeft = document.createElement('option');
-                optLeft.value = 'left';
-                optLeft.textContent = '螢幕左壁';
-                const optRight = document.createElement('option');
-                optRight.value = 'right';
-                optRight.textContent = '螢幕右壁';
-                nativeAppend.call(dockSideSelect, optLeft);
-                nativeAppend.call(dockSideSelect, optRight);
-                dockSideSelect.value = localDockSide;
-                dockSideSelect.onchange = (e) => {
-                    localDockSide = e.target.value;
-                    persistConfigPatch({ dockSide: localDockSide });
-                    injectUI(true);
-                };
-                nativeAppend.call(dockSideRow, dockSideLabel);
-                nativeAppend.call(dockSideRow, dockSideSelect);
-                nativeAppend.call(globSection, dockSideRow);
-
-
-                // 分類膠囊排列佈局模式
-                const catLayoutRow = document.createElement('div');
-                catLayoutRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between;';
-                const catLayoutLabel = document.createElement('span');
-                catLayoutLabel.textContent = '分類膠囊排列佈局：';
-                catLayoutLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const catLayoutSelect = document.createElement('select');
-                catLayoutSelect.className = 'gas-select';
-                catLayoutSelect.style.width = '160px';
-                const optWrap = document.createElement('option');
-                optWrap.value = 'wrap';
-                optWrap.textContent = '多排流動折行 [推薦]';
-                const optScroll = document.createElement('option');
-                optScroll.value = 'scroll';
-                optScroll.textContent = '單排水平滑動';
-                nativeAppend.call(catLayoutSelect, optWrap);
-                nativeAppend.call(catLayoutSelect, optScroll);
-                catLayoutSelect.value = localCategoryLayoutMode;
-                catLayoutSelect.onchange = (e) => {
-                    localCategoryLayoutMode = e.target.value;
-                    persistConfigPatch({ categoryLayoutMode: localCategoryLayoutMode });
-                    injectUI(true);
-                };
-                nativeAppend.call(catLayoutRow, catLayoutLabel);
-                nativeAppend.call(catLayoutRow, catLayoutSelect);
-                nativeAppend.call(globSection, catLayoutRow);
-
-
-                // 自動收納與全域連動 Checkbox
-                const autoCollapseRow = document.createElement('div');
-                autoCollapseRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const autoCollapseCb = document.createElement('input');
-                autoCollapseCb.type = 'checkbox';
-                autoCollapseCb.id = 'gas-chk-auto-collapse';
-                autoCollapseCb.checked = localAutoCollapseOnInsert;
-                autoCollapseCb.onchange = (e) => {
-                    localAutoCollapseOnInsert = e.target.checked;
-                    persistConfigPatch({ autoCollapseOnInsert: localAutoCollapseOnInsert });
-                    injectUI(true);
-                };
-                const autoCollapseLbl = document.createElement('label');
-                autoCollapseLbl.htmlFor = 'gas-chk-auto-collapse';
-                autoCollapseLbl.textContent = '點擊插入按鈕後自動收納（節省可視空間）';
-                autoCollapseLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(autoCollapseRow, autoCollapseCb);
-                nativeAppend.call(autoCollapseRow, autoCollapseLbl);
-                nativeAppend.call(globSection, autoCollapseRow);
-
-
-                const globalSyncRow = document.createElement('div');
-                globalSyncRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const globalSyncCb = document.createElement('input');
-                globalSyncCb.type = 'checkbox';
-                globalSyncCb.id = 'gas-chk-global-sync';
-                globalSyncCb.checked = localGlobalCollapseSync;
-                globalSyncCb.onchange = (e) => {
-                    localGlobalCollapseSync = e.target.checked;
-                    persistConfigPatch({ globalCollapseSync: localGlobalCollapseSync });
-                    injectUI(true);
-                };
-                const globalSyncLbl = document.createElement('label');
-                globalSyncLbl.htmlFor = 'gas-chk-global-sync';
-                globalSyncLbl.textContent = '全域跨站連動收納態（一處收納，所有分頁同步）';
-                globalSyncLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(globalSyncRow, globalSyncCb);
-                nativeAppend.call(globalSyncRow, globalSyncLbl);
-                nativeAppend.call(globSection, globalSyncRow);
-
-
-                // 前綴開關
-                const prefixRow = document.createElement('div');
-                prefixRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const prefixCheckbox = document.createElement('input');
-                prefixCheckbox.type = 'checkbox';
-                prefixCheckbox.id = 'gas-checkbox-prefix';
-                prefixCheckbox.checked = localShowPrefix;
-                prefixCheckbox.onchange = (e) => { 
-                    localShowPrefix = e.target.checked; 
-                    persistConfigPatch({ showPrefix: localShowPrefix });
-                    injectUI(true);
-                };
-                const prefixLabel = document.createElement('label');
-                prefixLabel.htmlFor = 'gas-checkbox-prefix';
-                prefixLabel.textContent = '顯示選單選項前綴（如 [本機]、[雲端]）';
-                prefixLabel.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(prefixRow, prefixCheckbox);
-                nativeAppend.call(prefixRow, prefixLabel);
-                nativeAppend.call(globSection, prefixRow);
-
-
-                // 分類膠囊數量統計開關
-                const catCountRow = document.createElement('div');
-                catCountRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const catCountCb = document.createElement('input');
-                catCountCb.type = 'checkbox';
-                catCountCb.id = 'gas-chk-cat-count';
-                catCountCb.checked = localShowCategoryCount;
-                catCountCb.onchange = (e) => {
-                    localShowCategoryCount = e.target.checked;
-                    persistConfigPatch({ showCategoryCount: localShowCategoryCount });
-                    injectUI(true);
-                };
-                const catCountLbl = document.createElement('label');
-                catCountLbl.htmlFor = 'gas-chk-cat-count';
-                catCountLbl.textContent = '顯示分類膠囊數量統計（如 [全部 (10)]）';
-                catCountLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(catCountRow, catCountCb);
-                nativeAppend.call(catCountRow, catCountLbl);
-                nativeAppend.call(globSection, catCountRow);
-
-
-                // 下拉選單滑鼠滾輪循環選取開關
-                const selectLoopRow = document.createElement('div');
-                selectLoopRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const selectLoopCb = document.createElement('input');
-                selectLoopCb.type = 'checkbox';
-                selectLoopCb.id = 'gas-chk-select-loop';
-                selectLoopCb.checked = localEnableSelectLoop;
-                selectLoopCb.onchange = (e) => {
-                    localEnableSelectLoop = e.target.checked;
-                    persistConfigPatch({ enableSelectLoop: localEnableSelectLoop });
-                    injectUI(true);
-                };
-                const selectLoopLbl = document.createElement('label');
-                selectLoopLbl.htmlFor = 'gas-chk-select-loop';
-                selectLoopLbl.textContent = '啟用選單滑鼠滾輪循環選取 (預設開啟)';
-                selectLoopLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(selectLoopRow, selectLoopCb);
-                nativeAppend.call(selectLoopRow, selectLoopLbl);
-                nativeAppend.call(globSection, selectLoopRow);
-
-
-                nativeAppend.call(paneInterfaceContainer, globSection);
-
-
-                // 分類高對比自訂色彩設定卡片
-                const colorSection = document.createElement('div');
-                colorSection.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-
-
-                const colorTitle = document.createElement('div');
-                colorTitle.style.cssText = 'font-weight:bold; font-size:14px; color:#8ab4f8;';
-                colorTitle.textContent = '🎨 分類膠囊高對比色彩標記';
-                nativeAppend.call(colorSection, colorTitle);
-
-
-                const colorTip = document.createElement('p');
-                colorTip.style.cssText = 'color:#9aa0a6; font-size:12px; margin:0; line-height:1.4;';
-                colorTip.textContent = '為特定分類指定高對比識別色（提供 6 款 High-Contrast 質感色盤）：';
-                nativeAppend.call(colorSection, colorTip);
-
-
-                const palette = [
-                    { name: '預設(無)', color: '' },
-                    { name: '科技藍', color: '#1a73e8' },
-                    { name: '翡翠綠', color: '#1e8e3e' },
-                    { name: '琥珀橙', color: '#e37400' },
-                    { name: '赤焰紅', color: '#d93025' },
-                    { name: '紫羅蘭', color: '#8430ce' },
-                    { name: '極光青', color: '#007b83' }
-                ];
-
-
-                const categories = extractCategories().filter(c => c !== '全部');
-                if (categories.length === 0) {
-                    const noCat = document.createElement('span');
-                    noCat.style.cssText = 'font-size:12px; color:#9aa0a6;';
-                    noCat.textContent = '(目前無自訂分類標籤)';
-                    nativeAppend.call(colorSection, noCat);
-                } else {
-                    const colorGrid = document.createElement('div');
-                    colorGrid.style.cssText = 'display:flex; flex-direction:column; gap:6px; max-height:130px; overflow-y:auto; padding:4px; border:1px solid #5f6368; border-radius:4px; background:#1e1f20;';
-
-
-                    categories.forEach(cat => {
-                        const row = document.createElement('div');
-                        row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:3px 6px; border-bottom:1px solid rgba(255,255,205,0.04);';
-
-
-                        const label = document.createElement('span');
-                        label.textContent = cat;
-                        label.style.cssText = 'font-size:13px; color:#fff; font-weight:bold;';
-                        nativeAppend.call(row, label);
-
-
-                        const colorSelect = document.createElement('select');
-                        colorSelect.className = 'gas-select';
-                        colorSelect.style.cssText = 'width:120px; height:24px !important; min-height:24px !important; font-size:11px !important; padding:1px 6px;';
-
-
-                        palette.forEach(p => {
-                            const opt = document.createElement('option');
-                            opt.value = p.color;
-                            opt.textContent = p.name;
-                            if ((localCategoryColors[cat] || '') === p.color) {
-                                opt.selected = true;
-                            }
-                            nativeAppend.call(colorSelect, opt);
-                        });
-
-
-                        colorSelect.onchange = (e) => {
-                            const chosen = e.target.value;
-                            if (chosen) {
-                                localCategoryColors[cat] = chosen;
-                            } else {
-                                delete localCategoryColors[cat];
-                            }
-                            persistConfigPatch({ categoryColors: localCategoryColors });
-                            injectUI(true);
-                        };
-
-
-                        nativeAppend.call(row, colorSelect);
-                        nativeAppend.call(colorGrid, row);
-                    });
-
-
-                    nativeAppend.call(colorSection, colorGrid);
-                }
-                nativeAppend.call(paneInterfaceContainer, colorSection);
-
-
-                // 大 UI 與內層字型設定
-                const scaleSection = document.createElement('div');
-                scaleSection.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-                
-                const scaleTitle = document.createElement('div');
-                scaleTitle.style.cssText = 'font-weight:bold; font-size:14px; color:#aecbfa;';
-                scaleTitle.textContent = '🎨 大 UI 面板比例與字型微調設定';
-                nativeAppend.call(scaleSection, scaleTitle);
-
-
-                const outerSizeRow = document.createElement('div');
-                outerSizeRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
-                const outerSizeLabel = document.createElement('span');
-                outerSizeLabel.textContent = '大 UI 介面大小 (px)：';
-                outerSizeLabel.style.cssText = 'font-size:13px;';
-                
-                modalSizeInput = document.createElement('input');
-                modalSizeInput.type = 'number';
-                modalSizeInput.style.cssText = 'width:70px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:4px; border-radius:4px; text-align:center; font-size:13px; outline:none;';
-                modalSizeInput.value = getSiteModalFontSize();
-                modalSizeInput.oninput = (e) => previewModalFontSize(e.target.value);
-                modalSizeInput.onchange = (e) => saveModalFontSize(e.target.value);
-
-
-                nativeAppend.call(outerSizeRow, outerSizeLabel);
-                nativeAppend.call(outerSizeRow, modalSizeInput);
-                nativeAppend.call(scaleSection, outerSizeRow);
-
-
-                // 小 UI 膠囊與按鈕字型 (9 ~ 24px)
-                const miniBtnSizeRow = document.createElement('div');
-                miniBtnSizeRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
-                const miniBtnSizeLabel = document.createElement('span');
-                miniBtnSizeLabel.textContent = '小 UI 膠囊與按鈕字型 (px)：';
-                miniBtnSizeLabel.style.cssText = 'font-size:13px;';
-                const miniBtnSizeInput = document.createElement('input');
-                miniBtnSizeInput.type = 'number';
-                miniBtnSizeInput.style.cssText = 'width:70px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:4px; border-radius:4px; text-align:center; font-size:13px; outline:none;';
-                miniBtnSizeInput.value = localMiniBtnFontSize;
-                miniBtnSizeInput.min = '9';
-                miniBtnSizeInput.max = '24';
-                miniBtnSizeInput.step = '1';
-                miniBtnSizeInput.onchange = (e) => {
-                    const parsed = parseInt(e.target.value);
-                    if (!isNaN(parsed) && parsed >= 9 && parsed <= 24) {
-                        localMiniBtnFontSize = parsed;
-                        mutateAndPersistConfig((latest) => {
-                            if (!latest.siteMiniBtnFontSizes || typeof latest.siteMiniBtnFontSizes !== 'object') latest.siteMiniBtnFontSizes = {};
-                            latest.siteMiniBtnFontSizes[currentHost] = parsed;
-                            latest.miniBtnFontSize = parsed;
-                        });
-                        injectUI(true);
-                    } else {
-                        miniBtnSizeInput.value = localMiniBtnFontSize;
-                    }
-                };
-                nativeAppend.call(miniBtnSizeRow, miniBtnSizeLabel);
-                nativeAppend.call(miniBtnSizeRow, miniBtnSizeInput);
-                nativeAppend.call(scaleSection, miniBtnSizeRow);
-
-
-                const innerSizeRow = document.createElement('div');
-                innerSizeRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
-                const innerSizeLabel = document.createElement('span');
-                innerSizeLabel.textContent = '內嵌滑軌窗口字型大小 (px)：';
-                innerSizeLabel.style.cssText = 'font-size:13px;';
-                const innerSizeInput = document.createElement('input');
-                innerSizeInput.type = 'number';
-                innerSizeInput.style.cssText = 'width:70px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:4px; border-radius:4px; text-align:center; font-size:13px; outline:none;';
-                innerSizeInput.value = getSiteInnerFontSize();
-                innerSizeInput.onchange = (e) => {
-                    const parsed = parseInt(e.target.value);
-                    if (!parsed || parsed <= 0) return;
-                    persistSiteDictPatch('siteInnerFontSizes', currentHost, parsed);
-                    modalContainer.style.setProperty('--gas-modal-inner-fs', `${parsed}px`);
-                };
-
-
-                nativeAppend.call(innerSizeRow, innerSizeLabel);
-                nativeAppend.call(innerSizeRow, innerSizeInput);
-                nativeAppend.call(scaleSection, innerSizeRow);
-
-
-                nativeAppend.call(paneInterfaceContainer, scaleSection);
-                nativeAppend.call(paneInterface, paneInterfaceContainer);
-            }
-
-
-            renderPaneInterface();
-
-
-            // FIX-14：抽取共用 buildCleanPayload 並修正基準字級匯出 (FIX-09)
-            function buildCleanPayload() {
-                return {
-                    templates: config.templates,
-                    cloudTemplates: config.cloudTemplates,
-                    customLinks: config.customLinks,
-                    sheetUrl: config.sheetUrl,
-                    showPrefix: config.showPrefix !== false,
-                    showCategoryCount: !!config.showCategoryCount,
-                    categoryLayoutMode: config.categoryLayoutMode,
-                    categoryColors: config.categoryColors,
-                    fontSize: config.fontSize || 17,
-                    siteModalFontSize: getSiteModalFontSize(),
-                    miniBtnFontSize: getMiniBtnFontSize(),
-                    siteInnerFontSize: getSiteInnerFontSize(),
-                    enableSelectLoop: config.enableSelectLoop !== false,
-                    autoCollapseOnInsert: !!config.autoCollapseOnInsert,
-                    globalCollapseSync: !!config.globalCollapseSync,
-                    collapseMode: config.collapseMode || 'orb',
-                    dockSide: config.dockSide || 'left'
-                };
-            }
-
-
-            // --- Tab 5: 雙向匯出 ---
-            function renderPaneExport() {
-                paneExport.textContent = '';
-                const paneExportContainer = document.createElement('div');
-                paneExportContainer.style.cssText = 'display:flex; flex-direction:column; gap:12px;';
-
-
-                const topGrid = document.createElement('div');
-                topGrid.className = 'gas-export-top-grid';
-
-
-                const syncCard = document.createElement('div');
-                syncCard.className = 'gas-sync-card';
-
-
-                const syncCardHeader = document.createElement('div');
-                syncCardHeader.className = 'gas-card-header';
-                const syncTitleText = document.createElement('span');
-                syncTitleText.textContent = '🌐 雲端 JSON 同步';
-                nativeAppend.call(syncCardHeader, syncTitleText);
-
-
-                const jsonSyncLink = document.createElement('a');
-                jsonSyncLink.className = 'gas-floating-link-btn disabled';
-                jsonSyncLink.target = '_blank';
-                jsonSyncLink.href = '#';
-                jsonSyncLink.textContent = '🔗 雲端 Doc ↗';
-
-
-                // HF-04：白名單協定校驗
-                const updateDocLinkHref = () => {
-                    const candidate = (localJsonSyncUrl || '').trim();
-                    if (isSafeHttpUrl(candidate)) {
-                        jsonSyncLink.href = candidate;
-                        jsonSyncLink.classList.remove('disabled');
-                    } else {
-                        jsonSyncLink.href = '#';
-                        jsonSyncLink.classList.add('disabled');
-                    }
-                };
-                updateDocLinkHref();
-
-
-                nativeAppend.call(syncCardHeader, jsonSyncLink);
-                nativeAppend.call(syncCard, syncCardHeader);
-
-
-                const jsonSyncInput = document.createElement('input');
-                jsonSyncInput.id = 'gas-json-sync-input';
-                jsonSyncInput.type = 'text';
-                jsonSyncInput.placeholder = '貼上 JSON Doc 連結...';
-                jsonSyncInput.value = localJsonSyncUrl;
-                jsonSyncInput.oninput = (e) => {
-                    localJsonSyncUrl = e.target.value.trim();
-                    updateDocLinkHref();
-                };
-                // HF-02：單鍵 Patch 化，嚴禁觸碰 templates / cloudTemplates
-                jsonSyncInput.onchange = (e) => {
-                    localJsonSyncUrl = e.target.value.trim();
-                    updateDocLinkHref();
-                    persistConfigPatch({ jsonSyncUrl: localJsonSyncUrl });
-                };
-                nativeAppend.call(syncCard, jsonSyncInput);
-
-
-                const jsonSyncBtn = document.createElement('button');
-                jsonSyncBtn.id = 'gas-btn-sync-doc';
-                jsonSyncBtn.className = 'gas-btn-action-green';
-                jsonSyncBtn.textContent = '🔄 一鍵從雲端同步配置 (覆蓋)';
-                jsonSyncBtn.onclick = () => syncFromJsonDoc();
-                nativeAppend.call(syncCard, jsonSyncBtn);
-
-
-                const exportCard = document.createElement('div');
-                exportCard.className = 'gas-export-card';
-
-
-                const exportCardHeader = document.createElement('div');
-                exportCardHeader.className = 'gas-card-header';
-                const exportTitle = document.createElement('span');
-                exportTitle.textContent = '📤 匯出目前純內容';
-                nativeAppend.call(exportCardHeader, exportTitle);
-                nativeAppend.call(exportCard, exportCardHeader);
-
-
-                const stackedBtns = document.createElement('div');
-                stackedBtns.className = 'gas-export-stacked-btns';
-
-
-                const copyClipboardBtn = document.createElement('button');
-                copyClipboardBtn.className = 'gas-btn-copy-json';
-                copyClipboardBtn.textContent = '📋 複製純內容 JSON (供雲端同步)';
-                copyClipboardBtn.onclick = () => {
-                    copyToClipboard(JSON.stringify(buildCleanPayload(), null, 2));
-                };
-
-
-                const downloadCleanBtn = document.createElement('button');
-                downloadCleanBtn.className = 'gas-btn-download-json';
-                downloadCleanBtn.textContent = '💾 下載純內容檔案 (.json)';
-                downloadCleanBtn.onclick = () => {
-                    downloadJsonFile(JSON.stringify(buildCleanPayload(), null, 2), 'gas_quick_insert_clean.json');
-                };
-                nativeAppend.call(stackedBtns, copyClipboardBtn);
-                nativeAppend.call(stackedBtns, downloadCleanBtn);
-                nativeAppend.call(exportCard, stackedBtns);
-
-
-                nativeAppend.call(topGrid, syncCard);
-                nativeAppend.call(topGrid, exportCard);
-                nativeAppend.call(paneExportContainer, topGrid);
-
-
-                const customLinksCard = document.createElement('div');
-                customLinksCard.className = 'gas-custom-links-card';
-
-
-                const customLinksHeader = document.createElement('div');
-                customLinksHeader.className = 'gas-card-header';
-                const customLinksTitle = document.createElement('span');
-                customLinksTitle.textContent = '🔗 常用雲端連結快捷列';
-                nativeAppend.call(customLinksHeader, customLinksTitle);
-
-
-                let isExpanded = false;
-                const toggleAccordionBtn = document.createElement('button');
-                toggleAccordionBtn.className = 'gas-accordion-toggle-btn';
-                toggleAccordionBtn.textContent = '⚙️ 編輯網址 ▾';
-                nativeAppend.call(customLinksHeader, toggleAccordionBtn);
-                nativeAppend.call(customLinksCard, customLinksHeader);
-
-
-                const slotUrlRows = [];
-                for (let i = 0; i < 3; i++) {
-                    const linkSlot = localCustomLinks[i] || { name: `自訂連結 ${i + 1}`, url: '' };
-                    const slotDiv = document.createElement('div');
-                    slotDiv.className = 'gas-custom-link-slot';
-
-
-                    const slotHeaderRow = document.createElement('div');
-                    slotHeaderRow.className = 'gas-slot-header-row';
-
-
-                    const nameInput = document.createElement('input');
-                    nameInput.type = 'text';
-                    nameInput.className = 'gas-link-name-input';
-                    nameInput.placeholder = `連結名稱 ${i + 1}`;
-                    nameInput.value = linkSlot.name;
-                    // HF-02：單鍵 Patch 化
-                    nameInput.onchange = (e) => {
-                        localCustomLinks[i].name = e.target.value.trim();
-                        persistConfigPatch({ customLinks: localCustomLinks.slice(0, 3) });
-                    };
-
-
-                    const openBtn = document.createElement('a');
-                    openBtn.className = 'gas-floating-link-btn disabled';
-                    openBtn.target = '_blank';
-                    openBtn.href = '#';
-                    openBtn.textContent = '🔗 開啟 ↗';
-
-
-                    nativeAppend.call(slotHeaderRow, nameInput);
-                    nativeAppend.call(slotHeaderRow, openBtn);
-                    nativeAppend.call(slotDiv, slotHeaderRow);
-
-
-                    const slotUrlRow = document.createElement('div');
-                    slotUrlRow.className = 'gas-slot-url-row';
-                    slotUrlRow.style.display = 'none';
-
-
-                    const urlInput = document.createElement('input');
-                    urlInput.type = 'text';
-                    urlInput.className = 'gas-link-url-input';
-                    urlInput.placeholder = '貼上 Google Doc / Drive 或自訂網址...';
-                    urlInput.value = linkSlot.url;
-
-
-                    // HF-04：白名單協定校驗
-                    const updateSlotBtn = () => {
-                        const currentUrl = urlInput.value.trim();
-                        if (isSafeHttpUrl(currentUrl)) {
-                            openBtn.href = currentUrl;
-                            openBtn.classList.remove('disabled');
-                        } else {
-                            openBtn.href = '#';
-                            openBtn.classList.add('disabled');
-                        }
-                    };
-                    updateSlotBtn();
-
-
-                    urlInput.oninput = () => {
-                        localCustomLinks[i].url = urlInput.value.trim();
-                        updateSlotBtn();
-                    };
-                    // HF-02：單鍵 Patch 化
-                    urlInput.onchange = (e) => {
-                        localCustomLinks[i].url = e.target.value.trim();
-                        updateSlotBtn();
-                        persistConfigPatch({ customLinks: localCustomLinks.slice(0, 3) });
-                    };
-
-
-                    nativeAppend.call(slotUrlRow, urlInput);
-                    nativeAppend.call(slotDiv, slotUrlRow);
-                    nativeAppend.call(customLinksCard, slotDiv);
-                    slotUrlRows.push(slotUrlRow);
-                }
-
-
-                toggleAccordionBtn.onclick = (e) => {
-                    e.preventDefault();
-                    isExpanded = !isExpanded;
-                    toggleAccordionBtn.textContent = isExpanded ? '收合 ▴' : '⚙️ 編輯網址 ▾';
-                    slotUrlRows.forEach(row => { row.style.display = isExpanded ? 'block' : 'none'; });
-                };
-
-
-                nativeAppend.call(paneExportContainer, customLinksCard);
-
-
-                const wizardCard = document.createElement('div');
-                wizardCard.className = 'gas-wizard-card';
-
-
-                const wizardCardHeader = document.createElement('div');
-                wizardCardHeader.className = 'gas-card-header';
-                const wizardCardTitle = document.createElement('span');
-                wizardCardTitle.textContent = '📦 完整環境遷移與備份精靈';
-                nativeAppend.call(wizardCardHeader, wizardCardTitle);
-                nativeAppend.call(wizardCard, wizardCardHeader);
-
-
-                const wizardCardDesc = document.createElement('p');
-                wizardCardDesc.style.cssText = 'color:#9aa0a6; font-size:12px; margin:0 0 8px 0; line-height:1.4;';
-                wizardCardDesc.textContent = '當您購買新電腦或更換主要瀏覽器，欲將「既有視窗排版、懸浮座標與字型偏好」1:1 完整打包遷移時，請使用此精靈。';
-                nativeAppend.call(wizardCard, wizardCardDesc);
-
-
-                const wizardBtn = document.createElement('button');
-                wizardBtn.className = 'gas-btn-action-amber';
-                wizardBtn.textContent = '🚀 開啟模組化配置匯出精靈...';
-                wizardBtn.onclick = () => openBackupWizard();
-                nativeAppend.call(wizardCard, wizardBtn);
-
-
-                nativeAppend.call(paneExportContainer, wizardCard);
-                nativeAppend.call(paneExport, paneExportContainer);
-            }
-
-
-            // Footer
-            const modalFooter = document.createElement('div');
-            modalFooter.className = 'gas-modal-footer';
-            modalFooter.style.cssText = 'padding:12px 16px; display:flex; justify-content:flex-end; background:#1e1f20; border-top:1px solid #5f6368;';
-            const closeBtn = document.createElement('button');
-            closeBtn.className = 'gas-btn-action-primary';
-            closeBtn.style.cssText = 'width:auto !important; min-width:120px;';
-            closeBtn.textContent = '完成並關閉';
-            closeBtn.onclick = closeModalWithBlurGuard;
-            nativeAppend.call(modalFooter, closeBtn);
-
-
-            nativeAppend.call(modalContainer, modalFooter);
-            nativeAppend.call(modalOverlay, modalContainer);
-            nativeAppend.call(document.body, modalOverlay);
-
-
-            // 清單渲染函式
-            function renderListA() {
-                listA.textContent = '';
-                if (localTemplates.length === 0) {
-                    const el = document.createElement('div');
-                    el.style.cssText = 'color:#9aa0a6; text-align:center; padding:10px;';
-                    el.textContent = '本機無資料';
-                    nativeAppend.call(listA, el);
-                    return;
-                }
-                localTemplates.forEach((item, index) => {
-                    const row = document.createElement('div');
-                    row.style.cssText = 'display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05); align-items:center; gap:8px;';
-                    
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background: #1e1f20; border: 1px solid #5f6368; color: #aecbfa; padding: 1px 4px; border-radius: 4px; font-size: 10px; flex-shrink: 0;';
-                    catBadge.textContent = item.category || '一般';
-                    nativeAppend.call(row, catBadge);
-
-
-                    const name = document.createElement('span');
-                    name.textContent = `${index + 1}. ${item.title}`;
-                    name.style.cssText = 'flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;';
-                    nativeAppend.call(row, name);
-
-
-                    const btnGroup = document.createElement('div');
-                    btnGroup.style.cssText = 'display:flex; gap:3px; align-items:center; flex-shrink:0;';
-
-
-                    const topBtn = document.createElement('button');
-                    topBtn.textContent = '🔝';
-                    topBtn.disabled = index === 0;
-                    topBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    topBtn.onclick = () => {
-                        localTemplates.unshift(localTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const up = document.createElement('button');
-                    up.textContent = '▲';
-                    up.disabled = index === 0;
-                    up.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    up.onclick = () => {
-                        const temp = localTemplates[index];
-                        localTemplates[index] = localTemplates[index - 1];
-                        localTemplates[index - 1] = temp;
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const dn = document.createElement('button');
-                    dn.textContent = '▼';
-                    dn.disabled = index === localTemplates.length - 1;
-                    dn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    dn.onclick = () => {
-                        const temp = localTemplates[index];
-                        localTemplates[index] = localTemplates[index + 1];
-                        localTemplates[index + 1] = temp;
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const btmBtn = document.createElement('button');
-                    btmBtn.textContent = '🔚';
-                    btmBtn.disabled = index === localTemplates.length - 1;
-                    btmBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    btmBtn.onclick = () => {
-                        localTemplates.push(localTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const edit = document.createElement('button');
-                    edit.textContent = '修';
-                    edit.style.cssText = 'background:#3c4043; border:none; color:#8ab4f8; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    edit.onclick = () => {
-                        editingIdxA = index;
-                        formTitleA.value = item.title;
-                        formCategoryA.value = item.category || '一般';
-                        formContentA.value = item.content;
-                        submitA.textContent = '更新此短語';
-                    };
-
-
-                    const del = document.createElement('button');
-                    del.textContent = '刪';
-                    del.style.cssText = 'background:#c5221f; border:none; color:#fff; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    del.onclick = () => {
-                        localTemplates.splice(index, 1);
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    nativeAppend.call(btnGroup, topBtn);
-                    nativeAppend.call(btnGroup, up);
-                    nativeAppend.call(btnGroup, dn);
-                    nativeAppend.call(btnGroup, btmBtn);
-                    nativeAppend.call(btnGroup, edit);
-                    nativeAppend.call(btnGroup, del);
-                    nativeAppend.call(row, btnGroup);
-                    nativeAppend.call(listA, row);
-                });
-            }
-
-
-            function renderListB() {
-                listB.textContent = '';
-                if (cloudTemplates.length === 0) {
-                    const el = document.createElement('div');
-                    el.style.cssText = 'color:#9aa0a6; text-align:center; padding:10px;';
-                    el.textContent = '雲端無對照';
-                    nativeAppend.call(listB, el);
-                    return;
-                }
-                cloudTemplates.forEach((item, index) => {
-                    const row = document.createElement('div');
-                    row.style.cssText = 'display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05); align-items:center; gap:8px;';
-
-
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background: #1e1f20; border: 1px solid #5f6368; color: #aecbfa; padding: 1px 4px; border-radius: 4px; font-size: 10px; flex-shrink: 0;';
-                    catBadge.textContent = item.category || '一般';
-                    nativeAppend.call(row, catBadge);
-
-
-                    const prefixText = item.mode === 'text' ? '下載' : '網址';
-                    const displayText = localShowPrefix ? `[${prefixText}] ${item.title}` : item.title;
-
-
-                    const name = document.createElement('span');
-                    name.textContent = `${index + 1}. ${displayText}`;
-                    name.style.cssText = 'flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;';
-                    nativeAppend.call(row, name);
-
-
-                    const btnGroup = document.createElement('div');
-                    btnGroup.style.cssText = 'display:flex; gap:4px; align-items:center; flex-shrink:0;';
-
-
-                    const modeIcon = document.createElement('span');
-                    modeIcon.style.cssText = 'font-size: 12px; margin-right: 2px; user-select: none;';
-                    modeIcon.textContent = item.mode === 'url_context' ? '🔗' : '📥';
-                    modeIcon.title = item.mode === 'url_context' ? '網址模式' : '文字下載模式';
-
-
-                    const topBtn = document.createElement('button');
-                    topBtn.textContent = '🔝';
-                    topBtn.disabled = index === 0;
-                    topBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    topBtn.onclick = () => {
-                        cloudTemplates.unshift(cloudTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    const up = document.createElement('button');
-                    up.textContent = '▲';
-                    up.disabled = index === 0;
-                    up.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    up.onclick = () => {
-                        const temp = cloudTemplates[index];
-                        cloudTemplates[index] = cloudTemplates[index - 1];
-                        cloudTemplates[index - 1] = temp;
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    const dn = document.createElement('button');
-                    dn.textContent = '▼';
-                    dn.disabled = index === cloudTemplates.length - 1;
-                    dn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    dn.onclick = () => {
-                        const temp = cloudTemplates[index];
-                        cloudTemplates[index] = cloudTemplates[index + 1];
-                        cloudTemplates[index + 1] = temp;
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    const btmBtn = document.createElement('button');
-                    btmBtn.textContent = '🔚';
-                    btmBtn.disabled = index === cloudTemplates.length - 1;
-                    btmBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    btmBtn.onclick = () => {
-                        cloudTemplates.push(cloudTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    // [達] 按鈕：一鍵直達雲端文件 (HF-04：白名單協定校驗)
-                    const btnReach = document.createElement('button');
-                    btnReach.textContent = '達';
-                    const rawReachUrl = (item.url || '').trim();
-                    const hasSafeReachUrl = isSafeHttpUrl(rawReachUrl);
-                    btnReach.title = '達 (左鍵/中鍵: 新分頁開啟雲端文件)';
-                    if (hasSafeReachUrl) {
-                        btnReach.style.cssText = 'background: #1a73e8; border: none; color: #fff; font-size: 11px; padding: 2px 4px; border-radius: 3px; cursor: pointer;';
-                        const handleSafeOpen = (e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (!isSafeHttpUrl(item.url)) {
-                                showToast('網址協定不安全，已攔截開啟！', 'error');
-                                return;
-                            }
-                            window.open(item.url.trim(), '_blank');
-                        };
-                        btnReach.onclick = handleSafeOpen;
-                        btnReach.addEventListener('auxclick', (e) => {
-                            if (e.button === 1) handleSafeOpen(e);
-                        });
-                    } else {
-                        btnReach.style.cssText = 'background: #1a73e8; border: none; color: #fff; font-size: 11px; padding: 2px 4px; border-radius: 3px; opacity: 0.4; cursor: not-allowed;';
-                        const handleInvalidUrl = (e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            showToast(rawReachUrl ? '網址協定不安全，已攔截開啟！' : '該項目無有效網址！', 'error');
-                        };
-                        btnReach.onclick = handleInvalidUrl;
-                        btnReach.addEventListener('auxclick', (e) => {
-                            if (e.button === 1) handleInvalidUrl(e);
-                        });
-                    }
-
-
-                    // [修] 按鈕：左鍵編輯 / 中鍵直達 (HF-04：白名單協定校驗)
-                    const edit = document.createElement('button');
-                    edit.textContent = '修';
-                    edit.style.cssText = 'background:#3c4043; border:none; color:#8ab4f8; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    edit.title = '修 (左鍵: 編輯內容 / 中鍵: 新分頁開啟雲端文件)';
-                    edit.onclick = (e) => {
-                        if (e.button === 0) {
-                            editingIdxB = index;
-                            formTitleB.value = item.title;
-                            formCategoryB.value = item.category || '一般';
-                            formUrlB.value = item.url;
-                            formModeB.value = item.mode || 'text';
-                            submitB.textContent = '更新此雲端對照';
-                            updateCloudDirectLink();
-                        }
-                    };
-                    edit.addEventListener('auxclick', (e) => {
-                        if (e.button === 1) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const targetUrl = (item.url || '').trim();
-                            if (!targetUrl) {
-                                showToast('該項目無有效網址！', 'error');
-                            } else if (!isSafeHttpUrl(targetUrl)) {
-                                showToast('網址協定不安全，已攔截開啟！', 'error');
-                            } else {
-                                window.open(targetUrl, '_blank');
-                            }
-                        }
-                    });
-
-
-                    const del = document.createElement('button');
-                    del.textContent = '刪';
-                    del.style.cssText = 'background:#c5221f; border:none; color:#fff; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    del.onclick = () => {
-                        cloudTemplates.splice(index, 1);
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    nativeAppend.call(btnGroup, modeIcon);
-                    nativeAppend.call(btnGroup, topBtn);
-                    nativeAppend.call(btnGroup, up);
-                    nativeAppend.call(btnGroup, dn);
-                    nativeAppend.call(btnGroup, btmBtn);
-                    nativeAppend.call(btnGroup, btnReach);
-                    nativeAppend.call(btnGroup, edit);
-                    nativeAppend.call(btnGroup, del);
-                    nativeAppend.call(row, btnGroup);
-                    nativeAppend.call(listB, row);
-                });
-            }
-
-
-            // HF-02：遠端水合閉包無損同步 (刷新未處於編輯鎖定態之列表快照與 DOM，嚴禁重置或覆蓋表單輸入框)
-            onRemoteConfigHydrated = () => {
-                if (!document.getElementById('gas-modal-overlay')) return;
-
-
-                if (editingIdxA === -1) {
-                    localTemplates = JSON.parse(JSON.stringify(config.templates || []));
-                    renderListA();
-                    renderListSite();
-                }
-                if (editingIdxB === -1) {
-                    cloudTemplates = JSON.parse(JSON.stringify(config.cloudTemplates || []));
-                    cloudTemplates.forEach(t => {
-                        if (!t.mode) t.mode = 'text';
-                        if (!t.category) t.category = '一般';
-                    });
-                    renderListB();
-                }
-
-
-                localShowPrefix = config.showPrefix !== false;
-                localCollapseMode = config.collapseMode || 'orb';
-                localDockSide = config.dockSide || 'left';
-                localGlobalCollapseSync = !!config.globalCollapseSync;
-                localAutoCollapseOnInsert = !!config.autoCollapseOnInsert;
-                localShowCategoryCount = !!config.showCategoryCount;
-                localMiniBtnFontSize = getMiniBtnFontSize();
-                localEnableSelectLoop = config.enableSelectLoop !== false;
-                localCategoryLayoutMode = config.categoryLayoutMode || 'wrap';
-                localCategoryColors = JSON.parse(JSON.stringify(config.categoryColors || {}));
-                localPosition = getEffectivePosition();
-
-
-                if (document.activeElement !== sheetInput) {
-                    localSheetUrl = config.sheetUrl || '';
-                    sheetInput.value = localSheetUrl;
-                    updateSyncLink();
-                }
-                if (!document.activeElement || document.activeElement.id !== 'gas-json-sync-input') {
-                    localJsonSyncUrl = config.jsonSyncUrl || '';
-                }
-                if (!paneExport.contains(document.activeElement)) {
-                    localCustomLinks = JSON.parse(JSON.stringify(config.customLinks || DEFAULT_CONFIG.customLinks)).slice(0, 3);
-                }
-            };
-
-
-            // 試算表 CSV 下載同步
-            async function syncFromSheets(isAppend = false) {
-                try {
-                    const targetUrl = getGoogleSheetsCsvUrl(localSheetUrl || DEFAULT_CONFIG.sheetUrl);
-                    if (!targetUrl) throw new Error('試算表網址無效');
-                    const text = await fetchCloudData(targetUrl);
-                    if (isHtmlResponse(text)) {
-                        showToast('此字串於雲端非共享狀態，請至雲端確認檔案狀態。', 'error');
-                        alert('⚠️ 同步失敗！\n此試算表處於非共享狀態，請檢查共用設定。');
-                        return;
-                    }
-
-
-                    const fetched = parseCSV(text.trim());
-                    if (!fetched || fetched.length === 0) throw new Error('未能讀取到合法 CSV 資料');
-
-
-                    if (isAppend) {
-                        localTemplates = [...localTemplates, ...fetched];
-                        showToast(`成功追加 ${fetched.length} 個雲端短語！`);
-                    } else {
-                        if (confirm(`確認使用雲端 ${fetched.length} 個短語覆蓋目前本機短語嗎？\n(無法還原)`)) {
-                            localTemplates = fetched;
-                            showToast(`成功覆蓋並同步 ${fetched.length} 個短語！`);
-                        } else {
-                            return;
-                        }
-                    }
-                    saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                    renderListA();
-                } catch (err) {
-                    console.error(err);
-                    alert(`雲端同步失敗：\n${err.message}`);
-                    showToast('同步失敗！', 'error');
-                }
-            }
-
-
-            // Google Docs 一鍵 JSON 配置同步 (HF-01 + HF-03 + FIX-03/09/10)
-            async function syncFromJsonDoc() {
-                if (!localJsonSyncUrl) {
-                    showToast('請先填入 Google Doc 連結。', 'error');
-                    return;
-                }
-                showToast('正在從 Google Docs 下載 JSON 配置...', 'success');
-                try {
-                    const targetUrl = getGoogleDocRawUrl(localJsonSyncUrl);
-                    const rawText = await fetchCloudData(targetUrl);
-
-
-                    if (isHtmlResponse(rawText)) {
-                        showToast('此字串於雲端非共享狀態，請至雲端確認檔案狀態。', 'error');
-                        alert('⚠️ 同步失敗！\n此 Google Docs 處於非共享狀態。');
-                        return;
-                    }
-
-
-                    let parsed = null;
-                    try {
-                        parsed = JSON.parse(rawText);
-                    } catch (err) {
-                        const cleaned = sanitizeJsonString(rawText);
-                        parsed = JSON.parse(cleaned);
-                    }
-
-
-                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                        throw new Error('解析結果非有效的 JSON 物件格式。');
-                    }
-
-
-                    if (confirm('確定使用此雲端 JSON 配置「覆蓋」目前資料嗎？\n(若備份包含站點座標與分站字典，亦將一併精準還原)')) {
-                        const isValidDict = (obj) => !!(obj && typeof obj === 'object' && !Array.isArray(obj));
-
-
-                        // HF-03：解析陣列時過濾非純物件元素
-                        if (parsed.templates && Array.isArray(parsed.templates)) {
-                            localTemplates = JSON.parse(JSON.stringify(parsed.templates.filter(isPlainObject)));
-                            localTemplates.forEach(t => {
-                                if (!t.id) t.id = generateId();
-                                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                                if (typeof t.content !== 'string') t.content = t.content != null ? String(t.content) : '';
-                                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                                else t.category = t.category.trim();
-                            });
-                        }
-                        if (parsed.cloudTemplates && Array.isArray(parsed.cloudTemplates)) {
-                            cloudTemplates = JSON.parse(JSON.stringify(parsed.cloudTemplates.filter(isPlainObject)));
-                            cloudTemplates.forEach(t => {
-                                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                                if (typeof t.url !== 'string') t.url = t.url != null ? String(t.url) : '';
-                                if (!t.mode) t.mode = 'text';
-                                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                                else t.category = t.category.trim();
-                            });
-                        }
-                        if (parsed.customLinks && Array.isArray(parsed.customLinks)) {
-                            localCustomLinks = JSON.parse(JSON.stringify(parsed.customLinks.filter(isPlainObject).slice(0, 3)));
-                            localCustomLinks.forEach(l => {
-                                if (typeof l.name !== 'string') l.name = l.name != null ? String(l.name) : '';
-                                if (typeof l.url !== 'string') l.url = l.url != null ? String(l.url) : '';
-                            });
-                            while (localCustomLinks.length < 3) {
-                                localCustomLinks.push({ name: `自訂連結 ${localCustomLinks.length + 1}`, url: "" });
-                            }
-                        }
-                        if (typeof parsed.sheetUrl === 'string') {
-                            localSheetUrl = parsed.sheetUrl;
-                            sheetInput.value = localSheetUrl;
-                            updateSyncLink();
-                        }
-                        // HF-01：若匯入包含 jsonSyncUrl 字串，更新閉包變數；否則保留既有 localJsonSyncUrl
-                        const hasImportedJsonSyncUrl = typeof parsed.jsonSyncUrl === 'string';
-                        if (hasImportedJsonSyncUrl) {
-                            localJsonSyncUrl = parsed.jsonSyncUrl;
-                        }
-                        if (typeof parsed.showCategoryCount === 'boolean') {
-                            localShowCategoryCount = parsed.showCategoryCount;
-                        }
-                        if (typeof parsed.showPrefix === 'boolean') {
-                            localShowPrefix = parsed.showPrefix;
-                        }
-                        if (typeof parsed.autoCollapseOnInsert === 'boolean') {
-                            localAutoCollapseOnInsert = parsed.autoCollapseOnInsert;
-                        }
-                        if (typeof parsed.globalCollapseSync === 'boolean') {
-                            localGlobalCollapseSync = parsed.globalCollapseSync;
-                        }
-                        if (typeof parsed.enableSelectLoop === 'boolean') {
-                            localEnableSelectLoop = parsed.enableSelectLoop;
-                        }
-                        if (['orb', 'dock', 'disabled'].includes(parsed.collapseMode)) {
-                            localCollapseMode = parsed.collapseMode;
-                        }
-                        if (['left', 'right'].includes(parsed.dockSide)) {
-                            localDockSide = parsed.dockSide;
-                        }
-                        if (parsed.categoryLayoutMode && ['wrap', 'scroll'].includes(parsed.categoryLayoutMode)) {
-                            localCategoryLayoutMode = parsed.categoryLayoutMode;
-                        }
-                        if (isValidDict(parsed.categoryColors)) {
-                            localCategoryColors = JSON.parse(JSON.stringify(parsed.categoryColors));
-                        }
-
-
-                        // 記錄匯入與本地字典狀態，用於 FIX-09 字級防傳染判定
-                        const hasImportedSiteFontSizes = isValidDict(parsed.siteFontSizes);
-                        const hasImportedSiteModalFontSizes = isValidDict(parsed.siteModalFontSizes);
-                        const hasImportedSiteInnerFontSizes = isValidDict(parsed.siteInnerFontSizes);
-                        const hasImportedSiteMiniBtnFontSizes = isValidDict(parsed.siteMiniBtnFontSizes);
-
-
-                        const siteDictKeys = [
-                            'sitePositions', 'siteOrders', 'siteFontSizes',
-                            'siteModalFontSizes', 'siteInnerFontSizes', 'siteMiniBtnFontSizes',
-                            'siteCardWidths', 'siteFloatingPositions', 'siteCollapsed'
-                        ];
-
-
-                        mutateAndPersistConfig((latest) => {
-                            const hadHostFontSize = !!(latest.siteFontSizes && typeof latest.siteFontSizes[currentHost] === 'number' && latest.siteFontSizes[currentHost] > 0);
-                            const hadHostModalFontSize = !!(latest.siteModalFontSizes && typeof latest.siteModalFontSizes[currentHost] === 'number' && latest.siteModalFontSizes[currentHost] > 0);
-                            const hadHostInnerFontSize = !!(latest.siteInnerFontSizes && typeof latest.siteInnerFontSizes[currentHost] === 'number' && latest.siteInnerFontSizes[currentHost] > 0);
-                            const hadHostMiniBtnFontSize = !!(latest.siteMiniBtnFontSizes && typeof latest.siteMiniBtnFontSizes[currentHost] === 'number' && latest.siteMiniBtnFontSizes[currentHost] > 0);
-
-
-                            // HF-01：顯式持久化匯入之 jsonSyncUrl
-                            if (hasImportedJsonSyncUrl) {
-                                latest.jsonSyncUrl = parsed.jsonSyncUrl;
-                            }
-                            if (['footer', 'sidebar', 'floating'].includes(parsed.position)) {
-                                latest.position = parsed.position;
-                            }
-                            if (typeof parsed.globalIsCollapsed === 'boolean') {
-                                latest.globalIsCollapsed = parsed.globalIsCollapsed;
-                            }
-
-
-                            // FIX-03：還原 9 大分站字典
-                            siteDictKeys.forEach(dictKey => {
-                                if (isValidDict(parsed[dictKey])) {
-                                    latest[dictKey] = JSON.parse(JSON.stringify(parsed[dictKey]));
-                                    if (dictKey === 'sitePositions' && ('perplexity.ai' in latest.sitePositions)) {
-                                        delete latest.sitePositions['perplexity.ai'];
-                                    }
-                                }
-                            });
-
-
-                            // FIX-09：字級防傳染還原策略
-                            if (typeof parsed.fontSize === 'number' && parsed.fontSize > 0) {
-                                latest.fontSize = parsed.fontSize;
-                                if (!hasImportedSiteFontSizes && !hadHostFontSize) {
-                                    delete latest.siteFontSizes[currentHost];
-                                }
-                            }
-                            if (typeof parsed.siteModalFontSize === 'number' && parsed.siteModalFontSize > 0) {
-                                latest.siteModalFontSize = parsed.siteModalFontSize;
-                                if (!hasImportedSiteModalFontSizes && !hadHostModalFontSize) {
-                                    delete latest.siteModalFontSizes[currentHost];
-                                }
-                            }
-                            if (typeof parsed.miniBtnFontSize === 'number' && parsed.miniBtnFontSize >= 9 && parsed.miniBtnFontSize <= 24) {
-                                latest.miniBtnFontSize = parsed.miniBtnFontSize;
-                                if (!hasImportedSiteMiniBtnFontSizes && !hadHostMiniBtnFontSize) {
-                                    delete latest.siteMiniBtnFontSizes[currentHost];
-                                }
-                            }
-                            if (typeof parsed.siteInnerFontSize === 'number' && parsed.siteInnerFontSize > 0) {
-                                if (!hasImportedSiteInnerFontSizes && !hadHostInnerFontSize) {
-                                    latest.siteInnerFontSizes[currentHost] = parsed.siteInnerFontSize;
-                                }
-                            }
-                        });
-
-
-                        // HF-01：同步管理面板閉包暫存變數至最新有效值，嚴禁反向覆寫 localJsonSyncUrl
-                        runtimeFallbackFloatingHost = null;
-                        localPosition = getEffectivePosition();
-                        localMiniBtnFontSize = getMiniBtnFontSize();
-
-
-                        const syncInputEl = document.getElementById('gas-json-sync-input');
-                        if (syncInputEl) syncInputEl.value = localJsonSyncUrl;
-
-
-                        // HF-02：Tab 5 JSON 同步時完整覆寫雙軌與中繼資料
-                        saveAllData({ updateLocal: true, updateCloud: true, updateMeta: true });
-
-
-                        // 更新即時面板 CSS 變數與字級顯示
-                        const activeModalFs = getSiteModalFontSize();
-                        modalContainer.style.setProperty('--gas-modal-fs', `${activeModalFs}px`);
-                        modalContainer.style.setProperty('--gas-modal-inner-fs', `${getSiteInnerFontSize()}px`);
-                        bigUiInput.value = activeModalFs;
-                        if (modalSizeInput) modalSizeInput.value = activeModalFs;
-
-
-                        renderListA();
-                        renderListB();
-                        renderListSite();
-                        renderPaneInterface();
-                        renderPaneExport();
-                        showToast('雲端 JSON 配置同步成功！', 'success');
-                        alert('🎉 雲端 JSON 內容與分站配置已成功同步還原！');
-                    }
-                } catch (err) {
-                    console.error(err);
-                    alert(`❌ 雲端 JSON 同步失敗：\n${err.message}`);
-                    showToast('JSON 解析或同步失敗！', 'error');
-                }
-            }
-
-
-            // 模組化備份精靈彈窗 (FIX-13 + HF-05 chk3 文案調整)
-            function openBackupWizard() {
-                const wizardOverlay = document.createElement('div');
-                wizardOverlay.id = 'gas-backup-wizard-overlay';
-
-
-                const wizardModal = document.createElement('div');
-                wizardModal.id = 'gas-backup-wizard-modal';
-
-
-                const wizHeader = document.createElement('div');
-                wizHeader.className = 'gas-modal-header';
-                wizHeader.textContent = '📦 模組化配置匯出精靈 (整機遷移)';
-
-
-                const wizClose = document.createElement('button');
-                wizClose.className = 'gas-close-x';
-                wizClose.textContent = '×';
-                wizClose.onclick = () => safeRemove(wizardOverlay);
-                nativeAppend.call(wizHeader, wizClose);
-                nativeAppend.call(wizardModal, wizHeader);
-
-
-                const wizBody = document.createElement('div');
-                wizBody.className = 'gas-wizard-body';
-
-
-                const wizTip = document.createElement('p');
-                wizTip.className = 'gas-wizard-tip';
-                wizTip.textContent = '請勾選您希望匯出的模組。若要跨電腦遷移全量環境，建議勾選全部選項；若僅供備份短語，建議僅保留預設項。';
-                nativeAppend.call(wizBody, wizTip);
-
-
-                const row1 = document.createElement('label');
-                row1.className = 'gas-checkbox-row';
-                const chk1 = document.createElement('input');
-                chk1.type = 'checkbox';
-                chk1.checked = true;
-                chk1.disabled = true;
-                const txt1 = document.createElement('span');
-                txt1.textContent = '短語與雲端長篇資料 (Templates & Links) [核心短語與長篇資料 - 強制包含]';
-                nativeAppend.call(row1, chk1);
-                nativeAppend.call(row1, txt1);
-                nativeAppend.call(wizBody, row1);
-
-
-                const row2 = document.createElement('label');
-                row2.className = 'gas-checkbox-row';
-                const chk2 = document.createElement('input');
-                chk2.type = 'checkbox';
-                chk2.checked = false;
-                const txt2 = document.createElement('span');
-                txt2.textContent = '包含視窗定位模式、懸浮座標與拉伸寬度 (Floating Positions & Widths)';
-                nativeAppend.call(row2, chk2);
-                nativeAppend.call(row2, txt2);
-                nativeAppend.call(wizBody, row2);
-
-
-                const row3 = document.createElement('label');
-                row3.className = 'gas-checkbox-row';
-                const chk3 = document.createElement('input');
-                chk3.type = 'checkbox';
-                chk3.checked = false;
-                const txt3 = document.createElement('span');
-                txt3.textContent = '包含各站點專屬排序與全系列字型偏好 (Site Orders & Font Preferences)';
-                nativeAppend.call(row3, chk3);
-                nativeAppend.call(row3, txt3);
-                nativeAppend.call(wizBody, row3);
-
-
-                nativeAppend.call(wizardModal, wizBody);
-
-
-                function generateWizardPayload() {
-                    const payload = {
-                        templates: config.templates,
-                        cloudTemplates: config.cloudTemplates,
-                        customLinks: config.customLinks,
-                        sheetUrl: config.sheetUrl,
-                        jsonSyncUrl: config.jsonSyncUrl,
-                        showPrefix: config.showPrefix !== false,
-                        showCategoryCount: !!config.showCategoryCount,
-                        categoryLayoutMode: config.categoryLayoutMode,
-                        categoryColors: config.categoryColors,
-                        enableSelectLoop: config.enableSelectLoop !== false,
-                        autoCollapseOnInsert: !!config.autoCollapseOnInsert,
-                        globalCollapseSync: !!config.globalCollapseSync
-                    };
-                    if (chk2.checked) {
-                        payload.position = config.position;
-                        payload.collapseMode = config.collapseMode;
-                        payload.dockSide = config.dockSide;
-                        payload.globalIsCollapsed = !!config.globalIsCollapsed;
-                        payload.siteFloatingPositions = config.siteFloatingPositions;
-                        payload.siteCollapsed = config.siteCollapsed;
-                        payload.siteCardWidths = config.siteCardWidths;
-                        payload.sitePositions = config.sitePositions;
-                    }
-                    if (chk3.checked) {
-                        payload.fontSize = config.fontSize;
-                        payload.miniBtnFontSize = config.miniBtnFontSize;
-                        payload.siteOrders = config.siteOrders;
-                        payload.siteFontSizes = config.siteFontSizes;
-                        payload.siteModalFontSize = getSiteModalFontSize();
-                        payload.siteModalFontSizes = config.siteModalFontSizes;
-                        payload.siteInnerFontSizes = config.siteInnerFontSizes;
-                        payload.siteMiniBtnFontSizes = config.siteMiniBtnFontSizes;
-                    }
-                    return JSON.stringify(payload, null, 2);
-                }
-
-
-                const wizFooter = document.createElement('div');
-                wizFooter.className = 'gas-wizard-footer';
-
-
-                const copyWizBtn = document.createElement('button');
-                copyWizBtn.className = 'gas-btn-copy-json';
-                copyWizBtn.textContent = '📋 複製自訂 JSON';
-                copyWizBtn.onclick = () => {
-                    copyToClipboard(generateWizardPayload());
-                    safeRemove(wizardOverlay);
-                };
-
-
-                const downloadWizBtn = document.createElement('button');
-                downloadWizBtn.className = 'gas-btn-download-json';
-                downloadWizBtn.textContent = '💾 下載自訂檔案 (.json)';
-                downloadWizBtn.onclick = () => {
-                    downloadJsonFile(generateWizardPayload(), 'gas_quick_insert_backup.json');
-                    safeRemove(wizardOverlay);
-                };
-
-
-                nativeAppend.call(wizFooter, copyWizBtn);
-                nativeAppend.call(wizFooter, downloadWizBtn);
-                nativeAppend.call(wizardModal, wizFooter);
-
-
-                nativeAppend.call(wizardOverlay, wizardModal);
-                nativeAppend.call(document.body, wizardOverlay);
-            }
-
-
-            renderListSite();
-            renderListA();
-            renderListB();
-        }
-
-
-        // --- 剪貼簿與檔案下載工具 (GM_setClipboard 特權優先 + FIX-06 失敗檢驗) ---
-        function copyToClipboard(text) {
-            if (typeof GM_setClipboard !== 'undefined') {
-                try {
-                    GM_setClipboard(text, 'text');
-                    showToast('配置已成功複製到剪貼簿！');
-                    return;
-                } catch (e) {}
-            }
-
-
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text)
-                    .then(() => showToast('配置已成功複製到剪貼簿！'))
-                    .catch(err => {
-                        console.error(err);
-                        fallbackCopy(text);
-                    });
-            } else {
-                fallbackCopy(text);
-            }
-        }
-
-
-        function fallbackCopy(text) {
-            const ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            nativeAppend.call(document.body, ta);
-            ta.select();
-            try {
-                const ok = document.execCommand('copy');
-                if (!ok) {
-                    throw new Error('document.execCommand("copy") returned false');
-                }
-                showToast('配置已成功複製到剪貼簿！ (備用)');
-            } catch (err) {
-                console.error('[GAS Quick Insert] 備用剪貼簿複製失敗:', err);
-                showToast('複製失敗，請在瀏覽器主控台(F12)手動複製。', 'error');
-                console.log("== 快速插字工具 JSON 配置 ==\n", text);
-            } finally {
-                safeRemove(ta);
-            }
-        }
-
-
-        function downloadJsonFile(text, filename = 'gas_quick_insert_clean.json') {
-            const blob = new Blob([text], { type: 'application/json;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            a.style.display = 'none';
-            nativeAppend.call(document.body, a);
-            a.click();
-            setTimeout(() => {
-                safeRemove(a);
-                URL.revokeObjectURL(url);
-                showToast('配置檔案下載成功！');
-            }, 100);
-        }
-
-
-        // 跨分頁即時水合監聽器 (FIX-01 + HF-02 無損通知管理面板更新列表 DOM)
-        if (typeof GM_addValueChangeListener === 'function') {
-            GM_addValueChangeListener('gas_quick_insert_config', (name, oldVal, newVal, remote) => {
-                if (!remote || !newVal || typeof newVal !== 'object') return;
-                try {
-                    const hydrated = sanitizeConfig(JSON.parse(JSON.stringify(newVal)));
-                    ensureIdsAndOrdersOnConfig(hydrated);
-                    config = hydrated;
-
-
-                    const availableCats = extractCategories();
-                    if (!availableCats.includes(currentSelectedCategory)) {
-                        currentSelectedCategory = '全部';
-                    }
-
-
-                    injectUI(true);
-
-
-                    // 若管理面板正開啟中，透過回呼同步刷新未編輯鎖定之清單 DOM，絕不重置輸入表單
-                    if (typeof onRemoteConfigHydrated === 'function') {
-                        onRemoteConfigHydrated();
-                    }
-                } catch (err) {
-                    console.warn('[GAS Quick Insert] 跨分頁遠端水合異常:', err);
-                }
-            });
-        }
-
-
-        // SPA 頁面防護 (1500ms 定時輪詢掛載哨兵)
-        setInterval(injectUI, 1500);
-
-
-    } catch (initErr) {
-        console.error("腳本初始化崩潰:", initErr);
-        alert("快速字串插入工具載入失敗：\n" + initErr.stack);
+        saveDB(db);
+        renderCustomGroupsSortList();
+        renderDashboardTable();
+        wsFeedback(anchor, `🗑️ 已批量刪除 ${selectedGroups.length} 個自訂分組！`);
     }
+
+
+    function openExportWizard() {
+        const db = getDB();
+        const modal = document.getElementById('ws-export-wizard-modal');
+        const listContainer = document.getElementById('ws-export-wizard-list');
+        const countText = document.getElementById('ws-export-wizard-count');
+        
+        document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
+        if (modal) modal.classList.remove('ws-hidden');
+
+
+        const customGroups = db.customGroups || [];
+        const cmoneyGroups = Object.keys(db.groups || {});
+
+
+        let html = '';
+        if (customGroups.length > 0) {
+            html += '<div style="font-size:12px; font-weight:700; color:#38bdf8; margin:4px 0;">📁 自訂分組</div>';
+            customGroups.forEach(g => {
+                const count = (db.customGroupStocks[g] || []).length;
+                html += `
+                    <div class="ws-diff-item" style="padding:4px 8px;">
+                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                            <input type="checkbox" class="ws-export-group-cb" data-type="custom" data-name="${escapeHtml(g)}" checked>
+                            <span>${escapeHtml(g)} <span style="font-size:11px; color:#94a3b8;">(${count}檔)</span></span>
+                        </label>
+                    </div>
+                `;
+            });
+        }
+
+
+        if (cmoneyGroups.length > 0) {
+            html += '<div style="font-size:12px; font-weight:700; color:#f59e0b; margin:8px 0 4px 0;">☁️ CMoney 同步分組</div>';
+            cmoneyGroups.forEach(g => {
+                const count = (db.groups[g] || []).length;
+                html += `
+                    <div class="ws-diff-item" style="padding:4px 8px;">
+                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                            <input type="checkbox" class="ws-export-group-cb" data-type="cmoney" data-name="${escapeHtml(g)}" checked>
+                            <span>${escapeHtml(g)} <span style="font-size:11px; color:#94a3b8;">(${count}檔)</span></span>
+                        </label>
+                    </div>
+                `;
+            });
+        }
+
+
+        if (listContainer) {
+            listContainer.innerHTML = html || '<div style="text-align:center; padding:20px; color:#64748b;">無任何分組可匯出</div>';
+
+
+            const updateCount = () => {
+                const total = listContainer.querySelectorAll('.ws-export-group-cb:checked').length;
+                if (countText) countText.innerText = `已勾選 ${total} 個群組`;
+            };
+            listContainer.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.addEventListener('change', updateCount));
+            updateCount();
+        }
+    }
+
+
+    function handleConfirmExportWizard() {
+        const db = getDB();
+        const checkedBoxes = Array.from(document.querySelectorAll('.ws-export-group-cb:checked'));
+        if (checkedBoxes.length === 0) {
+            wsShowToast('⚠️ 請至少勾選一個欲匯出的群組', true);
+            return;
+        }
+
+
+        const exportedCustomGroups = [];
+        const exportedCustomGroupStocks = {};
+        const referencedCodes = new Set();
+
+
+        checkedBoxes.forEach(cb => {
+            const type = cb.getAttribute('data-type');
+            const gName = cb.getAttribute('data-name');
+            if (!exportedCustomGroups.includes(gName)) exportedCustomGroups.push(gName);
+
+
+            const codes = type === 'custom' ? (db.customGroupStocks[gName] || []) : (db.groups[gName] || []);
+            exportedCustomGroupStocks[gName] = [...codes];
+            codes.forEach(c => referencedCodes.add(c));
+        });
+
+
+        const bundleStocks = {};
+        referencedCodes.forEach(code => {
+            const s = db.stocks[code] || {};
+            bundleStocks[code] = {
+                code: code,
+                name: s.name || code,
+                customGroup: s.customGroup || '',
+                targetPre: s.targetPre || 0,
+                targetPost: s.targetPost || 0,
+                note: s.note || '',
+                exDate: s.exDate || '',
+                dividendCash: s.dividendCash || 0,
+                dividendStock: s.dividendStock || 0
+            };
+        });
+
+
+        const payload = {
+            _type: 'ws_custom_bundle_v1',
+            exportedAt: new Date().toLocaleString(),
+            customGroups: exportedCustomGroups,
+            customGroupStocks: exportedCustomGroupStocks,
+            stocks: bundleStocks
+        };
+
+
+        GM_setClipboard(JSON.stringify(payload, null, 2));
+        document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden');
+        wsShowToast(`📦 已打包匯出！包含 ${exportedCustomGroups.length} 個群組與 ${referencedCodes.size} 檔標的之策略`);
+    }
+
+
+    function openImportWizard() {
+        pendingImportBundle = null;
+        const modal = document.getElementById('ws-import-wizard-modal');
+        document.getElementById('ws-import-wizard-step1')?.classList.remove('ws-hidden');
+        document.getElementById('ws-import-wizard-step2')?.classList.add('ws-hidden');
+        const rawEl = document.getElementById('ws-import-wizard-raw');
+        if (rawEl) rawEl.value = '';
+        document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
+        if (modal) modal.classList.remove('ws-hidden');
+    }
+
+
+    function handleImportWizardNext() {
+        const raw = document.getElementById('ws-import-wizard-raw')?.value.trim();
+        if (!raw) {
+            wsShowToast('⚠️ 請貼上策略包 JSON 字串', true);
+            return;
+        }
+
+
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed._type !== 'ws_custom_bundle_v1' || !parsed.customGroups) {
+                wsShowToast('❌ 不符合策略包格式，若為全庫備份請使用「📥 匯入完整備份 JSON」', true);
+                return;
+            }
+            pendingImportBundle = parsed;
+        } catch (e) {
+            wsShowToast('❌ JSON 解析失敗，請確認字串完整', true);
+            return;
+        }
+
+
+        const step1 = document.getElementById('ws-import-wizard-step1');
+        const step2 = document.getElementById('ws-import-wizard-step2');
+        const listContainer = document.getElementById('ws-import-wizard-list');
+        const countText = document.getElementById('ws-import-wizard-count');
+
+
+        if (step1) step1.classList.add('ws-hidden');
+        if (step2) step2.classList.remove('ws-hidden');
+
+
+        let html = '';
+        (pendingImportBundle.customGroups || []).forEach(gName => {
+            const count = (pendingImportBundle.customGroupStocks[gName] || []).length;
+            html += `
+                <div class="ws-diff-item" style="padding:4px 8px;">
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                        <input type="checkbox" class="ws-import-group-cb" data-name="${escapeHtml(gName)}" checked>
+                        <span>📁 ${escapeHtml(gName)} <span style="font-size:11px; color:#94a3b8;">(包含 ${count} 檔標的)</span></span>
+                    </label>
+                </div>
+            `;
+        });
+        if (listContainer) {
+            listContainer.innerHTML = html;
+
+
+            const updateCount = () => {
+                const total = listContainer.querySelectorAll('.ws-import-group-cb:checked').length;
+                if (countText) countText.innerText = `已勾選 ${total} 個群組`;
+            };
+            listContainer.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.addEventListener('change', updateCount));
+            updateCount();
+        }
+    }
+
+
+    function handleConfirmImportWizard() {
+        if (!pendingImportBundle) return;
+        const checkedBoxes = Array.from(document.querySelectorAll('.ws-import-group-cb:checked'));
+        if (checkedBoxes.length === 0) {
+            wsShowToast('⚠️ 請至少勾選一個欲匯入的群組', true);
+            return;
+        }
+
+
+        const selectedGroupNames = checkedBoxes.map(cb => cb.getAttribute('data-name'));
+        const db = getDB();
+
+
+        let addedGroupCount = 0;
+        let mergedStockCodes = new Set();
+
+
+        selectedGroupNames.forEach(gName => {
+            if (!db.customGroups.includes(gName)) {
+                db.customGroups.push(gName);
+                addedGroupCount++;
+            }
+            if (!db.customGroupStocks[gName]) db.customGroupStocks[gName] = [];
+
+
+            const incomingCodes = pendingImportBundle.customGroupStocks[gName] || [];
+            incomingCodes.forEach(code => {
+                if (!db.customGroupStocks[gName].includes(code)) {
+                    db.customGroupStocks[gName].push(code);
+                }
+                mergedStockCodes.add(code);
+            });
+        });
+
+
+        mergedStockCodes.forEach(code => {
+            const inc = (pendingImportBundle.stocks || {})[code];
+            if (!inc) return;
+            if (!db.stocks[code]) {
+                db.stocks[code] = createInitialStock(code, inc.name || code, '');
+            }
+            if (inc.name && db.stocks[code].name === code) db.stocks[code].name = inc.name;
+            if (inc.customGroup && selectedGroupNames.includes(inc.customGroup)) db.stocks[code].customGroup = inc.customGroup;
+            if (inc.targetPre !== undefined && inc.targetPre > 0) db.stocks[code].targetPre = inc.targetPre;
+            if (inc.targetPost !== undefined && inc.targetPost > 0) db.stocks[code].targetPost = inc.targetPost;
+            if (inc.note) db.stocks[code].note = inc.note;
+            if (inc.exDate) db.stocks[code].exDate = inc.exDate;
+            if (inc.dividendCash) db.stocks[code].dividendCash = inc.dividendCash;
+            if (inc.dividendStock) db.stocks[code].dividendStock = inc.dividendStock;
+        });
+
+
+        saveDB(db);
+        document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden');
+        wsShowToast(`✅ 無損合併成功！已匯入 ${selectedGroupNames.length} 個群組與 ${mergedStockCodes.size} 檔標的策略`);
+        renderDashboardTable();
+    }
+
+
+    function importFullDatabaseJSON() {
+        const raw = prompt('請貼上【全庫完整備份】JSON 字串：');
+        if (!raw || !raw.trim()) return;
+
+
+        let parsed = null;
+        try {
+            parsed = JSON.parse(raw.trim());
+        } catch (e) {
+            wsShowToast('❌ JSON 語法解析失敗，請確認剪貼簿內容完整', true);
+            return;
+        }
+
+
+        if (parsed._type === 'ws_custom_bundle_v1') {
+            wsShowToast('💡 偵測到為「自訂群組策略包」！請改用「📥 開啟群組匯入精靈」進行無損合併。', true);
+            return;
+        }
+
+
+        if (parsed.stocks && typeof parsed.stocks === 'object') {
+            if (!confirm('⚠️ 警告：您即將匯入【全庫完整備份】！\n這將完全覆蓋當前瀏覽器的所有群組、UI 設定與標的資料，確定執行？')) return;
+            saveDB(parsed);
+            applyFontSizes(parsed.fontSizeBase || 13, parsed.fontSizeNote || 14);
+            applyYieldTheme(parsed);
+            // 自動關閉設定視窗並同步 UI
+            const settingsModal = document.getElementById('ws-settings-modal');
+            if (settingsModal) settingsModal.classList.add('ws-hidden');
+            syncSettingsUIWithDB(getDB());
+            wsShowToast('✅ 全庫資料庫成功匯入還原！');
+            renderDashboardTable();
+            return;
+        }
+
+
+        wsShowToast('❌ 無法識別的全庫資料庫結構，請確認 JSON 是否正確', true);
+    }
+
+
+    function exportDashboardCSV() {
+        const db = getDB();
+        const codes = Object.keys(db.stocks || {});
+        if (codes.length === 0) {
+            wsShowToast('⚠️ 當前資料庫無任何標的資料可匯出', true);
+            return;
+        }
+
+
+        const headers = [
+            '股票代碼', '股票名稱', '自訂分組', 'CMoney分組', '現價', '漲跌額', '漲跌幅(%)',
+            '買進警示', '除息前目標', '除息後目標', '除息日', '現金股利(元)', '股票股利(元/股)',
+            '現金殖利率(%)', '還原殖利率(%)', '策略筆記'
+        ];
+
+
+        const now = new Date();
+        now.setHours(0, 0, 0, 0);
+        const csvRows = [headers.join(',')];
+
+
+        // RFC 4180 防公式注入防護輔助函式 (擴充至全文字欄位)
+        const sanitizeCsvCell = (val) => {
+            let str = (val == null) ? '' : String(val);
+            if (/^[=+\-@\t\r]/.test(str)) {
+                str = "'" + str;
+            }
+            return `"${str.replace(/"/g, '""')}"`;
+        };
+
+
+        codes.forEach(code => {
+            const s = db.stocks[code];
+            const p = s.price || 0;
+            const dCash = s.dividendCash || 0;
+            const dStock = s.dividendStock || 0;
+
+
+            const cashYield = p > 0 ? ((dCash / p) * 100).toFixed(2) : '0.00';
+            const totalYield = p > 0 ? (((dCash / p) + (dStock / 10)) * 100).toFixed(2) : '0.00';
+
+
+            let isExPassed = false;
+            if (s.exDate) {
+                const exDateObj = parseLocalDate(s.exDate);
+                if (exDateObj && (exDateObj.getTime() - now.getTime()) <= 0) isExPassed = true;
+            }
+            const effectiveTarget = isExPassed ? (s.targetPost || s.targetPre) : (s.targetPre || s.targetPost);
+            let signalText = '觀望';
+            if (effectiveTarget > 0 && p > 0) {
+                if (p <= effectiveTarget) signalText = '可入手';
+                else if (p <= effectiveTarget * 1.03) signalText = '接近中';
+            }
+
+
+            const cmGroupsStr = (s.groups || []).join(';');
+            
+            const row = [
+                sanitizeCsvCell(s.code),
+                sanitizeCsvCell(s.name || s.code),
+                sanitizeCsvCell(s.customGroup || ''),
+                sanitizeCsvCell(cmGroupsStr),
+                p,
+                s.change || 0,
+                s.changePercent || 0,
+                sanitizeCsvCell(signalText),
+                s.targetPre || 0,
+                s.targetPost || 0,
+                sanitizeCsvCell(s.exDate || ''),
+                dCash,
+                dStock,
+                cashYield,
+                totalYield,
+                sanitizeCsvCell(s.note || '')
+            ];
+            csvRows.push(row.join(','));
+        });
+
+
+        const csvContent = '\uFEFF' + csvRows.join('\r\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        const dateStr = getTodayISO().replace(/-/g, '');
+        link.setAttribute('download', `自選股戰情報表_${dateStr}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+
+        setTimeout(() => {
+            URL.revokeObjectURL(url);
+        }, 3000);
+
+
+        wsShowToast(`📊 已成功匯出 ${codes.length} 檔標的 CSV 戰情報表！`);
+    }
+
+
+    /* ==========================================================================
+       9. 零依賴安全 Markdown 解析器 2.0 (Safe Markdown Engine 2.0, 研報級渲染)
+       ========================================================================== */
+    function parseSafeMarkdown(rawText) {
+        if (!rawText) return '<span style="color:#64748b;">(無筆記內容)</span>';
+
+
+        // 1. 五重 HTML 實體轉義
+        let safe = escapeHtml(rawText);
+
+
+        // 2. 白名單安全標籤回補 (Safe Tag Pass: 允許單元格內原生 <br> / <br/>)
+        safe = safe.replace(/&lt;br\s*\/?&gt;/gi, '<br>');
+
+
+        // 3. 區塊引言與審查結論辨識 (Blockquotes，支援無空格開頭 *(...) 形式)
+        safe = safe.replace(/(?:^|\n)(?:&gt;|\*\s*(?=\([^\n]+\)|審查結論[^\n]+))([^\n]+)/g, '<div class="ws-md-quote">$1</div>');
+
+
+        // 4. Markdown 表格區塊解析 (Table Block Parser，含單元格行內格式化)
+        const tableTokens = [];
+        const lines = safe.split(/\r?\n/);
+        const outputLines = [];
+        let inTable = false;
+        let currentTableRows = [];
+
+
+        const isTableRow = (line) => {
+            const trimmed = line.trim();
+            return trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length >= 2;
+        };
+
+
+        const isSeparatorRow = (line) => {
+            return /^\|(?:[^\S\r\n]*:?-+:?[^\S\r\n]*\|)+$/.test(line.trim());
+        };
+
+
+        // 單元格專屬行內渲染輔助邏輯 (金色粗體、水藍色標籤、清理單個 $ 符號)
+        const formatTableCell = (cellText) => {
+            let t = cellText.trim();
+            t = t.replace(/\*\*([^\n*]+)\*\*/g, '<strong class="ws-md-bold">$1</strong>');
+            t = t.replace(/`([^\n`]+)`/g, '<code class="ws-md-code">$1</code>');
+            t = t.replace(/\$/g, '');
+            return t;
+        };
+
+
+        const renderTableBlock = (rows) => {
+            if (rows.length < 2) return rows.join('\n');
+            const headerCells = rows[0].trim().split('|').slice(1, -1);
+            let startIndex = 1;
+            if (isSeparatorRow(rows[1])) {
+                startIndex = 2;
+            }
+
+
+            let tableHtml = '<div class="ws-md-table-wrap"><table class="ws-md-table">';
+            tableHtml += '<thead><tr>';
+            headerCells.forEach(hc => {
+                tableHtml += `<th>${formatTableCell(hc)}</th>`;
+            });
+            tableHtml += '</tr></thead><tbody>';
+
+
+            for (let i = startIndex; i < rows.length; i++) {
+                if (isSeparatorRow(rows[i])) continue;
+                const cells = rows[i].trim().split('|').slice(1, -1);
+                tableHtml += '<tr>';
+                cells.forEach(c => {
+                    tableHtml += `<td>${formatTableCell(c)}</td>`;
+                });
+                tableHtml += '</tr>';
+            }
+            tableHtml += '</tbody></table></div>';
+            return tableHtml;
+        };
+
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (isTableRow(line)) {
+                inTable = true;
+                currentTableRows.push(line);
+            } else {
+                if (inTable) {
+                    const token = `@@@WS_TABLE_${tableTokens.length}@@@`;
+                    tableTokens.push(renderTableBlock(currentTableRows));
+                    outputLines.push(token);
+                    currentTableRows = [];
+                    inTable = false;
+                }
+                outputLines.push(line);
+            }
+        }
+        if (inTable) {
+            const token = `@@@WS_TABLE_${tableTokens.length}@@@`;
+            tableTokens.push(renderTableBlock(currentTableRows));
+            outputLines.push(token);
+        }
+
+
+        safe = outputLines.join('\n');
+
+
+        // 5. 數學公式與下行空間情境卡片美化 (Math & Scenario Cleaner，支援 \\% 與 _{...} 清洗)
+        safe = safe.replace(/\$\$([^\n$]+)\$\$/g, (_, mathContent) => {
+            let cleaned = mathContent
+                .replace(/\\text\{([^\n}]+)\}/g, '$1')
+                .replace(/\\mathbf\{([^\n}]+)\}/g, '<strong>$1</strong>')
+                .replace(/\\approx/g, '≈')
+                .replace(/\\times/g, '×')
+                .replace(/\\ge/g, '≥')
+                .replace(/\\le/g, '≤')
+                .replace(/\\rightarrow/g, '➔')
+                .replace(/\\quad/g, ' ')
+                .replace(/\\%/g, '%')
+                .replace(/_\{([^\n}]+)\}/g, '_$1')
+                .replace(/\$/g, '');
+            return `<div class="ws-md-math-block">${cleaned}</div>`;
+        });
+
+
+        // 6. 既有 Markdown 標籤解析 (標題、分隔線、代碼、粗體、清單)
+        // 標題 (1-4個 #)
+        safe = safe.replace(/(?:^|\n)#{1,4}\s+([^\n]+)/g, '<div class="ws-md-h4">$1</div>');
+        // 水平分隔線 (---, ___, ***)
+        safe = safe.replace(/(?:^|\n)(?:-{3,}|_{3,}|\*{3,})(?=\n|$)/g, '<hr class="ws-md-hr">');
+        // 行內代碼標籤 (`code`)
+        safe = safe.replace(/`([^\n`]+)`/g, '<code class="ws-md-code">$1</code>');
+        // 粗體重點 (**文字**)
+        safe = safe.replace(/\*\*([^\n*]+)\*\*/g, '<strong class="ws-md-bold">$1</strong>');
+        // 清單項目 (* 項目)
+        safe = safe.replace(/(?:^|\n)\*\s+([^\n]+)/g, '<div class="ws-md-li">• $1</div>');
+        // 常規換行維持
+        safe = safe.replace(/\r?\n/g, '<br>');
+
+
+        // 7. 還原表格 Token (避免 table 標籤內部被常規換行污染)
+        tableTokens.forEach((tblHtml, idx) => {
+            safe = safe.replace(`@@@WS_TABLE_${idx}@@@`, tblHtml);
+        });
+
+
+        return safe;
+    }
+
+
+    /* ==========================================================================
+       10. UI 建構與事件綁定 (UI Engine & Modals)
+       ========================================================================== */
+    function syncSettingsUIWithDB(currentDb) {
+        const autoSyncCheck = document.getElementById('ws-auto-sync-check');
+        if (autoSyncCheck) autoSyncCheck.checked = !!currentDb.autoDailyUpdate;
+
+
+        const defaultViewSelect = document.getElementById('ws-default-view-select');
+        if (defaultViewSelect) defaultViewSelect.value = currentDb.defaultViewMode || 'target';
+
+
+        const hotkeyInput = document.getElementById('ws-hotkey-input');
+        if (hotkeyInput) hotkeyInput.value = currentDb.hotkeyToggle || '!w';
+
+
+        const autoOpenCheck = document.getElementById('ws-auto-open-note-check');
+        if (autoOpenCheck) autoOpenCheck.checked = !!currentDb.autoOpenNoteOnSingleAdd;
+
+
+        const fontBaseVal = document.getElementById('ws-font-base-val');
+        if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
+
+
+        const fontNoteVal = document.getElementById('ws-font-note-val');
+        if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
+
+
+        const highInp = document.getElementById('ws-th-high');
+        const midInp = document.getElementById('ws-th-mid');
+        if (highInp) highInp.value = (currentDb.yieldThresholdHigh !== undefined ? currentDb.yieldThresholdHigh : 7.0).toFixed(1);
+        if (midInp) midInp.value = (currentDb.yieldThresholdMid !== undefined ? currentDb.yieldThresholdMid : 5.0).toFixed(1);
+
+
+        const colorHigh = document.getElementById('ws-color-high');
+        const hexHigh = document.getElementById('ws-hex-high');
+        const colorMid = document.getElementById('ws-color-mid');
+        const hexMid = document.getElementById('ws-hex-mid');
+        const colorNorm = document.getElementById('ws-color-norm');
+        const hexNorm = document.getElementById('ws-hex-norm');
+        const colorZero = document.getElementById('ws-color-zero');
+        const hexZero = document.getElementById('ws-hex-zero');
+
+
+        if (colorHigh) colorHigh.value = currentDb.yieldColorHigh || '#f43f5e';
+        if (hexHigh) hexHigh.value = currentDb.yieldColorHigh || '#f43f5e';
+        if (colorMid) colorMid.value = currentDb.yieldColorMid || '#fbbf24';
+        if (hexMid) hexMid.value = currentDb.yieldColorMid || '#fbbf24';
+        if (colorNorm) colorNorm.value = currentDb.yieldColorNorm || '#38bdf8';
+        if (hexNorm) hexNorm.value = currentDb.yieldColorNorm || '#38bdf8';
+        if (colorZero) colorZero.value = currentDb.yieldColorZero || '#64748b';
+        if (hexZero) hexZero.value = currentDb.yieldColorZero || '#64748b';
+
+
+        const optBrackets = document.getElementById('ws-opt-past-brackets');
+        const optDimming = document.getElementById('ws-opt-past-dimming');
+        if (optBrackets) optBrackets.checked = currentDb.yieldPastBrackets !== false;
+        if (optDimming) optDimming.checked = currentDb.yieldPastDimming !== false;
+
+
+        renderCustomGroupsSortList();
+    }
+
+
+    function initUI() {
+        if (document.getElementById('ws-float-btn')) return;
+
+
+        const db = getDB();
+        const viewState = loadViewState();
+        currentGroupFilter = viewState.group || 'ALL';
+        currentStatusFilter = viewState.status || 'ALL';
+        currentViewMode = viewState.viewMode || db.defaultViewMode || 'target';
+
+
+        applyFontSizes(db.fontSizeBase, db.fontSizeNote);
+        applyYieldTheme(db);
+
+
+        // 1. 懸浮按鈕
+        const btn = document.createElement('div');
+        btn.id = 'ws-float-btn';
+        btn.innerText = '🎯';
+        btn.title = '自選股狙擊戰情室 (v2.2.7.3)';
+
+
+        const savedPos = GM_getValue(POS_KEY, { bottom: '30px', right: '30px' });
+        if (savedPos.top) btn.style.top = savedPos.top;
+        if (savedPos.bottom) btn.style.bottom = savedPos.bottom;
+        if (savedPos.left) btn.style.left = savedPos.left;
+        if (savedPos.right) btn.style.right = savedPos.right;
+
+
+        let isDragging = false;
+        let startX, startY, origX, origY;
+
+
+        btn.addEventListener('mousedown', (e) => {
+            isDragging = false;
+            startX = e.clientX;
+            startY = e.clientY;
+            const rect = btn.getBoundingClientRect();
+            origX = rect.left;
+            origY = rect.top;
+
+
+            const onMouseMove = (moveEvent) => {
+                if (Math.abs(moveEvent.clientX - startX) > 4 || Math.abs(moveEvent.clientY - startY) > 4) {
+                    isDragging = true;
+                }
+                const btnW = btn.offsetWidth || 48;
+                const btnH = btn.offsetHeight || 48;
+
+
+                let nextX = origX + (moveEvent.clientX - startX);
+                let nextY = origY + (moveEvent.clientY - startY);
+                nextX = Math.max(8, Math.min(window.innerWidth - btnW - 8, nextX));
+                nextY = Math.max(8, Math.min(window.innerHeight - btnH - 8, nextY));
+
+
+                btn.style.top = `${nextY}px`;
+                btn.style.left = `${nextX}px`;
+                btn.style.bottom = 'auto';
+                btn.style.right = 'auto';
+            };
+
+
+            const onMouseUp = () => {
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+                if (isDragging) {
+                    GM_setValue(POS_KEY, { top: btn.style.top, left: btn.style.left });
+                }
+            };
+
+
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+        });
+
+
+        btn.addEventListener('click', () => {
+            if (!isDragging) toggleDashboard();
+        });
+
+
+        document.body.appendChild(btn);
+
+
+        // 2. 背景遮罩
+        const overlay = document.createElement('div');
+        overlay.id = 'ws-modal-overlay';
+        overlay.className = 'ws-hidden';
+        overlay.addEventListener('click', toggleDashboard);
+        document.body.appendChild(overlay);
+
+
+        // 3. 戰情室主面板
+        const panel = document.createElement('div');
+        panel.id = 'ws-main-panel';
+        panel.className = 'ws-hidden';
+        panel.innerHTML = `
+            <div class="ws-panel-header">
+                <div class="ws-title-wrap">
+                    <div class="ws-title">🎯 自選股狙擊戰情室 <span style="font-size:12px; color:#38bdf8; font-weight:normal;">v2.2.7.3</span></div>
+                    <div class="ws-last-update" id="ws-last-update-text">最後更新: -</div>
+                </div>
+                <div class="ws-controls">
+                    <div class="ws-view-switch-group">
+                        <button class="ws-btn ws-btn-switch active" id="ws-view-target-btn" data-view="target" title="切換至目標入手價與策略筆記視角">🎯 目標追蹤</button>
+                        <button class="ws-btn ws-btn-switch" id="ws-view-yield-btn" data-view="yield" title="切換至股利與權息殖利率分析視角">📊 殖利率分析</button>
+                    </div>
+                    <div class="ws-search-wrap">
+                        <input type="text" id="ws-search-input" placeholder="🔍 搜尋代碼/名稱..." autocomplete="off">
+                        <button id="ws-btn-clear-search" class="ws-hidden" title="清空搜尋">&times;</button>
+                    </div>
+                    <select class="ws-select" id="ws-group-filter">
+                        <option value="ALL">全部分組 (總覽)</option>
+                    </select>
+                    <select class="ws-select" id="ws-status-filter">
+                        <option value="ALL">全部狀態</option>
+                        <option value="UPCOMING">🕒 未除息 (未來日程)</option>
+                        <option value="BUY">🟢 可入手 (現價 <= 目標)</option>
+                        <option value="NEAR">🟡 接近中 (3%內)</option>
+                        <option value="NEAR_EX">🔺 近除息 (含今日)</option>
+                        <option value="PASSED_EX">⭕ 已除息 (含今日)</option>
+                        <option value="WAIT">⚪ 觀望中</option>
+                    </select>
+                    <button class="ws-btn" id="ws-diff-sync-btn" title="比對並匯入 CMoney 網站自選股清單">📥 比對匯入</button>
+                    <button class="ws-btn" id="ws-add-stock-btn">➕ 新增標的</button>
+                    <button class="ws-btn" id="ws-toggle-edit-btn">🛠️ 編輯/排序</button>
+                    <button class="ws-btn ws-btn-danger ws-hidden" id="ws-batch-delete-btn">🗑️ 批量刪除</button>
+                    <button class="ws-btn ws-btn-primary" id="ws-fetch-btn">🔄 全庫報價更新</button>
+                    <button class="ws-btn" id="ws-settings-btn">⚙️ 設定</button>
+                    <button class="ws-close-btn" id="ws-close-btn">&times;</button>
+                </div>
+            </div>
+
+            <!-- 批量操作懸浮工具列 -->
+            <div id="ws-batch-bar" class="ws-batch-bar ws-hidden">
+                <span id="ws-batch-count-text" style="font-weight:600; color:#38bdf8;">已選取 0 檔標的</span>
+                <div class="ws-batch-actions">
+                    <button class="ws-btn ws-btn-mini" id="ws-batch-select-all">全選</button>
+                    <button class="ws-btn ws-btn-mini" id="ws-batch-select-none">全不選</button>
+                    <button class="ws-btn ws-btn-mini" id="ws-batch-select-invert">反選</button>
+                    <span class="ws-batch-divider">|</span>
+                    <button class="ws-btn ws-btn-mini ws-btn-filter-today" id="ws-batch-select-today" title="快速勾選今日除息標的">⚡ 選今日</button>
+                    <button class="ws-btn ws-btn-mini ws-btn-filter-near" id="ws-batch-select-near-ex" title="快速勾選 5 天內近除息標的 (含今日)">🔺 選近除息</button>
+                    <button class="ws-btn ws-btn-mini ws-btn-filter-passed" id="ws-batch-select-passed-ex" title="快速勾選已除息標的 (含今日)">⭕ 選已除息</button>
+                    <button class="ws-btn ws-btn-mini ws-btn-filter-buy" id="ws-batch-select-buy" title="快速勾選現價 <= 目標價之可入手標的">🟢 選可入手</button>
+                    <span class="ws-batch-divider">|</span>
+                    <select class="ws-select ws-select-mini" id="ws-batch-group-select"></select>
+                    <button class="ws-btn ws-btn-mini" id="ws-batch-apply-group">套用分組</button>
+                    <button class="ws-btn ws-btn-mini" id="ws-batch-shift-target" title="將選中標的的【除息後目標】轉移至【除息前目標】並清空後者">🎯 後轉前目標</button>
+                    <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-batch-clear-target">清空目標價</button>
+                    <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-batch-clear-notes">清空筆記</button>
+                </div>
+            </div>
+
+            <!-- 自選股 Diff 比對匯入彈窗 -->
+            <div id="ws-diff-modal" class="ws-modal-card ws-diff-modal ws-hidden">
+                <div class="ws-modal-title">
+                    <span>📥 CMoney 自選清單 Diff 比對匯入</span>
+                    <button class="ws-close-btn" id="ws-diff-close-btn">&times;</button>
+                </div>
+                <div id="ws-diff-status-text" style="font-size:12px; color:#38bdf8; font-weight:600;">正在準備掃描站點自選清單...</div>
+                <div class="ws-diff-top-toolbar">
+                    <span style="font-size:12px; color:#94a3b8;">請勾選欲同步之群組：</span>
+                    <div style="display:flex; gap:6px;">
+                        <button class="ws-btn ws-btn-mini" id="ws-diff-check-all">全選</button>
+                        <button class="ws-btn ws-btn-mini" id="ws-diff-check-none">全不選</button>
+                        <button class="ws-btn ws-btn-mini" id="ws-diff-check-invert">反選</button>
+                    </div>
+                </div>
+                <div class="ws-diff-list-container" id="ws-diff-list"></div>
+                <div class="ws-diff-footer">
+                    <button class="ws-btn" id="ws-diff-cancel-btn">取消</button>
+                    <button class="ws-btn ws-btn-primary" id="ws-diff-merge-btn">➕ 增量新增 (勾選群組)</button>
+                    <button class="ws-btn ws-btn-danger" id="ws-diff-overwrite-btn">⚠️ 完全覆蓋 (勾選群組)</button>
+                </div>
+            </div>
+
+            <!-- 全景自適應 Markdown 雙模策略筆記大視窗 -->
+            <div id="ws-note-zoom-modal" class="ws-modal-card ws-note-zoom-modal ws-hidden">
+                <div class="ws-note-zoom-header">
+                    <span id="ws-note-zoom-title" style="font-weight:700; font-size:14px; color:#38bdf8;">📝 策略筆記</span>
+                    <div class="ws-note-zoom-tools">
+                        <button class="ws-btn ws-btn-mini" id="ws-note-zoom-mode-btn" style="border-color:#38bdf8; color:#38bdf8; font-weight:600;">📖 切換預覽</button>
+                        <div class="ws-font-stepper" title="筆記專屬即時字級縮放 (12px ~ 24px)">
+                            <span style="font-size:11px; color:#94a3b8; margin-right:2px;">字級:</span>
+                            <button id="ws-note-zoom-font-dec">−</button>
+                            <span id="ws-note-zoom-font-val" style="font-size:12px; color:#f8fafc; min-width:32px; text-align:center;">14px</span>
+                            <button id="ws-note-zoom-font-inc">+</button>
+                        </div>
+                        <span class="ws-note-zoom-hint">(Shift+Enter 換行 / Ctrl+Enter 保存)</span>
+                        <button class="ws-close-btn" id="ws-note-zoom-close-btn">&times;</button>
+                    </div>
+                </div>
+                <textarea id="ws-note-zoom-textarea" placeholder="輸入詳細買進策略、分批點位、AI 分析筆記 (支援 Markdown 標題、粗體、清單、行內代碼、分隔線、決策表格、情境算式)..."></textarea>
+                <div id="ws-note-zoom-preview" class="ws-hidden"></div>
+                <div class="ws-note-zoom-footer">
+                    <button class="ws-btn ws-btn-mini" id="ws-note-zoom-cancel">取消</button>
+                    <button class="ws-btn ws-btn-mini ws-btn-primary" id="ws-note-zoom-save">保存 (Ctrl+Enter)</button>
+                </div>
+            </div>
+
+            <!-- 新增標的彈窗 -->
+            <div id="ws-add-modal" class="ws-modal-card ws-hidden">
+                <div class="ws-modal-title">➕ 批量新增標的</div>
+                <div>
+                    <label style="font-size: 12px; color:#94a3b8;">目標自訂群組：</label>
+                    <select class="ws-select" id="ws-target-custom-group" style="width: 100%; margin-top: 4px;"></select>
+                </div>
+                <div>
+                    <label style="font-size: 12px; color:#94a3b8;">輸入代碼 (支援多行/逗號/分號/空格分隔)：</label>
+                    <textarea id="ws-bulk-import-input" class="ws-custom-input" rows="4" placeholder="例：2330 00878, 2542\n1101; 1537"></textarea>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                    <button class="ws-btn" id="ws-cancel-add-btn">取消</button>
+                    <button class="ws-btn ws-btn-primary" id="ws-confirm-add-btn">確定新增</button>
+                </div>
+            </div>
+
+            <!-- 群組勾選匯出精靈彈窗 -->
+            <div id="ws-export-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
+                <div class="ws-modal-title">
+                    <span>📦 模組化群組策略包匯出精靈</span>
+                    <button class="ws-close-btn" id="ws-export-wizard-close">&times;</button>
+                </div>
+                <div style="font-size:12px; color:#94a3b8;">請勾選欲打包轉移之群組（支援自訂分組與 CMoney 同步分組）：</div>
+                <div class="ws-diff-top-toolbar">
+                    <span style="font-size:12px; color:#38bdf8;" id="ws-export-wizard-count">已勾選 0 個群組</span>
+                    <div style="display:flex; gap:6px;">
+                        <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-all">全選</button>
+                        <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-none">全不選</button>
+                        <button class="ws-btn ws-btn-mini" id="ws-exp-wiz-invert">反選</button>
+                    </div>
+                </div>
+                <div class="ws-diff-list-container" id="ws-export-wizard-list" style="max-height:300px;"></div>
+                <div class="ws-diff-footer">
+                    <button class="ws-btn" id="ws-export-wizard-cancel">取消</button>
+                    <button class="ws-btn ws-btn-primary" id="ws-export-wizard-confirm">📋 打包並複製 JSON</button>
+                </div>
+            </div>
+
+            <!-- 群組勾選匯入精靈彈窗 -->
+            <div id="ws-import-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
+                <div class="ws-modal-title">
+                    <span>📥 模組化群組策略包匯入精靈</span>
+                    <button class="ws-close-btn" id="ws-import-wizard-close">&times;</button>
+                </div>
+                <div id="ws-import-wizard-step1">
+                    <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">請貼上自訂群組策略包 JSON 字串：</div>
+                    <textarea id="ws-import-wizard-raw" class="ws-custom-input" rows="5" placeholder="貼上包含 _type: 'ws_custom_bundle_v1' 之 JSON 字串..."></textarea>
+                    <div class="ws-diff-footer">
+                        <button class="ws-btn" id="ws-import-wizard-cancel1">取消</button>
+                        <button class="ws-btn ws-btn-primary" id="ws-import-wizard-next">🔍 解析並選擇群組</button>
+                    </div>
+                </div>
+                <div id="ws-import-wizard-step2" class="ws-hidden">
+                    <div style="font-size:12px; color:#94a3b8;">請勾選欲無損合併至當前瀏覽器之群組：</div>
+                    <div class="ws-diff-top-toolbar">
+                        <span style="font-size:12px; color:#38bdf8;" id="ws-import-wizard-count">已勾選 0 個群組</span>
+                        <div style="display:flex; gap:6px;">
+                            <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-all">全選</button>
+                            <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-none">全不選</button>
+                            <button class="ws-btn ws-btn-mini" id="ws-imp-wiz-invert">反選</button>
+                        </div>
+                    </div>
+                    <div class="ws-diff-list-container" id="ws-import-wizard-list" style="max-height:260px;"></div>
+                    <div class="ws-diff-footer">
+                        <button class="ws-btn" id="ws-import-wizard-back">上一步</button>
+                        <button class="ws-btn ws-btn-primary" id="ws-import-wizard-confirm">➕ 確定無損合併</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 現代化頁籤式設定彈窗 -->
+            <div id="ws-settings-modal" class="ws-modal-card ws-hidden">
+                <div class="ws-settings-header">
+                    <span style="font-weight:700; font-size:14px; color:#f8fafc;">⚙️ 戰情室系統設定</span>
+                    <button class="ws-close-btn" id="ws-settings-close-btn">&times;</button>
+                </div>
+                <div class="ws-settings-body">
+                    <div class="ws-settings-sidebar">
+                        <button class="ws-settings-tab-btn active" data-tab="appearance">🎨 外觀與色彩</button>
+                        <button class="ws-settings-tab-btn" data-tab="sync">⚙️ 系統與同步</button>
+                        <button class="ws-settings-tab-btn" data-tab="groups">📁 群組管理</button>
+                        <button class="ws-settings-tab-btn" data-tab="backup">💾 備份與還原</button>
+                    </div>
+                    <div class="ws-settings-content">
+                        <!-- Tab 1: 外觀與色彩 -->
+                        <div class="ws-settings-section active" id="ws-sec-appearance">
+                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">字體大小微調</div>
+                            <div class="ws-theme-row">
+                                <span>介面基準字級 (11~20px)：</span>
+                                <div class="ws-font-stepper">
+                                    <button id="ws-font-base-dec">−</button>
+                                    <span id="ws-font-base-val" style="font-size:13px; color:#f8fafc; min-width:32px; text-align:center;">13px</span>
+                                    <button id="ws-font-base-inc">+</button>
+                                </div>
+                            </div>
+                            <div class="ws-theme-row">
+                                <span>多行筆記字級 (12~24px)：</span>
+                                <div class="ws-font-stepper">
+                                    <button id="ws-font-note-dec">−</button>
+                                    <span id="ws-font-note-val" style="font-size:13px; color:#f8fafc; min-width:32px; text-align:center;">14px</span>
+                                    <button id="ws-font-note-inc">+</button>
+                                </div>
+                            </div>
+
+                            <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
+
+                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">📊 殖利率色彩與級距自訂</div>
+                            <div class="ws-theme-row">
+                                <span>🔴 高殖利率門檻 (≥ %)：</span>
+                                <div class="ws-theme-controls">
+                                    <input type="number" id="ws-th-high" class="ws-threshold-input" step="0.1" min="0" max="100">
+                                    <span style="font-size:12px; color:#94a3b8;">%</span>
+                                    <div class="ws-color-picker-wrap">
+                                        <input type="color" id="ws-color-high" class="ws-color-input">
+                                        <input type="text" id="ws-hex-high" class="ws-hex-input" maxlength="7">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="ws-theme-row">
+                                <span>🟡 中殖利率門檻 (≥ %)：</span>
+                                <div class="ws-theme-controls">
+                                    <input type="number" id="ws-th-mid" class="ws-threshold-input" step="0.1" min="0" max="100">
+                                    <span style="font-size:12px; color:#94a3b8;">%</span>
+                                    <div class="ws-color-picker-wrap">
+                                        <input type="color" id="ws-color-mid" class="ws-color-input">
+                                        <input type="text" id="ws-hex-mid" class="ws-hex-input" maxlength="7">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="ws-theme-row">
+                                <span>🔵 基礎殖利率門檻 (> 0%)：</span>
+                                <div class="ws-theme-controls">
+                                    <span style="font-size:11px; color:#94a3b8; margin-right:4px;">(固定 > 0%)</span>
+                                    <div class="ws-color-picker-wrap">
+                                        <input type="color" id="ws-color-norm" class="ws-color-input">
+                                        <input type="text" id="ws-hex-norm" class="ws-hex-input" maxlength="7">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="ws-theme-row">
+                                <span>⚪ 零/未公布配息 (= 0%)：</span>
+                                <div class="ws-theme-controls">
+                                    <span style="font-size:11px; color:#94a3b8; margin-right:4px;">(固定 0%)</span>
+                                    <div class="ws-color-picker-wrap">
+                                        <input type="color" id="ws-color-zero" class="ws-color-input">
+                                        <input type="text" id="ws-hex-zero" class="ws-hex-input" maxlength="7">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
+
+                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">⭕ 已除息標的呈現樣式</div>
+                            <div style="display:flex; flex-direction:column; gap:6px; font-size:12px; color:#cbd5e1;">
+                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                    <input type="checkbox" id="ws-opt-past-brackets">
+                                    <span>使用括號包裹數值 (例：<span style="color:var(--ws-yield-high-color);">(7.22%)</span>)</span>
+                                </label>
+                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                    <input type="checkbox" id="ws-opt-past-dimming">
+                                    <span>數值半透明淡化 (Opacity 65%)</span>
+                                </label>
+                            </div>
+
+                            <div style="display:flex; justify-content:flex-end; margin-top:4px;">
+                                <button class="ws-btn ws-btn-mini" id="ws-btn-reset-theme" title="恢復原廠預設門檻與色票">🔄 恢復預設值</button>
+                            </div>
+                        </div>
+
+                        <!-- Tab 2: 系統與同步 -->
+                        <div class="ws-sec-sync ws-settings-section" id="ws-sec-sync">
+                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">系統視角與同步</div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px;">
+                                <span style="color:#cbd5e1;">預設開啟戰情視角：</span>
+                                <select class="ws-select ws-select-mini" id="ws-default-view-select">
+                                    <option value="target">🎯 目標入手價視角</option>
+                                    <option value="yield">📊 權息殖利率視角</option>
+                                </select>
+                            </div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
+                                <div style="display:flex; flex-direction:column;">
+                                    <span style="color:#cbd5e1;">看板呼出全域快捷鍵：</span>
+                                    <span style="font-size:11px; color:#94a3b8;">支援 AHK 語法: ^=Ctrl, !=Alt, +=Shift (例: !w, ^!w, F2)</span>
+                                </div>
+                                <input type="text" id="ws-hotkey-input" class="ws-custom-input" style="width:90px; text-align:center; padding:3px 6px; font-weight:700;" value="!w">
+                            </div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
+                                <span style="color:#cbd5e1;">單檔新增標的成功時，自動開啟筆記編輯器</span>
+                                <input type="checkbox" id="ws-auto-open-note-check">
+                            </div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
+                                <span style="color:#cbd5e1;">每日開啟自選頁面時自動同步報價</span>
+                                <input type="checkbox" id="ws-auto-sync-check">
+                            </div>
+                            <hr style="border:0; border-top:1px solid #334155; margin:8px 0 6px 0;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px;">
+                                <span style="color:#cbd5e1;">除息日程與股利快取：</span>
+                                <button class="ws-btn ws-btn-mini" id="ws-btn-clear-excache" title="清空 7 天本地快取，下次更新全量重新爬取">🔄 清空 7 天除息快取</button>
+                            </div>
+                        </div>
+
+                        <!-- Tab 3: 群組管理 -->
+                        <div class="ws-settings-section" id="ws-sec-groups">
+                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                                <span style="font-size:13px; font-weight:600; color:#38bdf8;">📁 自訂分組排序與管理</span>
+                                <span style="font-size:11px; color:#94a3b8;">(修改數字後點擊下方按鈕重排)</span>
+                            </div>
+                            <div style="font-size:12px; color:#cbd5e1; line-height:1.4;">
+                                此處排序將決定戰情室主畫面「自訂分組」下拉選單的先後順序。
+                            </div>
+                            
+                            <div id="ws-group-batch-bar" style="display:flex; align-items:center; justify-content:space-between; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:6px 10px; margin:4px 0;">
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <span style="font-size:12px; color:#94a3b8;">批量選取：</span>
+                                    <button class="ws-btn ws-btn-mini" id="ws-group-check-all">全選</button>
+                                    <button class="ws-btn ws-btn-mini" id="ws-group-check-none">全不選</button>
+                                    <button class="ws-btn ws-btn-mini" id="ws-group-check-invert">反選</button>
+                                </div>
+                                <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-group-batch-del-btn">🗑️ 批量刪除</button>
+                            </div>
+
+                            <div id="ws-custom-groups-sort-list" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:4px 2px;"></div>
+
+                            <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
+                                <input type="text" id="ws-new-group-name-input" class="ws-custom-input" placeholder="輸入新自訂群組名稱..." style="flex:1;">
+                                <button class="ws-btn ws-btn-mini ws-btn-primary" id="ws-btn-add-group" style="padding:6px 12px; white-space:nowrap;">➕ 新增群組</button>
+                            </div>
+
+                            <button class="ws-btn" id="ws-btn-reorder-groups" style="background:#10b981; border-color:#059669; color:#ffffff; font-weight:700; width:100%; margin-top:4px; padding:8px 0; border-radius:6px; cursor:pointer;">
+                                🔀 依照數值重排
+                            </button>
+                        </div>
+
+                        <!-- Tab 4: 備份與還原 -->
+                        <div class="ws-settings-section" id="ws-sec-backup">
+                            <div style="font-size:13px; font-weight:600; color:#38bdf8;">全庫 JSON 資料庫操作</div>
+                            <div style="display:flex; gap:10px;">
+                                <button class="ws-btn" id="ws-export-btn" style="flex:1;">📋 匯出完整備份 JSON</button>
+                                <button class="ws-btn" id="ws-import-btn" style="flex:1;">📥 匯入完整備份 JSON</button>
+                            </div>
+
+                            <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">模組化群組策略包 (跨瀏覽器/跨帳號精準轉移)</div>
+                            <div style="display:flex; gap:10px;">
+                                <button class="ws-btn ws-btn-primary" id="ws-open-export-wizard-btn" style="flex:1;">📦 開啟群組匯出精靈</button>
+                                <button class="ws-btn ws-btn-primary" id="ws-open-import-wizard-btn" style="flex:1;">📥 開啟群組匯入精靈</button>
+                            </div>
+
+                            <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">戰情報表導出</div>
+                            <div style="display:flex; gap:10px;">
+                                <button class="ws-btn ws-btn-primary" id="ws-export-csv-btn" style="flex:1;">📊 匯出戰情 CSV 報表 (Excel 相容)</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="ws-table-container">
+                <table class="ws-table">
+                    <thead>
+                        <tr id="ws-table-header"></tr>
+                    </thead>
+                    <tbody id="ws-table-body"></tbody>
+                </table>
+            </div>
+        `;
+        document.body.appendChild(panel);
+
+
+        // 4. 智能防溢出懸浮預覽氣泡容器
+        const previewBubble = document.createElement('div');
+        previewBubble.id = 'ws-note-hover-preview';
+        previewBubble.className = 'ws-hidden';
+        previewBubble.innerHTML = `
+            <div class="ws-preview-header">
+                <span id="ws-preview-title">📌 策略筆記速覽</span>
+            </div>
+            <div class="ws-preview-body" id="ws-preview-content"></div>
+            <div class="ws-preview-footer">💡 點擊儲存格開啟全景大視窗調整字級與細看</div>
+        `;
+        document.body.appendChild(previewBubble);
+
+
+        // 基礎按鈕綁定 (全鏈加裝可選鏈保護)
+        document.getElementById('ws-close-btn')?.addEventListener('click', toggleDashboard);
+        document.getElementById('ws-fetch-btn')?.addEventListener('click', runAllBackgroundQuoteUpdate);
+        document.getElementById('ws-diff-sync-btn')?.addEventListener('click', triggerDiffSyncWizard);
+
+
+        // 搜尋框即時過濾綁定
+        const searchInput = document.getElementById('ws-search-input');
+        const clearSearchBtn = document.getElementById('ws-btn-clear-search');
+
+
+        searchInput?.addEventListener('input', (e) => {
+            currentSearchKeyword = e.target.value.trim().toLowerCase();
+            clearSearchBtn?.classList.toggle('ws-hidden', !currentSearchKeyword);
+            renderDashboardTable();
+        });
+
+
+        clearSearchBtn?.addEventListener('click', () => {
+            if (searchInput) searchInput.value = '';
+            currentSearchKeyword = '';
+            clearSearchBtn.classList.add('ws-hidden');
+            renderDashboardTable();
+            searchInput?.focus();
+        });
+
+
+        // 視角切換器
+        const viewTargetBtn = document.getElementById('ws-view-target-btn');
+        const viewYieldBtn = document.getElementById('ws-view-yield-btn');
+
+
+        viewTargetBtn?.addEventListener('click', () => {
+            currentViewMode = 'target';
+            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+            renderDashboardTable();
+        });
+        viewYieldBtn?.addEventListener('click', () => {
+            currentViewMode = 'yield';
+            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+            renderDashboardTable();
+        });
+
+
+        // 視角過濾事件
+        const groupSelect = document.getElementById('ws-group-filter');
+        const statusSelect = document.getElementById('ws-status-filter');
+
+
+        groupSelect?.addEventListener('change', (e) => {
+            currentGroupFilter = e.target.value;
+            currentSortColumn = null;
+            currentSortOrder = 'default';
+            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+            renderDashboardTable();
+        });
+
+
+        statusSelect?.addEventListener('change', (e) => {
+            currentStatusFilter = e.target.value;
+            saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+            renderDashboardTable();
+        });
+
+
+        // 編輯模式切換
+        const editBtn = document.getElementById('ws-toggle-edit-btn');
+        const deleteBtn = document.getElementById('ws-batch-delete-btn');
+
+
+        editBtn?.addEventListener('click', () => {
+            if (!isEditMode && (!currentGroupFilter || currentGroupFilter === 'ALL' || currentGroupFilter.startsWith('cm_'))) {
+                wsShowToast('💡 提示：個股順序調整僅適用於「自訂分組」！請先於上方選單切換至欲排序之自訂分組。');
+            }
+
+
+            isEditMode = !isEditMode;
+            if (editBtn) {
+                editBtn.innerText = isEditMode ? '✅ 結束排序' : '🛠️ 編輯/排序';
+                editBtn.classList.toggle('ws-btn-edit-active', isEditMode);
+            }
+            deleteBtn?.classList.toggle('ws-hidden', !isEditMode);
+
+
+            if (isEditMode) {
+                if (statusSelect) {
+                    statusSelect.value = 'ALL';
+                    statusSelect.disabled = true;
+                }
+                currentStatusFilter = 'ALL';
+            } else {
+                if (statusSelect) statusSelect.disabled = false;
+            }
+            renderDashboardTable();
+        });
+
+
+        deleteBtn?.addEventListener('click', handleBatchDelete);
+
+
+        // Diff 彈窗外置工具列事件
+        document.getElementById('ws-diff-check-all')?.addEventListener('click', () => {
+            document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = true);
+        });
+        document.getElementById('ws-diff-check-none')?.addEventListener('click', () => {
+            document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = false);
+        });
+        document.getElementById('ws-diff-check-invert')?.addEventListener('click', () => {
+            document.querySelectorAll('.ws-diff-group-check').forEach(cb => cb.checked = !cb.checked);
+        });
+
+
+        document.getElementById('ws-diff-close-btn')?.addEventListener('click', () => document.getElementById('ws-diff-modal')?.classList.add('ws-hidden'));
+        document.getElementById('ws-diff-cancel-btn')?.addEventListener('click', () => document.getElementById('ws-diff-modal')?.classList.add('ws-hidden'));
+        document.getElementById('ws-diff-merge-btn')?.addEventListener('click', applyDiffMerge);
+        document.getElementById('ws-diff-overwrite-btn')?.addEventListener('click', applyDiffOverwrite);
+
+
+        // 新增標的彈窗開啟
+        const addStockBtn = document.getElementById('ws-add-stock-btn');
+        const addModal = document.getElementById('ws-add-modal');
+        const targetGroupSelect = document.getElementById('ws-target-custom-group');
+        const bulkInput = document.getElementById('ws-bulk-import-input');
+
+
+        addStockBtn?.addEventListener('click', () => {
+            const currentDb = getDB();
+            let opts = '';
+            (currentDb.customGroups || []).forEach(g => {
+                opts += `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`;
+            });
+            if (targetGroupSelect) targetGroupSelect.innerHTML = opts;
+
+
+            if (currentGroupFilter && currentGroupFilter.startsWith('custom_')) {
+                const activeGroup = currentGroupFilter.replace('custom_', '');
+                if (currentDb.customGroups.includes(activeGroup) && targetGroupSelect) {
+                    targetGroupSelect.value = activeGroup;
+                }
+            } else if (currentDb.customGroups.length > 0 && targetGroupSelect) {
+                targetGroupSelect.value = currentDb.customGroups[0];
+            }
+
+
+            if (bulkInput) bulkInput.value = '';
+            addModal?.classList.remove('ws-hidden');
+            document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
+            bulkInput?.focus();
+        });
+
+
+        document.getElementById('ws-cancel-add-btn')?.addEventListener('click', () => {
+            addModal?.classList.add('ws-hidden');
+        });
+
+
+        document.getElementById('ws-confirm-add-btn')?.addEventListener('click', async () => {
+            const groupName = targetGroupSelect ? targetGroupSelect.value : '';
+            const raw = bulkInput ? bulkInput.value : '';
+            const codes = raw
+                .split(/[\r\n,;，；\s]+/)
+                .map(c => c.trim().toUpperCase())
+                .filter(c => /^[A-Z0-9]+$/.test(c));
+
+
+            if (codes.length === 0) {
+                wsShowToast('⚠️ 請輸入有效的股票代碼', true);
+                return;
+            }
+
+
+            const currentDb = getDB();
+            if (!currentDb.customGroupStocks[groupName]) currentDb.customGroupStocks[groupName] = [];
+
+
+            let addedCount = 0;
+            codes.forEach(code => {
+                if (!currentDb.stocks[code]) {
+                    currentDb.stocks[code] = createInitialStock(code, code, '');
+                }
+                currentDb.stocks[code].customGroup = groupName;
+                if (!currentDb.customGroupStocks[groupName].includes(code)) {
+                    currentDb.customGroupStocks[groupName].push(code);
+                }
+                addedCount++;
+            });
+
+
+            saveDB(currentDb);
+            addModal?.classList.add('ws-hidden');
+            wsShowToast(`✅ 成功新增 ${addedCount} 檔標的至 [${groupName}]！`);
+            renderDashboardTable();
+
+
+            // HOTFIX-2026-v2.2.6-01: 重新從資料庫取得最新狀態並使用 setTimeout 100ms 進行時序解耦
+            const refreshedCurrentDb = getDB();
+            if (codes.length === 1 && refreshedCurrentDb.autoOpenNoteOnSingleAdd) {
+                setTimeout(() => {
+                    openNoteZoomModal(codes[0]);
+                }, 100);
+            }
+
+
+            for (const code of codes) {
+                const quote = await fetchSingleStockQuote(code);
+                const dividendDetails = await fetchDividendDetails(code);
+                const refreshedDb = getDB();
+                if (refreshedDb.stocks[code]) {
+                    if (quote) {
+                        refreshedDb.stocks[code].name = quote.name;
+                        refreshedDb.stocks[code].price = quote.price;
+                        refreshedDb.stocks[code].change = quote.change;
+                        refreshedDb.stocks[code].changePercent = quote.changePercent;
+                        refreshedDb.stocks[code].volume = quote.volume;
+                    }
+                    if (dividendDetails) {
+                        refreshedDb.stocks[code].exDate = dividendDetails.exDate || '';
+                        refreshedDb.stocks[code].dividendCash = dividendDetails.dividendCash || 0;
+                        refreshedDb.stocks[code].dividendStock = dividendDetails.dividendStock || 0;
+                    }
+                    saveDB(refreshedDb);
+                }
+            }
+            renderDashboardTable();
+        });
+
+
+        // 全景大筆記視窗關閉邏輯
+        const noteZoomModal = document.getElementById('ws-note-zoom-modal');
+        const noteZoomTextarea = document.getElementById('ws-note-zoom-textarea');
+        const noteZoomPreview = document.getElementById('ws-note-zoom-preview');
+        const noteZoomModeBtn = document.getElementById('ws-note-zoom-mode-btn');
+        const noteZoomCloseBtn = document.getElementById('ws-note-zoom-close-btn');
+
+
+        const closeNoteZoom = () => {
+            if (!isNotePreviewMode && noteZoomTextarea && noteZoomTextarea.value !== originalNoteText) {
+                if (!confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
+                    return;
+                }
+            }
+            noteZoomModal?.classList.add('ws-hidden');
+            activeEditingNoteCode = null;
+            originalNoteText = '';
+        };
+
+
+        noteZoomCloseBtn?.addEventListener('click', closeNoteZoom);
+        document.getElementById('ws-note-zoom-cancel')?.addEventListener('click', closeNoteZoom);
+        document.getElementById('ws-note-zoom-save')?.addEventListener('click', saveNoteZoomContent);
+
+
+        // 雙模切換鈕 (HOTFIX-v2.2.7.3: 修復未宣告變數 modeBtn ➔ noteZoomModeBtn)
+        noteZoomModeBtn?.addEventListener('click', () => {
+            isNotePreviewMode = !isNotePreviewMode;
+            if (isNotePreviewMode) {
+                if (noteZoomPreview && noteZoomTextarea) {
+                    noteZoomPreview.innerHTML = parseSafeMarkdown(noteZoomTextarea.value);
+                    noteZoomTextarea.classList.add('ws-hidden');
+                    noteZoomPreview.classList.remove('ws-hidden');
+                }
+                if (noteZoomModeBtn) noteZoomModeBtn.innerText = '✏️ 切換編輯';
+            } else {
+                if (noteZoomPreview && noteZoomTextarea) {
+                    noteZoomPreview.classList.add('ws-hidden');
+                    noteZoomTextarea.classList.remove('ws-hidden');
+                    noteZoomTextarea.focus();
+                }
+                if (noteZoomModeBtn) noteZoomModeBtn.innerText = '📖 切換預覽';
+            }
+        });
+
+
+        noteZoomTextarea?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                saveNoteZoomContent();
+            }
+        });
+
+
+        // 彈窗內專屬字級 Stepper (12px ~ 24px)
+        document.getElementById('ws-note-zoom-font-dec')?.addEventListener('click', () => {
+            const currentDb = getDB();
+            if (currentDb.fontSizeNote > 12) {
+                currentDb.fontSizeNote--;
+                saveDB(currentDb);
+                const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
+                if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                const fontNoteVal = document.getElementById('ws-font-note-val');
+                if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
+                applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+            }
+        });
+
+
+        document.getElementById('ws-note-zoom-font-inc')?.addEventListener('click', () => {
+            const currentDb = getDB();
+            if (currentDb.fontSizeNote < 24) {
+                currentDb.fontSizeNote++;
+                saveDB(currentDb);
+                const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
+                if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                const fontNoteVal = document.getElementById('ws-font-note-val');
+                if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
+                applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+            }
+        });
+
+
+        // 批量操作列事件 (全量加裝 ?. 可選鏈)
+        document.getElementById('ws-batch-select-all')?.addEventListener('click', () => {
+            document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = true);
+            updateBatchBarState();
+        });
+        document.getElementById('ws-batch-select-none')?.addEventListener('click', () => {
+            document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = false);
+            updateBatchBarState();
+        });
+        document.getElementById('ws-batch-select-invert')?.addEventListener('click', () => {
+            document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = !cb.checked);
+            updateBatchBarState();
+        });
+
+
+        document.getElementById('ws-batch-select-today')?.addEventListener('click', () => handleBatchSelectByCondition('TODAY'));
+        document.getElementById('ws-batch-select-near-ex')?.addEventListener('click', () => handleBatchSelectByCondition('NEAR'));
+        document.getElementById('ws-batch-select-passed-ex')?.addEventListener('click', () => handleBatchSelectByCondition('PASSED'));
+        document.getElementById('ws-batch-select-buy')?.addEventListener('click', () => handleBatchSelectByCondition('BUY'));
+
+
+        document.getElementById('ws-batch-apply-group')?.addEventListener('click', handleBatchApplyGroup);
+        document.getElementById('ws-batch-shift-target')?.addEventListener('click', handleBatchShiftTarget);
+        document.getElementById('ws-batch-clear-target')?.addEventListener('click', handleBatchClearTarget);
+        document.getElementById('ws-batch-clear-notes')?.addEventListener('click', handleBatchClearNotes);
+
+
+        /* ======================================================================
+           ⚙️ 設定視窗獨立安全沙盒 (獨立 Try-Catch 隔離)
+           ====================================================================== */
+        try {
+            const settingsBtn = document.getElementById('ws-settings-btn');
+            const settingsModal = document.getElementById('ws-settings-modal');
+            const defaultViewSelect = document.getElementById('ws-default-view-select');
+            const hotkeyInput = document.getElementById('ws-hotkey-input');
+            const autoOpenCheck = document.getElementById('ws-auto-open-note-check');
+
+
+            settingsBtn?.addEventListener('click', () => {
+                if (!settingsModal) return;
+                const isHidden = settingsModal.classList.contains('ws-hidden');
+                if (isHidden) {
+                    const currentDb = getDB();
+                    syncSettingsUIWithDB(currentDb);
+                    settingsModal.classList.remove('ws-hidden');
+                    document.getElementById('ws-add-modal')?.classList.add('ws-hidden');
+                } else {
+                    settingsModal.classList.add('ws-hidden');
+                }
+            });
+
+
+            defaultViewSelect?.addEventListener('change', (e) => {
+                const currentDb = getDB();
+                currentDb.defaultViewMode = e.target.value;
+                currentViewMode = e.target.value;
+                saveDB(currentDb);
+                saveViewState(currentGroupFilter, currentStatusFilter, currentViewMode);
+                wsShowToast(`預設開啟視角已設定為：${e.target.value === 'yield' ? '📊 殖利率分析' : '🎯 目標追蹤'}`);
+                renderDashboardTable();
+            });
+
+
+            // v2.2.7 模組 E: AHK 熱鍵輸入自防呆 (Win 鍵攔截與提示)
+            const sanitizeHotkeyInput = (inputEl) => {
+                let val = inputEl.value;
+                if (val.includes('#')) {
+                    val = val.replace(/#/g, '');
+                    inputEl.value = val;
+                    wsFeedback(inputEl, '⚠️ 瀏覽器安全性限制無法攔截 Win 鍵，請改用 Ctrl(^)、Alt(!)、Shift(+)', true);
+                }
+                return val;
+            };
+
+
+            hotkeyInput?.addEventListener('input', (e) => {
+                sanitizeHotkeyInput(e.target);
+            });
+
+
+            hotkeyInput?.addEventListener('change', (e) => {
+                let val = sanitizeHotkeyInput(e.target).trim();
+                if (!val || !parseAhkHotkey(val)) {
+                    wsShowToast('⚠️ 快捷鍵格式無效，已恢復為預設 !w (Alt+W)', true);
+                    val = '!w';
+                    e.target.value = '!w';
+                }
+                const currentDb = getDB();
+                currentDb.hotkeyToggle = val;
+                saveDB(currentDb);
+                wsShowToast(`✅ 全域熱鍵已更新為：${val}`);
+            });
+
+
+            autoOpenCheck?.addEventListener('change', (e) => {
+                const currentDb = getDB();
+                currentDb.autoOpenNoteOnSingleAdd = e.target.checked;
+                saveDB(currentDb);
+                wsShowToast(`單檔新增自動開筆記已${e.target.checked ? '開啟' : '關閉'}`);
+            });
+
+
+            document.getElementById('ws-settings-close-btn')?.addEventListener('click', () => {
+                settingsModal?.classList.add('ws-hidden');
+            });
+
+
+            // 設定面板頁籤切換
+            settingsModal?.querySelectorAll('.ws-settings-tab-btn').forEach(tabBtn => {
+                tabBtn.addEventListener('click', (e) => {
+                    settingsModal.querySelectorAll('.ws-settings-tab-btn').forEach(b => b.classList.remove('active'));
+                    settingsModal.querySelectorAll('.ws-settings-section').forEach(s => s.classList.remove('active'));
+
+
+                    e.target.classList.add('active');
+                    const tab = e.target.getAttribute('data-tab');
+                    const targetSec = document.getElementById(`ws-sec-${tab}`);
+                    if (targetSec) targetSec.classList.add('active');
+                });
+            });
+
+
+            // 字體 Stepper
+            document.getElementById('ws-font-base-dec')?.addEventListener('click', () => {
+                const currentDb = getDB();
+                if (currentDb.fontSizeBase > 11) {
+                    currentDb.fontSizeBase--;
+                    saveDB(currentDb);
+                    const fontBaseVal = document.getElementById('ws-font-base-val');
+                    if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
+                    applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                }
+            });
+            document.getElementById('ws-font-base-inc')?.addEventListener('click', () => {
+                const currentDb = getDB();
+                if (currentDb.fontSizeBase < 20) {
+                    currentDb.fontSizeBase++;
+                    saveDB(currentDb);
+                    const fontBaseVal = document.getElementById('ws-font-base-val');
+                    if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
+                    applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                }
+            });
+
+
+            document.getElementById('ws-font-note-dec')?.addEventListener('click', () => {
+                const currentDb = getDB();
+                if (currentDb.fontSizeNote > 12) {
+                    currentDb.fontSizeNote--;
+                    saveDB(currentDb);
+                    const fontNoteVal = document.getElementById('ws-font-note-val');
+                    if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
+                    const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
+                    if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                    applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                }
+            });
+            document.getElementById('ws-font-note-inc')?.addEventListener('click', () => {
+                const currentDb = getDB();
+                if (currentDb.fontSizeNote < 24) {
+                    currentDb.fontSizeNote++;
+                    saveDB(currentDb);
+                    const fontNoteVal = document.getElementById('ws-font-note-val');
+                    if (fontNoteVal) fontNoteVal.innerText = `${currentDb.fontSizeNote}px`;
+                    const zoomFontVal = document.getElementById('ws-note-zoom-font-val');
+                    if (zoomFontVal) zoomFontVal.innerText = `${currentDb.fontSizeNote}px`;
+                    applyFontSizes(currentDb.fontSizeBase, currentDb.fontSizeNote);
+                }
+            });
+
+
+            // 拾色器雙向連動
+            function bindColorSync(colorInputId, hexInputId, dbKey) {
+                const colorEl = document.getElementById(colorInputId);
+                const hexEl = document.getElementById(hexInputId);
+                if (!colorEl || !hexEl) return;
+
+
+                colorEl.addEventListener('input', (e) => {
+                    const hex = e.target.value.toLowerCase();
+                    hexEl.value = hex;
+                    const db = getDB();
+                    db[dbKey] = hex;
+                    saveDB(db);
+                    applyYieldTheme(db);
+                    renderDashboardTable();
+                });
+
+
+                hexEl.addEventListener('change', (e) => {
+                    let hex = e.target.value.trim();
+                    if (!hex.startsWith('#')) hex = '#' + hex;
+                    if (/^#[0-9A-Fa-f]{6}$/.test(hex)) {
+                        hex = hex.toLowerCase();
+                        hexEl.value = hex;
+                        colorEl.value = hex;
+                        const db = getDB();
+                        db[dbKey] = hex;
+                        saveDB(db);
+                        applyYieldTheme(db);
+                        renderDashboardTable();
+                    } else {
+                        wsShowToast('⚠️ 請輸入有效的 6 位 HEX 顏色代碼 (例: #f43f5e)', true);
+                        const db = getDB();
+                        hexEl.value = db[dbKey] || '#ffffff';
+                    }
+                });
+            }
+
+
+            bindColorSync('ws-color-high', 'ws-hex-high', 'yieldColorHigh');
+            bindColorSync('ws-color-mid', 'ws-hex-mid', 'yieldColorMid');
+            bindColorSync('ws-color-norm', 'ws-hex-norm', 'yieldColorNorm');
+            bindColorSync('ws-color-zero', 'ws-hex-zero', 'yieldColorZero');
+
+
+            // 門檻互鎖
+            const highInp = document.getElementById('ws-th-high');
+            const midInp = document.getElementById('ws-th-mid');
+
+
+            const validateAndSaveThresholds = () => {
+                if (!highInp || !midInp) return;
+                let high = parseFloat(highInp.value);
+                let mid = parseFloat(midInp.value);
+
+
+                if (isNaN(high)) high = 7.0;
+                if (isNaN(mid)) mid = 5.0;
+
+
+                high = Math.max(0.1, Math.min(100, high));
+                mid = Math.max(0, Math.min(99.9, mid));
+
+
+                if (high <= mid) {
+                    wsShowToast('⚠️ 高殖利率門檻必須大於中殖利率門檻', true);
+                    high = Math.min(100, Number((mid + 1.0).toFixed(1)));
+                }
+
+
+                highInp.value = high.toFixed(1);
+                midInp.value = mid.toFixed(1);
+
+
+                const db = getDB();
+                db.yieldThresholdHigh = Number(high.toFixed(1));
+                db.yieldThresholdMid = Number(mid.toFixed(1));
+                saveDB(db);
+                renderDashboardTable();
+            };
+
+
+            highInp?.addEventListener('change', validateAndSaveThresholds);
+            midInp?.addEventListener('change', validateAndSaveThresholds);
+
+
+            // 已除息呈現開關
+            document.getElementById('ws-opt-past-brackets')?.addEventListener('change', (e) => {
+                const db = getDB();
+                db.yieldPastBrackets = e.target.checked;
+                saveDB(db);
+                renderDashboardTable();
+            });
+
+
+            document.getElementById('ws-opt-past-dimming')?.addEventListener('change', (e) => {
+                const db = getDB();
+                db.yieldPastDimming = e.target.checked;
+                saveDB(db);
+                renderDashboardTable();
+            });
+
+
+            // 恢復預設色彩
+            document.getElementById('ws-btn-reset-theme')?.addEventListener('click', () => {
+                const db = getDB();
+                db.yieldThresholdHigh = 7.0;
+                db.yieldThresholdMid = 5.0;
+                db.yieldColorHigh = '#f43f5e';
+                db.yieldColorMid = '#fbbf24';
+                db.yieldColorNorm = '#38bdf8';
+                db.yieldColorZero = '#64748b';
+                db.yieldPastBrackets = true;
+                db.yieldPastDimming = true;
+
+
+                saveDB(db);
+                applyYieldTheme(db);
+                syncSettingsUIWithDB(db);
+                renderDashboardTable();
+                wsShowToast('✅ 殖利率門檻與色彩已恢復原廠預設值');
+            });
+
+
+            // 清空 7 天除息快取
+            document.getElementById('ws-btn-clear-excache')?.addEventListener('click', (e) => {
+                saveExCache({});
+                wsFeedback(e.currentTarget, '🔄 7 天除息快取已清空！下次更新全量重爬');
+            });
+
+
+            document.getElementById('ws-auto-sync-check')?.addEventListener('change', (e) => {
+                const currentDb = getDB();
+                currentDb.autoDailyUpdate = e.target.checked;
+                saveDB(currentDb);
+                wsShowToast(`每日自動同步已${currentDb.autoDailyUpdate ? '開啟' : '關閉'}`);
+            });
+
+
+            // Tab 3: 自訂群組新增、數值化重排與批量管理綁定
+            const newGroupInput = document.getElementById('ws-new-group-name-input');
+            const addGroupBtn = document.getElementById('ws-btn-add-group');
+
+
+            const handleAddNewGroup = (e) => {
+                const anchor = e?.currentTarget || addGroupBtn;
+                const gName = newGroupInput ? newGroupInput.value.trim() : '';
+                if (!gName) {
+                    wsFeedback(anchor, '⚠️ 請輸入自訂群組名稱', true);
+                    return;
+                }
+                const currentDb = getDB();
+                if (currentDb.customGroups.includes(gName)) {
+                    wsFeedback(anchor, `⚠️ 群組 [${gName}] 已存在`, true);
+                    return;
+                }
+                currentDb.customGroups.push(gName);
+                if (!currentDb.customGroupStocks[gName]) currentDb.customGroupStocks[gName] = [];
+                saveDB(currentDb);
+                if (newGroupInput) newGroupInput.value = '';
+                renderCustomGroupsSortList();
+                renderDashboardTable();
+                wsFeedback(anchor, `✅ 已新增自訂分組 [${gName}]`);
+            };
+
+
+            addGroupBtn?.addEventListener('click', handleAddNewGroup);
+            newGroupInput?.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') handleAddNewGroup(e);
+            });
+
+
+            document.getElementById('ws-btn-reorder-groups')?.addEventListener('click', handleReorderCustomGroupsByNumbers);
+
+
+            // Tab 3 批量管理控制項
+            document.getElementById('ws-group-check-all')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = true);
+            });
+            document.getElementById('ws-group-check-none')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = false);
+            });
+            document.getElementById('ws-group-check-invert')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-group-item-check').forEach(cb => cb.checked = !cb.checked);
+            });
+            document.getElementById('ws-group-batch-del-btn')?.addEventListener('click', handleBatchDeleteCustomGroups);
+
+
+            // Tab 4: 全庫備份與還原
+            document.getElementById('ws-export-btn')?.addEventListener('click', (e) => {
+                const currentDb = getDB();
+                GM_setClipboard(JSON.stringify(currentDb, null, 2));
+                wsFeedback(e.currentTarget, '📋 戰情室完整 JSON 資料庫已複製到剪貼簿！');
+            });
+            document.getElementById('ws-import-btn')?.addEventListener('click', importFullDatabaseJSON);
+
+
+            // Tab 4: 模組化群組匯出/匯入精靈按鈕
+            document.getElementById('ws-open-export-wizard-btn')?.addEventListener('click', openExportWizard);
+            document.getElementById('ws-open-import-wizard-btn')?.addEventListener('click', openImportWizard);
+
+
+            // 匯出精靈事件
+            document.getElementById('ws-export-wizard-close')?.addEventListener('click', () => document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden'));
+            document.getElementById('ws-export-wizard-cancel')?.addEventListener('click', () => document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden'));
+            document.getElementById('ws-export-wizard-confirm')?.addEventListener('click', handleConfirmExportWizard);
+
+
+            document.getElementById('ws-exp-wiz-all')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = true);
+                const countText = document.getElementById('ws-export-wizard-count');
+                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-export-group-cb:checked').length} 個群組`;
+            });
+            document.getElementById('ws-exp-wiz-none')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = false);
+                const countText = document.getElementById('ws-export-wizard-count');
+                if (countText) countText.innerText = `已勾選 0 個群組`;
+            });
+            document.getElementById('ws-exp-wiz-invert')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-export-group-cb').forEach(cb => cb.checked = !cb.checked);
+                const countText = document.getElementById('ws-export-wizard-count');
+                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-export-group-cb:checked').length} 個群組`;
+            });
+
+
+            // 匯入精靈事件
+            document.getElementById('ws-import-wizard-close')?.addEventListener('click', () => document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden'));
+            document.getElementById('ws-import-wizard-cancel1')?.addEventListener('click', () => document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden'));
+            document.getElementById('ws-import-wizard-next')?.addEventListener('click', handleImportWizardNext);
+            document.getElementById('ws-import-wizard-back')?.addEventListener('click', () => {
+                document.getElementById('ws-import-wizard-step1')?.classList.remove('ws-hidden');
+                document.getElementById('ws-import-wizard-step2')?.classList.add('ws-hidden');
+            });
+            document.getElementById('ws-import-wizard-confirm')?.addEventListener('click', handleConfirmImportWizard);
+
+
+            document.getElementById('ws-imp-wiz-all')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = true);
+                const countText = document.getElementById('ws-import-wizard-count');
+                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-import-group-cb:checked').length} 個群組`;
+            });
+            document.getElementById('ws-imp-wiz-none')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = false);
+                const countText = document.getElementById('ws-import-wizard-count');
+                if (countText) countText.innerText = `已勾選 0 個群組`;
+            });
+            document.getElementById('ws-imp-wiz-invert')?.addEventListener('click', () => {
+                document.querySelectorAll('.ws-import-group-cb').forEach(cb => cb.checked = !cb.checked);
+                const countText = document.getElementById('ws-import-wizard-count');
+                if (countText) countText.innerText = `已勾選 ${document.querySelectorAll('.ws-import-group-cb:checked').length} 個群組`;
+            });
+
+
+            // CSV 匯出
+            document.getElementById('ws-export-csv-btn')?.addEventListener('click', exportDashboardCSV);
+        } catch (err) {
+            console.error('[WS] 設定模組事件綁定異常:', err);
+        }
+
+
+        // 點擊彈窗外部失焦直覺關閉分流防護 (含 HOTFIX-2026-v2.2.6-01: #ws-add-modal 白名單排除防護)
+        document.addEventListener('click', (e) => {
+            const noteModal = document.getElementById('ws-note-zoom-modal');
+            if (!noteModal || noteModal.classList.contains('ws-hidden')) return;
+
+
+            // 若點擊大視窗內部，略過
+            if (e.target.closest('#ws-note-zoom-modal')) return;
+
+
+            // 若點擊目標位於新增標的彈窗內部，嚴禁執行筆記彈窗之失焦關閉
+            if (e.target.closest('#ws-add-modal')) return;
+
+
+            // 若點擊的是表格中的筆記按鈕或輸入框，交由換檔邏輯切換，此處不攔截關閉
+            if (e.target.closest('.ws-note-cell-wrap')) return;
+
+
+            // 預覽模式或內容未修改：直接平滑關閉
+            if (isNotePreviewMode || (noteZoomTextarea && noteZoomTextarea.value === originalNoteText)) {
+                noteModal.classList.add('ws-hidden');
+                activeEditingNoteCode = null;
+                originalNoteText = '';
+            } else {
+                // 編輯模式且有修改：提示防呆
+                if (confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
+                    noteModal.classList.add('ws-hidden');
+                    activeEditingNoteCode = null;
+                    originalNoteText = '';
+                }
+            }
+        });
+
+
+        // 全域鍵盤 ESC 調度器與 AHK 風格熱鍵監聽
+        document.addEventListener('keydown', handleGlobalKeyDown);
+    }
+
+
+    function toggleDashboard() {
+        const panel = document.getElementById('ws-main-panel');
+        const overlay = document.getElementById('ws-modal-overlay');
+        if (!panel || !overlay) return;
+
+
+        if (panel.classList.contains('ws-hidden')) {
+            const viewState = loadViewState();
+            currentGroupFilter = viewState.group || 'ALL';
+            currentStatusFilter = viewState.status || 'ALL';
+
+
+            const db = getDB();
+            currentViewMode = viewState.viewMode || db.defaultViewMode || 'target';
+
+
+            renderDashboardTable();
+            panel.classList.remove('ws-hidden');
+            overlay.classList.remove('ws-hidden');
+        } else {
+            // v2.2.7 模組 F: 背景遮罩點擊未保存統一防呆
+            const noteModal = document.getElementById('ws-note-zoom-modal');
+            const noteZoomTextarea = document.getElementById('ws-note-zoom-textarea');
+            if (noteModal && !noteModal.classList.contains('ws-hidden')) {
+                if (!isNotePreviewMode && noteZoomTextarea && noteZoomTextarea.value !== originalNoteText) {
+                    if (!confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出戰情室嗎？')) {
+                        return;
+                    }
+                }
+            }
+
+
+            panel.classList.add('ws-hidden');
+            overlay.classList.add('ws-hidden');
+            document.getElementById('ws-settings-modal')?.classList.add('ws-hidden');
+            document.getElementById('ws-add-modal')?.classList.add('ws-hidden');
+            document.getElementById('ws-diff-modal')?.classList.add('ws-hidden');
+            document.getElementById('ws-note-zoom-modal')?.classList.add('ws-hidden');
+            document.getElementById('ws-export-wizard-modal')?.classList.add('ws-hidden');
+            document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden');
+            hideNoteHoverPreview();
+            activeEditingNoteCode = null;
+            originalNoteText = '';
+        }
+    }
+
+
+    /* ==========================================================================
+       11. 戰情數據計算與雙模表格渲染 (含純記憶體暫態排序與搜尋過濾)
+       ========================================================================== */
+    function renderDashboardTable() {
+        const db = getDB();
+        const thead = document.getElementById('ws-table-header');
+        const tbody = document.getElementById('ws-table-body');
+        const updateText = document.getElementById('ws-last-update-text');
+        const groupSelect = document.getElementById('ws-group-filter');
+        const statusSelect = document.getElementById('ws-status-filter');
+        const batchGroupSelect = document.getElementById('ws-batch-group-select');
+
+
+        if (!thead || !tbody) return;
+
+
+        const targetBtn = document.getElementById('ws-view-target-btn');
+        const yieldBtn = document.getElementById('ws-view-yield-btn');
+        if (targetBtn && yieldBtn) {
+            targetBtn.classList.toggle('active', currentViewMode === 'target');
+            yieldBtn.classList.toggle('active', currentViewMode === 'yield');
+        }
+
+
+        if (updateText) updateText.innerText = `最後更新: ${escapeHtml(db.lastUpdateDate) || '無紀錄'}`;
+
+
+        const cmoneyGroups = Object.keys(db.groups || {});
+        const customGroups = db.customGroups || [];
+
+
+        let selectHtml = `<option value="ALL" ${currentGroupFilter === 'ALL' ? 'selected' : ''}>全部分組 (總覽)</option>`;
+        if (customGroups.length > 0) {
+            selectHtml += `<optgroup label="自訂分組">`;
+            customGroups.forEach(cg => {
+                selectHtml += `<option value="custom_${escapeHtml(cg)}" ${currentGroupFilter === 'custom_' + cg ? 'selected' : ''}>${escapeHtml(cg)}</option>`;
+            });
+            selectHtml += `</optgroup>`;
+        }
+        if (cmoneyGroups.length > 0) {
+            selectHtml += `<optgroup label="CMoney 同步群組">`;
+            cmoneyGroups.forEach(g => {
+                selectHtml += `<option value="cm_${escapeHtml(g)}" ${currentGroupFilter === 'cm_' + g ? 'selected' : ''}>${escapeHtml(g)}</option>`;
+            });
+            selectHtml += `</optgroup>`;
+        }
+        if (groupSelect) groupSelect.innerHTML = selectHtml;
+        if (statusSelect) statusSelect.value = currentStatusFilter;
+
+
+        let batchGroupOpts = `<option value="">--選擇目標自訂分組--</option>`;
+        customGroups.forEach(cg => {
+            batchGroupOpts += `<option value="${escapeHtml(cg)}">${escapeHtml(cg)}</option>`;
+        });
+        if (batchGroupSelect) batchGroupSelect.innerHTML = batchGroupOpts;
+
+
+        let stockCodes = [];
+        let isCustomGroupActive = false;
+        let activeCustomGroupName = '';
+
+
+        if (currentGroupFilter === 'ALL') {
+            stockCodes = Object.keys(db.stocks || {});
+        } else if (currentGroupFilter.startsWith('custom_')) {
+            isCustomGroupActive = true;
+            activeCustomGroupName = currentGroupFilter.replace('custom_', '');
+            stockCodes = db.customGroupStocks[activeCustomGroupName] || [];
+        } else if (currentGroupFilter.startsWith('cm_')) {
+            const rawG = currentGroupFilter.replace('cm_', '');
+            stockCodes = db.groups[rawG] || [];
+        }
+
+
+        // 即時搜尋關鍵字過濾
+        if (currentSearchKeyword) {
+            stockCodes = stockCodes.filter(c => {
+                const s = db.stocks[c];
+                if (!s) return false;
+                const matchCode = c.toLowerCase().includes(currentSearchKeyword);
+                const matchName = (s.name || '').toLowerCase().includes(currentSearchKeyword);
+                return matchCode || matchName;
+            });
+        }
+
+
+        // 純記憶體單欄視覺排序邏輯 (妥協案 23)
+        if (currentSortColumn && currentSortOrder !== 'default') {
+            stockCodes = [...stockCodes].sort((a, b) => {
+                const sA = db.stocks[a] || {};
+                const sB = db.stocks[b] || {};
+                let valA = 0;
+                let valB = 0;
+
+
+                if (currentSortColumn === 'code') {
+                    return currentSortOrder === 'desc' ? b.localeCompare(a) : a.localeCompare(b);
+                } else if (currentSortColumn === 'price') {
+                    valA = sA.price || 0;
+                    valB = sB.price || 0;
+                } else if (currentSortColumn === 'changePercent') {
+                    valA = sA.changePercent || 0;
+                    valB = sB.changePercent || 0;
+                } else if (currentSortColumn === 'targetPre') {
+                    valA = sA.targetPre || 0;
+                    valB = sB.targetPre || 0;
+                } else if (currentSortColumn === 'targetPost') {
+                    valA = sA.targetPost || 0;
+                    valB = sB.targetPost || 0;
+                } else if (currentSortColumn === 'yieldCash') {
+                    valA = sA.price > 0 ? ((sA.dividendCash || 0) / sA.price) * 100 : 0;
+                    valB = sB.price > 0 ? ((sB.dividendCash || 0) / sB.price) * 100 : 0;
+                } else if (currentSortColumn === 'yieldTotal') {
+                    valA = sA.price > 0 ? (((sA.dividendCash || 0) / sA.price) + ((sA.dividendStock || 0) / 10)) * 100 : 0;
+                    valB = sB.price > 0 ? (((sB.dividendCash || 0) / sB.price) + ((sB.dividendStock || 0) / 10)) * 100 : 0;
+                } else if (currentSortColumn === 'exDate') {
+                    valA = sA.exDate ? new Date(sA.exDate).getTime() : (currentSortOrder === 'desc' ? -Infinity : Infinity);
+                    valB = sB.exDate ? new Date(sB.exDate).getTime() : (currentSortOrder === 'desc' ? -Infinity : Infinity);
+                }
+
+
+                return currentSortOrder === 'desc' ? (valB - valA) : (valA - valB);
+            });
+        }
+
+
+        const getSortIndicator = (col) => {
+            if (currentSortColumn !== col || currentSortOrder === 'default') return '';
+            return currentSortOrder === 'desc' ? '<span class="ws-sort-indicator">▼</span>' : '<span class="ws-sort-indicator">▲</span>';
+        };
+
+
+        let headerHtml = `
+            <th style="width: 36px; text-align: center;"><input type="checkbox" id="ws-check-all"></th>
+        `;
+        if (isEditMode && isCustomGroupActive) {
+            headerHtml += `<th style="width: 90px; text-align: center;">順序操作</th>`;
+        }
+        headerHtml += `
+            <th style="width: 75px; text-align: center;">除息狀態</th>
+            <th style="width: 140px;" class="ws-sortable-th" data-sort="code">代碼 / 名稱 ${getSortIndicator('code')}</th>
+            <th style="width: 90px;">自訂分組</th>
+            <th style="width: 75px; text-align: right;" class="ws-sortable-th" data-sort="price">現價 ${getSortIndicator('price')}</th>
+        `;
+
+
+        if (currentViewMode === 'target') {
+            headerHtml += `
+                <th style="width: 75px; text-align: right;" class="ws-sortable-th" data-sort="changePercent">漲跌幅 ${getSortIndicator('changePercent')}</th>
+                <th style="width: 90px; text-align: center;">買進警示</th>
+                <th style="width: 80px; text-align: right;" class="ws-sortable-th" data-sort="targetPre">除息前目標 ${getSortIndicator('targetPre')}</th>
+                <th style="width: 80px; text-align: right;" class="ws-sortable-th" data-sort="targetPost">除息後目標 ${getSortIndicator('targetPost')}</th>
+                <th style="width: 110px;" class="ws-sortable-th" data-sort="exDate">除息日 ${getSortIndicator('exDate')}</th>
+                <th>策略筆記 (支援多行/聚焦編輯)</th>
+            `;
+        } else {
+            headerHtml += `
+                <th style="width: 65px; text-align: right;" title="最新公布現金股利(元)">股息(現)</th>
+                <th style="width: 65px; text-align: right;" title="最新公布股票股利(元/股)">股息(股)</th>
+                <th style="width: 85px; text-align: center;">買進警示</th>
+                <th style="width: 75px; text-align: right;" class="ws-sortable-th" data-sort="yieldCash" title="現金殖利率 = (現金股息 / 現價) * 100%">殖利率(現) ${getSortIndicator('yieldCash')}</th>
+                <th style="width: 85px; text-align: right;" class="ws-sortable-th" data-sort="yieldTotal" title="還原殖利率 = (現金股息/現價 + 股票股利/10) * 100%">殖利率(還原) ${getSortIndicator('yieldTotal')}</th>
+                <th style="width: 75px; text-align: right;" class="ws-sortable-th" data-sort="targetPre">除息前目標 ${getSortIndicator('targetPre')}</th>
+                <th style="width: 105px;" class="ws-sortable-th" data-sort="exDate">除息日 ${getSortIndicator('exDate')}</th>
+                <th>策略筆記 (支援多行/聚焦編輯)</th>
+            `;
+        }
+        thead.innerHTML = headerHtml;
+
+
+        // 綁定表頭純記憶體排序事件
+        thead.querySelectorAll('.ws-sortable-th').forEach(th => {
+            th.addEventListener('click', () => {
+                const col = th.getAttribute('data-sort');
+                if (currentSortColumn === col) {
+                    if (currentSortOrder === 'desc') currentSortOrder = 'asc';
+                    else if (currentSortOrder === 'asc') currentSortOrder = 'default';
+                    else currentSortOrder = 'desc';
+                } else {
+                    currentSortColumn = col;
+                    currentSortOrder = 'desc';
+                }
+                renderDashboardTable();
+            });
+        });
+
+
+        const checkAll = document.getElementById('ws-check-all');
+        checkAll?.addEventListener('change', (e) => {
+            document.querySelectorAll('.ws-row-check').forEach(cb => cb.checked = e.target.checked);
+            updateBatchBarState();
+        });
+
+
+        const now = new Date();
+        now.setHours(0, 0, 0, 0);
+
+
+        let rowsHtml = '';
+        let matchedCount = 0;
+        const totalItems = stockCodes.length;
+
+
+        const thHigh = db.yieldThresholdHigh !== undefined ? db.yieldThresholdHigh : 7.0;
+        const thMid = db.yieldThresholdMid !== undefined ? db.yieldThresholdMid : 5.0;
+        const useBrackets = db.yieldPastBrackets !== false;
+        const useDimming = db.yieldPastDimming !== false;
+
+
+        stockCodes.forEach((code, index) => {
+            const stock = db.stocks[code];
+            if (!stock) return;
+
+
+            let exStatusTag = '<span style="color:#64748b;">-</span>';
+            let exStatusCode = 'NONE';
+            let isExPassed = false;
+            let diffDays = null;
+
+
+            if (stock.exDate) {
+                const exDateObj = parseLocalDate(stock.exDate);
+                if (exDateObj) {
+                    diffDays = Math.ceil((exDateObj.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+                    if (diffDays < 0) {
+                        exStatusTag = '<span title="今年已除息完畢">⭕ 已除息</span>';
+                        exStatusCode = 'PASSED_EX';
+                        isExPassed = true;
+                    } else if (diffDays === 0) {
+                        exStatusTag = '<span style="color:#f59e0b; font-weight:700;" title="今日除息！(開盤價已扣息，今日買進不含配息權益)">⚡ 今日除息</span>';
+                        exStatusCode = 'TODAY_EX';
+                        isExPassed = true;
+                    } else if (diffDays <= 5) {
+                        exStatusTag = `<span style="color:#f59e0b; font-weight:600;" title="距除息僅 ${diffDays} 天">🔺 近除息(${diffDays}天)</span>`;
+                        exStatusCode = 'NEAR_EX';
+                        isExPassed = false;
+                    } else {
+                        exStatusTag = `<span style="color:#94a3b8;">${escapeHtml(stock.exDate.slice(5))}</span>`;
+                        exStatusCode = 'FUTURE_EX';
+                        isExPassed = false;
+                    }
+                }
+            }
+
+
+            const effectiveTarget = isExPassed ? (stock.targetPost || stock.targetPre) : (stock.targetPre || stock.targetPost);
+            let signalBadge = '<span class="ws-badge ws-badge-wait">⚪ 觀望</span>';
+            let signalCode = 'WAIT';
+
+
+            if (effectiveTarget > 0 && stock.price > 0) {
+                if (stock.price <= effectiveTarget) {
+                    signalBadge = '<span class="ws-badge ws-badge-buy">🟢 可入手</span>';
+                    signalCode = 'BUY';
+                } else if (stock.price <= effectiveTarget * 1.03) {
+                    signalBadge = '<span class="ws-badge ws-badge-near">🟡 接近中</span>';
+                    signalCode = 'NEAR';
+                }
+            }
+
+
+            // 狀態過濾管線 (包含 UPCOMING 未除息嚴格排他性判定)
+            if (currentStatusFilter !== 'ALL') {
+                if (currentStatusFilter === 'UPCOMING') {
+                    if (!stock.exDate || isExPassed || diffDays === null || diffDays <= 0) return;
+                } else if (currentStatusFilter === 'BUY' && signalCode !== 'BUY') {
+                    return;
+                } else if (currentStatusFilter === 'NEAR' && signalCode !== 'NEAR') {
+                    return;
+                } else if (currentStatusFilter === 'WAIT' && signalCode !== 'WAIT') {
+                    return;
+                } else if (currentStatusFilter === 'NEAR_EX' && (exStatusCode !== 'NEAR_EX' && exStatusCode !== 'TODAY_EX')) {
+                    return;
+                } else if (currentStatusFilter === 'PASSED_EX' && (exStatusCode !== 'PASSED_EX' && exStatusCode !== 'TODAY_EX')) {
+                    return;
+                }
+            }
+
+
+            matchedCount++;
+
+
+            let changeClass = 'ws-price-flat';
+            let changeSign = '';
+            if (stock.change > 0) {
+                changeClass = 'ws-price-up';
+                changeSign = '+';
+            } else if (stock.change < 0) {
+                changeClass = 'ws-price-down';
+            }
+
+
+            const p = stock.price || 0;
+            const dCash = stock.dividendCash || 0;
+            const dStock = stock.dividendStock || 0;
+
+
+            const cashYield = p > 0 ? Number(((dCash / p) * 100).toFixed(2)) : 0;
+            const totalYield = p > 0 ? Number((((dCash / p) + (dStock / 10)) * 100).toFixed(2)) : 0;
+
+
+            const cashYieldInfo = getYieldRenderDetails(cashYield, isExPassed, stock.name, stock.exDate, thHigh, thMid, useBrackets, useDimming);
+            const totalYieldInfo = getYieldRenderDetails(totalYield, isExPassed, stock.name, stock.exDate, thHigh, thMid, useBrackets, useDimming);
+
+
+            let customGroupOptions = `<option value="">未指定</option>`;
+            customGroups.forEach(cg => {
+                customGroupOptions += `<option value="${escapeHtml(cg)}" ${stock.customGroup === cg ? 'selected' : ''}>${escapeHtml(cg)}</option>`;
+            });
+
+
+            const firstLineNote = (stock.note || '').split(/\r?\n/)[0] || '';
+
+
+            rowsHtml += `<tr data-code="${escapeHtml(stock.code)}" data-index="${index}">`;
+            rowsHtml += `<td style="text-align: center;"><input type="checkbox" class="ws-row-check" value="${escapeHtml(stock.code)}"></td>`;
+
+
+            if (isEditMode && isCustomGroupActive) {
+                const isFirst = index === 0;
+                const isLast = index === totalItems - 1;
+                // v2.2.7 模組 G: 搜尋過濾狀態下自訂排序保護 (停用並顯示 Tooltip)
+                const isSearchActive = (currentSearchKeyword !== '');
+                const disableReason = isSearchActive ? 'disabled title="⚠️ 搜尋過濾狀態下已停用順序調整，請清空搜尋後再排"' : '';
+
+
+                rowsHtml += `
+                    <td style="text-align: center;">
+                        <div class="ws-order-btn-group">
+                            <button class="ws-btn-mini ws-btn-top" title="置頂" ${isFirst || isSearchActive ? 'disabled' : ''} ${disableReason}>🔝</button>
+                            <button class="ws-btn-mini ws-btn-up" title="上移" ${isFirst || isSearchActive ? 'disabled' : ''} ${disableReason}>▲</button>
+                            <button class="ws-btn-mini ws-btn-down" title="下移" ${isLast || isSearchActive ? 'disabled' : ''} ${disableReason}>▼</button>
+                            <button class="ws-btn-mini ws-btn-bottom" title="置底" ${isLast || isSearchActive ? 'disabled' : ''} ${disableReason}>🔻</button>
+                        </div>
+                    </td>
+                `;
+            }
+
+
+            rowsHtml += `
+                    <td style="text-align: center;" class="ws-cell-exstatus">${exStatusTag}</td>
+                    <td>
+                        <a href="https://www.cmoney.tw/forum/stock/${escapeHtml(stock.code)}" target="_blank" class="ws-stock-link">
+                            ${escapeHtml(stock.code)} ${escapeHtml(stock.name)}
+                        </a>
+                    </td>
+                    <td>
+                        <select class="ws-group-item-select ws-input-custom-group">
+                            ${customGroupOptions}
+                        </select>
+                    </td>
+                    <td style="text-align: right;" class="${changeClass}">${stock.price ? stock.price.toFixed(2) : '-'}</td>
+            `;
+
+
+            if (currentViewMode === 'target') {
+                rowsHtml += `
+                    <td style="text-align: right;" class="${changeClass}">${stock.price ? changeSign + stock.changePercent.toFixed(2) + '%' : '-'}</td>
+                    <td style="text-align: center;" class="ws-badge-container">${signalBadge}</td>
+                    <td style="text-align: right;">
+                        <input type="number" step="0.05" class="ws-input ws-input-target-pre" value="${stock.targetPre || ''}" placeholder="未設定">
+                    </td>
+                    <td style="text-align: right;">
+                        <input type="number" step="0.05" class="ws-input ws-input-target-post" value="${stock.targetPost || ''}" placeholder="未設定">
+                    </td>
+                    <td>
+                        <input type="date" class="ws-input ws-input-exdate" value="${escapeHtml(stock.exDate) || ''}">
+                    </td>
+                    <td>
+                        <div class="ws-note-cell-wrap">
+                            <input type="text" class="ws-input ws-note-input" value="${escapeHtml(firstLineNote)}" placeholder="點擊編輯..." readonly data-code="${escapeHtml(stock.code)}">
+                            <button class="ws-note-zoom-btn" title="打開多行筆記編輯器" data-code="${escapeHtml(stock.code)}">📝</button>
+                        </div>
+                    </td>
+                `;
+            } else {
+                rowsHtml += `
+                    <td style="text-align: right; color:#f8fafc;">${dCash > 0 ? Number(dCash.toFixed(3)) : '-'}</td>
+                    <td style="text-align: right; color:#f8fafc;">${dStock > 0 ? Number(dStock.toFixed(3)) : '-'}</td>
+                    <td style="text-align: center;" class="ws-badge-container">${signalBadge}</td>
+                    <td style="text-align: right;" class="ws-cell-cash-yield ${cashYieldInfo.className}" title="${escapeHtml(cashYieldInfo.titleText)}">${cashYieldInfo.text}</td>
+                    <td style="text-align: right;" class="ws-cell-total-yield ${totalYieldInfo.className}" title="${escapeHtml(totalYieldInfo.titleText)}">${totalYieldInfo.text}</td>
+                    <td style="text-align: right;">
+                        <input type="number" step="0.05" class="ws-input ws-input-target-pre" value="${stock.targetPre || ''}" placeholder="未設定">
+                    </td>
+                    <td>
+                        <input type="date" class="ws-input ws-input-exdate" value="${escapeHtml(stock.exDate) || ''}">
+                    </td>
+                    <td>
+                        <div class="ws-note-cell-wrap">
+                            <input type="text" class="ws-input ws-note-input" value="${escapeHtml(firstLineNote)}" placeholder="點擊編輯..." readonly data-code="${escapeHtml(stock.code)}">
+                            <button class="ws-note-zoom-btn" title="打開多行筆記編輯器" data-code="${escapeHtml(stock.code)}">📝</button>
+                        </div>
+                    </td>
+                `;
+            }
+
+
+            rowsHtml += `</tr>`;
+        });
+
+
+        if (matchedCount === 0) {
+            const baseCols = currentViewMode === 'target' ? 11 : 13;
+            const finalCols = (isEditMode && isCustomGroupActive) ? (baseCols + 1) : baseCols;
+            tbody.innerHTML = `<tr><td colspan="${finalCols}" style="text-align:center; padding:40px; color:#64748b;">無符合當前條件的標的</td></tr>`;
+            updateBatchBarState();
+            return;
+        }
+
+
+        tbody.innerHTML = rowsHtml;
+        bindTableInputEvents();
+        if (isEditMode && isCustomGroupActive) {
+            bindOrderActionEvents(activeCustomGroupName);
+        }
+        updateBatchBarState();
+    }
+	
+  /* ==========================================================================
+       12. 局部燈號與除息狀態更新、筆記彈窗與智能防溢出預覽氣泡
+       ========================================================================== */
+    function updateRowSignalBadge(tr, stock) {
+        const now = new Date();
+        now.setHours(0, 0, 0, 0);
+
+
+        let isExPassed = false;
+        if (stock.exDate) {
+            const exDateObj = parseLocalDate(stock.exDate);
+            if (exDateObj && (exDateObj.getTime() - now.getTime()) <= 0) {
+                isExPassed = true;
+            }
+        }
+
+
+        const effectiveTarget = isExPassed ? (stock.targetPost || stock.targetPre) : (stock.targetPre || stock.targetPost);
+        let signalBadge = '<span class="ws-badge ws-badge-wait">⚪ 觀望</span>';
+
+
+        if (effectiveTarget > 0 && stock.price > 0) {
+            if (stock.price <= effectiveTarget) {
+                signalBadge = '<span class="ws-badge ws-badge-buy">🟢 可入手</span>';
+            } else if (stock.price <= effectiveTarget * 1.03) {
+                signalBadge = '<span class="ws-badge ws-badge-near">🟡 接近中</span>';
+            }
+        }
+
+
+        const badgeContainer = tr.querySelector('.ws-badge-container');
+        if (badgeContainer) badgeContainer.innerHTML = signalBadge;
+    }
+
+
+    function updateRowExDateTag(tr, stock) {
+        const now = new Date();
+        now.setHours(0, 0, 0, 0);
+        let exStatusTag = '<span style="color:#64748b;">-</span>';
+
+
+        if (stock.exDate) {
+            const exDateObj = parseLocalDate(stock.exDate);
+            if (exDateObj) {
+                const diffDays = Math.ceil((exDateObj.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+                if (diffDays < 0) {
+                    exStatusTag = '<span title="今年已除息完畢">⭕ 已除息</span>';
+                } else if (diffDays === 0) {
+                    exStatusTag = '<span style="color:#f59e0b; font-weight:700;" title="今日除息！(開盤價已扣息，今日買進不含配息權益)">⚡ 今日除息</span>';
+                } else if (diffDays <= 5) {
+                    exStatusTag = `<span style="color:#f59e0b; font-weight:600;" title="距除息僅 ${diffDays} 天">🔺 近除息(${diffDays}天)</span>`;
+                } else {
+                    exStatusTag = `<span style="color:#94a3b8;">${escapeHtml(stock.exDate.slice(5))}</span>`;
+                }
+            }
+        }
+
+
+        const statusCell = tr.querySelector('.ws-cell-exstatus');
+        if (statusCell) statusCell.innerHTML = exStatusTag;
+    }
+
+
+    function updateRowYieldCells(tr, stock) {
+        if (currentViewMode !== 'yield') return;
+        const db = getDB();
+        const now = new Date();
+        now.setHours(0, 0, 0, 0);
+
+
+        let isExPassed = false;
+        if (stock.exDate) {
+            const exDateObj = parseLocalDate(stock.exDate);
+            if (exDateObj && (exDateObj.getTime() - now.getTime()) <= 0) {
+                isExPassed = true;
+            }
+        }
+
+
+        const p = stock.price || 0;
+        const dCash = stock.dividendCash || 0;
+        const dStock = stock.dividendStock || 0;
+        const cashYield = p > 0 ? Number(((dCash / p) * 100).toFixed(2)) : 0;
+        const totalYield = p > 0 ? Number((((dCash / p) + (dStock / 10)) * 100).toFixed(2)) : 0;
+
+
+        const thHigh = db.yieldThresholdHigh !== undefined ? db.yieldThresholdHigh : 7.0;
+        const thMid = db.yieldThresholdMid !== undefined ? db.yieldThresholdMid : 5.0;
+        const useBrackets = db.yieldPastBrackets !== false;
+        const useDimming = db.yieldPastDimming !== false;
+
+
+        const cashYieldInfo = getYieldRenderDetails(cashYield, isExPassed, stock.name, stock.exDate, thHigh, thMid, useBrackets, useDimming);
+        const totalYieldInfo = getYieldRenderDetails(totalYield, isExPassed, stock.name, stock.exDate, thHigh, thMid, useBrackets, useDimming);
+
+
+        const cashCell = tr.querySelector('.ws-cell-cash-yield');
+        if (cashCell) {
+            cashCell.className = `ws-cell-cash-yield ${cashYieldInfo.className}`;
+            cashCell.title = cashYieldInfo.titleText;
+            cashCell.innerText = cashYieldInfo.text;
+        }
+
+
+        const totalCell = tr.querySelector('.ws-cell-total-yield');
+        if (totalCell) {
+            totalCell.className = `ws-cell-total-yield ${totalYieldInfo.className}`;
+            totalCell.title = totalYieldInfo.titleText;
+            totalCell.innerText = totalYieldInfo.text;
+        }
+    }
+
+
+    function showNoteHoverPreview(targetEl, code) {
+        const db = getDB();
+        const stock = db.stocks[code];
+        if (!stock || !stock.note || !stock.note.trim()) return;
+
+
+        const bubble = document.getElementById('ws-note-hover-preview');
+        const titleEl = document.getElementById('ws-preview-title');
+        const contentEl = document.getElementById('ws-preview-content');
+        if (!bubble || !titleEl || !contentEl) return;
+
+
+        titleEl.innerText = `📌 策略筆記速覽 - ${stock.code} ${stock.name || ''}`;
+        contentEl.innerText = stock.note;
+
+
+        bubble.classList.remove('ws-hidden');
+
+
+        const rect = targetEl.getBoundingClientRect();
+        const bubbleWidth = bubble.offsetWidth || 360;
+        const bubbleHeight = bubble.offsetHeight || 140;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const gap = 8;
+
+
+        let targetLeft = rect.left;
+        if (targetLeft + bubbleWidth + gap > vw) {
+            targetLeft = Math.max(gap, vw - bubbleWidth - gap);
+        }
+        if (targetLeft < gap) {
+            targetLeft = gap;
+        }
+
+
+        let targetTop = rect.bottom + gap;
+        if (targetTop + bubbleHeight + gap > vh) {
+            targetTop = rect.top - bubbleHeight - gap;
+        }
+        if (targetTop < gap) targetTop = gap;
+
+
+        bubble.style.left = `${targetLeft}px`;
+        bubble.style.top = `${targetTop}px`;
+    }
+
+
+    function hideNoteHoverPreview() {
+        const bubble = document.getElementById('ws-note-hover-preview');
+        if (bubble) bubble.classList.add('ws-hidden');
+    }
+
+
+    // 策略筆記全景視窗開啟 (零摩擦輸入流與換檔平滑切換)
+    function openNoteZoomModal(code) {
+        hideNoteHoverPreview();
+        const db = getDB();
+        const stock = db.stocks[code];
+        if (!stock) return;
+
+
+        const modal = document.getElementById('ws-note-zoom-modal');
+        const textarea = document.getElementById('ws-note-zoom-textarea');
+
+
+        // 若換檔開啟另一標的且舊標的在編輯模式下已被修改，優先防呆確認
+        if (activeEditingNoteCode && activeEditingNoteCode !== code && !isNotePreviewMode && textarea && textarea.value !== originalNoteText) {
+            if (!confirm('⚠️ 當前編輯中筆記尚未保存，確定要放棄變更並切換標的嗎？')) {
+                return;
+            }
+        }
+
+
+        activeEditingNoteCode = code;
+        originalNoteText = stock.note || '';
+
+
+        const title = document.getElementById('ws-note-zoom-title');
+        const preview = document.getElementById('ws-note-zoom-preview');
+        const modeBtn = document.getElementById('ws-note-zoom-mode-btn');
+        const fontVal = document.getElementById('ws-note-zoom-font-val');
+
+
+        if (title) title.innerText = `📝 策略筆記 - ${stock.code} ${stock.name || ''}`;
+        if (textarea) textarea.value = originalNoteText;
+        if (fontVal) fontVal.innerText = `${db.fontSizeNote}px`;
+
+
+        const isEmpty = !originalNoteText.trim();
+        if (isEmpty) {
+            isNotePreviewMode = false;
+            preview?.classList.add('ws-hidden');
+            textarea?.classList.remove('ws-hidden');
+            if (modeBtn) modeBtn.innerText = '📖 切換預覽';
+            setTimeout(() => textarea?.focus(), 50);
+        } else {
+            isNotePreviewMode = true;
+            if (preview) preview.innerHTML = parseSafeMarkdown(originalNoteText);
+            textarea?.classList.add('ws-hidden');
+            preview?.classList.remove('ws-hidden');
+            if (modeBtn) modeBtn.innerText = '✏️ 切換編輯';
+        }
+        
+        modal?.classList.remove('ws-hidden');
+    }
+
+
+    function saveNoteZoomContent() {
+        if (!activeEditingNoteCode) return;
+        const db = getDB();
+        const stock = db.stocks[activeEditingNoteCode];
+        if (!stock) return;
+
+
+        const textarea = document.getElementById('ws-note-zoom-textarea');
+        if (textarea) {
+            stock.note = textarea.value; // 嚴格保留所有換行與空格 (坑 #8)
+            originalNoteText = stock.note;
+        }
+        saveDB(db);
+
+
+        const tr = document.querySelector(`tr[data-code="${activeEditingNoteCode}"]`);
+        if (tr) {
+            const noteInput = tr.querySelector('.ws-note-input');
+            if (noteInput) {
+                const firstLine = (stock.note || '').split(/\r?\n/)[0] || '';
+                noteInput.value = firstLine;
+            }
+        }
+
+
+        document.getElementById('ws-note-zoom-modal')?.classList.add('ws-hidden');
+        wsShowToast(`✅ 已保存 [${stock.code}] 筆記`);
+        activeEditingNoteCode = null;
+        originalNoteText = '';
+    }
+
+
+    function bindTableInputEvents() {
+        const tbody = document.getElementById('ws-table-body');
+        if (!tbody) return;
+
+
+        tbody.querySelectorAll('.ws-row-check').forEach(cb => {
+            cb.addEventListener('change', updateBatchBarState);
+        });
+
+
+        tbody.querySelectorAll('.ws-note-input').forEach(input => {
+            input.addEventListener('mouseenter', (e) => {
+                const code = e.currentTarget.getAttribute('data-code');
+                showNoteHoverPreview(e.currentTarget, code);
+            });
+            input.addEventListener('mouseleave', hideNoteHoverPreview);
+            input.addEventListener('click', (e) => {
+                hideNoteHoverPreview();
+                const code = e.currentTarget.getAttribute('data-code');
+                openNoteZoomModal(code);
+            });
+        });
+
+
+        tbody.querySelectorAll('.ws-note-zoom-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                hideNoteHoverPreview();
+                const code = e.currentTarget.getAttribute('data-code');
+                openNoteZoomModal(code);
+            });
+        });
+
+
+        tbody.querySelectorAll('input, select').forEach(element => {
+            if (element.classList.contains('ws-row-check') || element.classList.contains('ws-note-input') || element.id === 'ws-check-all') return;
+
+
+            element.addEventListener('input', (e) => {
+                const tr = e.target.closest('tr');
+                if (!tr) return;
+                const code = tr.getAttribute('data-code');
+                const db = getDB();
+                if (!db.stocks[code]) return;
+
+
+                if (e.target.classList.contains('ws-input-target-pre')) {
+                    db.stocks[code].targetPre = parseNumeric(e.target.value);
+                } else if (e.target.classList.contains('ws-input-target-post')) {
+                    db.stocks[code].targetPost = parseNumeric(e.target.value);
+                } else if (e.target.classList.contains('ws-input-exdate')) {
+                    db.stocks[code].exDate = e.target.value;
+                    updateRowExDateTag(tr, db.stocks[code]);
+                    updateRowYieldCells(tr, db.stocks[code]);
+                } else if (e.target.classList.contains('ws-input-custom-group')) {
+                    const oldGroup = db.stocks[code].customGroup;
+                    const newGroup = e.target.value;
+                    db.stocks[code].customGroup = newGroup;
+
+
+                    if (oldGroup && db.customGroupStocks[oldGroup]) {
+                        db.customGroupStocks[oldGroup] = db.customGroupStocks[oldGroup].filter(c => c !== code);
+                    }
+                    if (newGroup && db.customGroupStocks[newGroup]) {
+                        if (!db.customGroupStocks[newGroup].includes(code)) {
+                            db.customGroupStocks[newGroup].push(code);
+                        }
+                    }
+                }
+
+
+                saveDB(db);
+                updateRowSignalBadge(tr, db.stocks[code]);
+            });
+
+
+            element.addEventListener('change', (e) => {
+                if (e.target.classList.contains('ws-input-custom-group')) {
+                    renderDashboardTable();
+                }
+            });
+        });
+    }
+
+
+    function bindOrderActionEvents(groupName) {
+        const tbody = document.getElementById('ws-table-body');
+        if (!tbody) return;
+
+
+        tbody.querySelectorAll('.ws-btn-mini').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                // 若當前處於搜尋狀態，嚴禁操作排序 (妥協案 27)
+                if (currentSearchKeyword) return;
+
+
+                const tr = e.target.closest('tr');
+                if (!tr) return;
+                const index = parseInt(tr.getAttribute('data-index'), 10);
+                const db = getDB();
+                const list = db.customGroupStocks[groupName];
+                if (!list || list.length <= 1) return;
+
+
+                const item = list.splice(index, 1)[0];
+
+
+                if (btn.classList.contains('ws-btn-top')) {
+                    list.unshift(item);
+                } else if (btn.classList.contains('ws-btn-up')) {
+                    const newIdx = Math.max(0, index - 1);
+                    list.splice(newIdx, 0, item);
+                } else if (btn.classList.contains('ws-btn-down')) {
+                    const newIdx = Math.min(list.length, index + 1);
+                    list.splice(newIdx, 0, item);
+                } else if (btn.classList.contains('ws-btn-bottom')) {
+                    list.push(item);
+                }
+
+
+                saveDB(db);
+                renderDashboardTable();
+            });
+        });
+    }
+
+
+    /* ==========================================================================
+       13. 批量操作中心管線
+       ========================================================================== */
+    function updateBatchBarState() {
+        const bar = document.getElementById('ws-batch-bar');
+        const countText = document.getElementById('ws-batch-count-text');
+        const checked = document.querySelectorAll('.ws-row-check:checked');
+        const count = checked.length;
+
+
+        if (count > 0) {
+            bar?.classList.remove('ws-hidden');
+            if (countText) countText.innerText = `已選取 ${count} 檔標的`;
+        } else {
+            bar?.classList.add('ws-hidden');
+        }
+    }
+
+
+    function getSelectedCodes() {
+        return Array.from(document.querySelectorAll('.ws-row-check:checked')).map(cb => cb.value);
+    }
+
+
+    function handleBatchSelectByCondition(conditionType) {
+        const db = getDB();
+        const now = new Date();
+        now.setHours(0, 0, 0, 0);
+
+
+        const rows = document.querySelectorAll('#ws-table-body tr[data-code]');
+        if (rows.length === 0) return;
+
+
+        let matchedCount = 0;
+
+
+        rows.forEach(tr => {
+            const code = tr.getAttribute('data-code');
+            const cb = tr.querySelector('.ws-row-check');
+            const stock = db.stocks[code];
+            if (!cb || !stock) return;
+
+
+            let isMatch = false;
+            let diffDays = null;
+            let isExPassed = false;
+
+
+            if (stock.exDate) {
+                const exDateObj = parseLocalDate(stock.exDate);
+                if (exDateObj) {
+                    diffDays = Math.ceil((exDateObj.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+                    if (diffDays <= 0) {
+                        isExPassed = true;
+                    }
+                }
+            }
+
+
+            const effectiveTarget = isExPassed ? (stock.targetPost || stock.targetPre) : (stock.targetPre || stock.targetPost);
+
+
+            if (conditionType === 'TODAY') {
+                isMatch = (diffDays === 0);
+            } else if (conditionType === 'NEAR') {
+                isMatch = (diffDays !== null && diffDays >= 0 && diffDays <= 5);
+            } else if (conditionType === 'PASSED') {
+                isMatch = (diffDays !== null && diffDays <= 0);
+            } else if (conditionType === 'BUY') {
+                isMatch = (effectiveTarget > 0 && stock.price > 0 && stock.price <= effectiveTarget);
+            }
+
+
+            cb.checked = isMatch;
+            if (isMatch) matchedCount++;
+        });
+
+
+        updateBatchBarState();
+
+
+        const labelMap = {
+            TODAY: '⚡ 今日除息',
+            NEAR: '🔺 近除息 (含今日)',
+            PASSED: '⭕ 已除息 (含今日)',
+            BUY: '🟢 可入手'
+        };
+
+
+        if (matchedCount > 0) {
+            wsShowToast(`✅ 已自動勾選 ${matchedCount} 檔【${labelMap[conditionType]}】標的`);
+        } else {
+            wsShowToast(`⚠️ 當前視角無符合【${labelMap[conditionType]}】的標的`, true);
+        }
+    }
+
+
+    function handleBatchApplyGroup(e) {
+        const anchor = e?.currentTarget || document.getElementById('ws-batch-apply-group');
+        const codes = getSelectedCodes();
+        const targetGroupEl = document.getElementById('ws-batch-group-select');
+        const targetGroup = targetGroupEl ? targetGroupEl.value : '';
+        if (!targetGroup) {
+            wsFeedback(anchor, '⚠️ 請先選擇欲套用的目標自訂分組', true);
+            return;
+        }
+
+
+        const db = getDB();
+        if (!db.customGroupStocks[targetGroup]) db.customGroupStocks[targetGroup] = [];
+
+
+        codes.forEach(code => {
+            const oldGroup = db.stocks[code]?.customGroup;
+            if (oldGroup && db.customGroupStocks[oldGroup]) {
+                db.customGroupStocks[oldGroup] = db.customGroupStocks[oldGroup].filter(c => c !== code);
+            }
+            if (db.stocks[code]) db.stocks[code].customGroup = targetGroup;
+            if (!db.customGroupStocks[targetGroup].includes(code)) {
+                db.customGroupStocks[targetGroup].push(code);
+            }
+        });
+
+
+        saveDB(db);
+        wsFeedback(anchor, `✅ 已將 ${codes.length} 檔標的套用至分組 [${targetGroup}]`);
+        renderDashboardTable();
+    }
+
+
+    function handleBatchShiftTarget(e) {
+        const anchor = e?.currentTarget || document.getElementById('ws-batch-shift-target');
+        const codes = getSelectedCodes();
+        if (codes.length === 0) return;
+
+
+        const db = getDB();
+        let shiftedDetails = [];
+
+
+        codes.forEach(code => {
+            const stock = db.stocks[code];
+            if (stock && stock.targetPost > 0) {
+                const oldTarget = stock.targetPost;
+                stock.targetPre = stock.targetPost;
+                stock.targetPost = 0;
+                shiftedDetails.push(`${code} (${oldTarget}➔${stock.targetPre})`);
+
+
+                const tr = document.querySelector(`tr[data-code="${code}"]`);
+                if (tr) {
+                    const preInput = tr.querySelector('.ws-input-target-pre');
+                    const postInput = tr.querySelector('.ws-input-target-post');
+                    if (preInput) preInput.value = stock.targetPre;
+                    if (postInput) postInput.value = '';
+                    updateRowSignalBadge(tr, stock);
+                }
+            }
+        });
+
+
+        if (shiftedDetails.length > 0) {
+            saveDB(db);
+            const detailStr = shiftedDetails.length <= 3 
+                ? shiftedDetails.join(', ')
+                : `${shiftedDetails.slice(0, 3).join(', ')}...等 ${shiftedDetails.length} 檔`;
+            wsFeedback(anchor, `🎯 已移轉 ${shiftedDetails.length} 檔：${detailStr}`);
+        } else {
+            wsFeedback(anchor, '⚠️ 所選標的均無除息後目標價可移轉', true);
+        }
+    }
+
+
+    function handleBatchClearTarget() {
+        const codes = getSelectedCodes();
+        if (codes.length === 0) return;
+        if (!confirm(`確定要清空選取的 ${codes.length} 檔標的之目標價嗎？`)) return;
+
+
+        const db = getDB();
+        codes.forEach(code => {
+            if (db.stocks[code]) {
+                db.stocks[code].targetPre = 0;
+                db.stocks[code].targetPost = 0;
+
+
+                const tr = document.querySelector(`tr[data-code="${code}"]`);
+                if (tr) {
+                    const preInput = tr.querySelector('.ws-input-target-pre');
+                    const postInput = tr.querySelector('.ws-input-target-post');
+                    if (preInput) preInput.value = '';
+                    if (postInput) postInput.value = '';
+                    updateRowSignalBadge(tr, db.stocks[code]);
+                }
+            }
+        });
+
+
+        saveDB(db);
+        wsShowToast(`🗑️ 已清空 ${codes.length} 檔標的目標價`);
+    }
+
+
+    function handleBatchClearNotes() {
+        const codes = getSelectedCodes();
+        if (codes.length === 0) return;
+        if (!confirm(`確定要清空選取的 ${codes.length} 檔標的之策略筆記嗎？`)) return;
+
+
+        const db = getDB();
+        codes.forEach(code => {
+            if (db.stocks[code]) {
+                db.stocks[code].note = '';
+                const tr = document.querySelector(`tr[data-code="${code}"]`);
+                if (tr) {
+                    const noteInput = tr.querySelector('.ws-note-input');
+                    if (noteInput) {
+                        noteInput.value = '';
+                    }
+                }
+            }
+        });
+
+
+        saveDB(db);
+        wsShowToast(`🗑️ 已清空 ${codes.length} 檔標的筆記`);
+    }
+
+
+    function handleBatchDelete() {
+        const checkedBoxes = Array.from(document.querySelectorAll('.ws-row-check:checked'));
+        if (checkedBoxes.length === 0) {
+            wsShowToast('⚠️ 請先勾選欲刪除的標的', true);
+            return;
+        }
+
+
+        const codesToDelete = checkedBoxes.map(cb => cb.value);
+        const db = getDB();
+
+
+        if (currentGroupFilter.startsWith('cm_')) {
+            wsShowToast('⚠️ CMoney 原生自選群組為站點唯讀映射，請至 CMoney 官網管理刪除', true);
+            return;
+        }
+
+
+        if (currentGroupFilter.startsWith('custom_')) {
+            const activeCustomGroupName = currentGroupFilter.replace('custom_', '');
+            if (!confirm(`確定要從 [${activeCustomGroupName}] 移除選取的 ${codesToDelete.length} 檔標的嗎？`)) return;
+
+
+            db.customGroupStocks[activeCustomGroupName] = db.customGroupStocks[activeCustomGroupName].filter(c => !codesToDelete.includes(c));
+            codesToDelete.forEach(code => {
+                if (db.stocks[code]?.customGroup === activeCustomGroupName) {
+                    db.stocks[code].customGroup = '';
+                }
+            });
+
+
+            saveDB(db);
+            wsShowToast(`🗑️ 已從 [${activeCustomGroupName}] 移除 ${codesToDelete.length} 檔標的`);
+            renderDashboardTable();
+            return;
+        }
+
+
+        if (currentGroupFilter === 'ALL') {
+            if (!confirm(`⚠️ 警告：您正處於【全部分組總覽】！\n刪除將徹底抹除這 ${codesToDelete.length} 檔標的的所有目標價、除息日與筆記，確定執行？`)) return;
+
+
+            codesToDelete.forEach(code => {
+                delete db.stocks[code];
+                Object.keys(db.customGroupStocks).forEach(cg => {
+                    db.customGroupStocks[cg] = db.customGroupStocks[cg].filter(c => c !== code);
+                });
+                Object.keys(db.groups).forEach(g => {
+                    db.groups[g] = db.groups[g].filter(c => c !== code);
+                });
+            });
+
+
+            saveDB(db);
+            wsShowToast(`🗑️ 已徹底刪除 ${codesToDelete.length} 檔標的`);
+            renderDashboardTable();
+        }
+    }
+
+
+    /* ==========================================================================
+       14. 全域 ESC 監聽調度器與 AHK 風格快捷鍵攔截
+       ========================================================================== */
+    function handleGlobalKeyDown(e) {
+        // 1. 若焦點處於輸入框/文字區，屏蔽全域快捷鍵呼出
+        const activeTag = document.activeElement ? document.activeElement.tagName : '';
+        const isEditingFocus = (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT');
+
+
+        // 2. 自訂 AHK 風格快捷鍵攔截 (非輸入框狀態)
+        if (!isEditingFocus) {
+            const db = getDB();
+            const hk = parseAhkHotkey(db.hotkeyToggle || '!w');
+            if (hk) {
+                const matchCtrl = (e.ctrlKey === hk.ctrl);
+                const matchAlt = (e.altKey === hk.alt);
+                const matchShift = (e.shiftKey === hk.shift);
+                const matchKey = (e.key.toLowerCase() === hk.key);
+
+
+                if (matchCtrl && matchAlt && matchShift && matchKey) {
+                    e.preventDefault();
+                    toggleDashboard();
+                    return;
+                }
+            }
+        }
+
+
+        // 3. ESC 按鍵分級排程處置
+        if (e.key !== 'Escape') return;
+
+
+        // 優先級 1：關閉開啟中的子彈窗
+        const modals = ['ws-export-wizard-modal', 'ws-import-wizard-modal', 'ws-note-zoom-modal', 'ws-diff-modal', 'ws-settings-modal', 'ws-add-modal'];
+        for (const modalId of modals) {
+            const el = document.getElementById(modalId);
+            if (el && !el.classList.contains('ws-hidden')) {
+                if (modalId === 'ws-note-zoom-modal') {
+                    const textarea = document.getElementById('ws-note-zoom-textarea');
+                    if (!isNotePreviewMode && textarea && textarea.value !== originalNoteText) {
+                        if (!confirm('⚠️ 策略筆記尚未保存，確定要放棄變更並退出嗎？')) {
+                            return;
+                        }
+                    }
+                    activeEditingNoteCode = null;
+                    originalNoteText = '';
+                }
+                el.classList.add('ws-hidden');
+                return;
+            }
+        }
+
+
+        // 優先級 2：清空勾選並隱藏批量列
+        const checkedBoxes = document.querySelectorAll('.ws-row-check:checked');
+        if (checkedBoxes.length > 0) {
+            checkedBoxes.forEach(cb => cb.checked = false);
+            const checkAll = document.getElementById('ws-check-all');
+            if (checkAll) checkAll.checked = false;
+            updateBatchBarState();
+            return;
+        }
+
+
+        // 優先級 3：關閉戰情室主面板
+        const mainPanel = document.getElementById('ws-main-panel');
+        if (mainPanel && !mainPanel.classList.contains('ws-hidden')) {
+            toggleDashboard();
+        }
+    }
+
+
+    let lastUrl = location.href;
+
+
+    function handleRouteChanges() {
+        if (location.href !== lastUrl) {
+            lastUrl = location.href;
+            initUI();
+            checkDailyAutoUpdate();
+        }
+    }
+
+
+    function bootstrap() {
+        initUI();
+        checkDailyAutoUpdate();
+
+
+        setInterval(handleRouteChanges, 1000);
+
+
+        GM_registerMenuCommand('🎯 開啟自選股戰情室', toggleDashboard);
+        GM_registerMenuCommand('🔄 立即更新全庫報價', runAllBackgroundQuoteUpdate);
+    }
+
+
+    bootstrap();
 })();

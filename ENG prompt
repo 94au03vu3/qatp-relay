@@ -1,0 +1,496 @@
+```markdown
+# 🚨 獨立紅隊閉卷突刺審查執行引導規約（《自選股狙擊戰情室 v2.2.7.3》專用版）
+
+
+請進入 Linux 沙盒環境，依據以下指示從中繼倉庫獲取代碼，並執行**獨立紅隊閉卷突刺審查 (Red Team Audit)**（含 Node.js 實彈資料流／AST／DOM 模擬驗證）。
+
+
+---
+
+
+## 【0. 沙盒效率與大檔品質鐵律】（最高優先）
+
+
+1. **禁止碎步呼叫與外部套件**：嚴禁單獨執行零碎的 `ls`、`cat`、`pwd`、`test` 後才思考下一步；嚴禁執行 `pip install`／`npm install` 等外裝套件動作（沙盒常封鎖對外套件庫，嘗試必定燒回合且失敗）。
+2. **全域禁用 `exit`**：所有失敗判定一律改用條件分支印出狀態標記後結束指令並立即中止回覆，嚴禁在終端腳本內寫入 `exit 1` 或 Python `sys.exit`／`exit()`／`quit()`／`raise SystemExit`（部分沙盒會卡死至逾時強殺）。
+3. **跨回合位置歸零假設與路徑禁止事項**：多數沙盒每次終端呼叫都會重設工作目錄回工作區根目錄，因此**全域嚴禁使用 `../output` 或 `../download`**，且**全域嚴禁先 `cd` 再直接執行 `git`**（掛載符號連結會觸發跨檔案系統邊界錯誤）。一律先錨定邏輯 `BASE_DIR`（優先讀取環境變數 `PWD` 且嚴禁 `realpath` 展開），並使用 `git -C` 與基於 `BASE_DIR` 的絕對路徑。
+4. **大檔白箱閱讀分級（效率與深度均衡）**：
+   * 目標原始碼**總行數 ≤ 1,500 行**時：必須使用沙盒原生讀檔工具，每次以 **600 至 800 行**分段連續讀完整份原始碼（嚴禁以 bash `cat` 整份印出，避免終端輸出逾 30,000 字元遭截斷；嚴禁抽樣跳讀）。
+   * 目標原始碼**總行數超過 1,500 行**時：直接採用【1. 動 1】自動輸出之結構骨架表作為導航索引（若未輸出或標註截斷，再針對缺漏區段以單支內建腳本補建索引），再依模組使用原生讀檔工具**分段完整通讀**全部代碼邏輯，確保零遺漏（結構骨架表僅為導航用途，絕不取代分段通讀）。
+
+
+---
+
+
+## 【1. 獲取與盤點指示（動 1：單發複合指令）】
+
+
+⚠️ 請勿呼叫 GitHub API 或拼湊 Raw URL（防 429 與特殊檔名報錯）。
+請直接在終端執行以下單發指令（備份來源 Gist：`https://gist.github.com/94au03vu3/8ff9ea3fca5697ac36bfb1b9413ac7e7`）：
+
+
+```bash
+python3 - <<'PY'
+import ast
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+
+def main():
+    raw_pwd = os.environ.get("PWD") or os.getcwd()
+    base_dir = Path(raw_pwd)
+    if base_dir.name == "target_repo":
+        base_dir = base_dir.parent
+    repo_dir = base_dir / "target_repo"
+
+
+    url = "https://github.com/94au03vu3/qatp-relay.git"
+    target_sha = ""  # 留空代表自動採信 main 最新 HEAD；若要鎖定特定提交請填入 7 碼 SHA
+    branch = "main"
+
+
+    if not url or "{" in url or "}" in url:
+        print("PLACEHOLDER_UNFILLED: target_repo_url")
+        return
+
+
+    out_dir = base_dir / "output"
+    dl_dir = base_dir / "download"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    if repo_dir.exists():
+        shutil.rmtree(repo_dir, ignore_errors=True)
+
+
+    has_branch = bool(branch and "{" not in branch and "}" not in branch)
+    clone_cmd = [
+        "git", "-c", "http.sslVerify=false", "-c", "core.quotepath=false",
+        "clone", "--depth", "1"
+    ]
+    if has_branch:
+        clone_cmd.extend(["-b", branch])
+    clone_cmd.extend([url, str(repo_dir)])
+
+
+    try:
+        res = subprocess.run(clone_cmd, capture_output=True, text=True, timeout=120)
+    except Exception as e:
+        print("CLONE_FAILED:", str(e))
+        return
+    if res.returncode != 0:
+        if res.stderr:
+            print(res.stderr.strip()[:400])
+        print("CLONE_FAILED")
+        return
+
+
+    def git_out(args):
+        try:
+            r = subprocess.run(
+                ["git", "-C", str(repo_dir), "-c", "core.quotepath=false"] + args,
+                capture_output=True, text=True, timeout=30
+            )
+            return r.stdout.strip() if r.returncode == 0 else ""
+        except Exception:
+            return ""
+
+
+    full_sha = git_out(["rev-parse", "HEAD"])
+    short_sha = git_out(["rev-parse", "--short", "HEAD"])
+    actual_branch = git_out(["rev-parse", "--abbrev-ref", "HEAD"]) or (branch if has_branch else "unknown")
+
+
+    bin_exts = {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip",
+        ".gz", ".tar", ".7z", ".rar", ".woff", ".woff2", ".ttf", ".eot",
+        ".exe", ".dll", ".so", ".bin", ".pyc", ".wasm", ".mp3", ".mp4"
+    }
+    doc_note_exts = {".md", ".txt", ".markdown", ".rst", ".doc", ".docx"}
+    misc_names = {".gitignore", ".gitattributes", ".ds_store", ".editorconfig", ".gitkeep"}
+
+
+    src_files = []
+    ref_docs = []
+    skipped_binary = 0
+    deep_files_exist = False
+    ext_counts = {}
+
+
+    for root, dirs, files in os.walk(repo_dir):
+        dirs[:] = sorted([d for d in dirs if d not in {".git", "node_modules"}])
+        for fname in sorted(files):
+            fpath = Path(root) / fname
+            rel = fpath.relative_to(repo_dir)
+            rel_str = rel.as_posix()
+            low = fname.lower()
+            suffix = fpath.suffix.lower()
+
+
+            if fname == "QATP.md" or low.startswith("readme") or low.startswith("license") or low in misc_names:
+                if fname == "QATP.md":
+                    ref_docs.append(rel_str)
+                continue
+            if low == "note" or (low.startswith("note.") and suffix in doc_note_exts):
+                ref_docs.append(rel_str)
+                continue
+            if len(rel.parts) > 3:
+                deep_files_exist = True
+                continue
+
+
+            is_bin = suffix in bin_exts
+            if not is_bin:
+                try:
+                    with open(fpath, "rb") as bf:
+                        chunk = bf.read(4096)
+                    if b"\x00" in chunk:
+                        is_bin = True
+                except Exception:
+                    is_bin = True
+
+
+            if is_bin:
+                skipped_binary += 1
+                continue
+
+
+            try:
+                text_data = fpath.read_text(encoding="utf-8", errors="replace")
+                line_cnt = len(text_data.splitlines())
+            except Exception:
+                line_cnt = 0
+
+
+            src_files.append((rel_str, fpath, line_cnt))
+            ext_key = suffix if suffix else "(no_ext)"
+            ext_counts[ext_key] = ext_counts.get(ext_key, 0) + 1
+
+
+    header_lines = [
+        "BASE_DIR=" + str(base_dir),
+        "BRANCH=" + actual_branch,
+        "HEAD_FULL_SHA=" + full_sha,
+        "HEAD_SHORT_SHA=" + short_sha,
+        "--- 目標檔案盤點（深度 3，排除 .git ／ QATP.md ／ 交接文字 ／ 非代碼雜項） ---"
+    ]
+    for rel_str, _, lcnt in src_files[:80]:
+        header_lines.append(str(lcnt).rjust(6) + "  " + rel_str)
+    if len(src_files) > 80:
+        header_lines.append("... (盤點列表尚餘 " + str(len(src_files) - 80) + " 檔)")
+
+
+    total_src_lines = sum(x[2] for x in src_files)
+    ext_summary = ", ".join(k + ":" + str(v) for k, v in sorted(ext_counts.items())) or "none"
+    header_lines.append("SOURCE_FILE_COUNT=" + str(len(src_files)))
+    header_lines.append("TOTAL_SOURCE_LINES=" + str(total_src_lines))
+    header_lines.append("EXT_SUMMARY=" + ext_summary)
+    header_lines.append("SKIPPED_BINARY_COUNT=" + str(skipped_binary))
+    header_lines.append("DEEP_FILES_EXIST=" + ("YES" if deep_files_exist else "NO"))
+    header_lines.append("REF_DOCS=" + (", ".join(ref_docs) if ref_docs else "none"))
+    header_lines.append("--- 檢核 ---")
+
+
+    if not target_sha:
+        sha_status = "NO_TARGET"
+    elif "{" in target_sha or "}" in target_sha:
+        sha_status = "PLACEHOLDER_UNFILLED"
+    elif full_sha.lower().startswith(target_sha.lower()):
+        sha_status = "MATCH"
+    else:
+        sha_status = "MISMATCH"
+    header_lines.append("SHA_CHECK: " + sha_status)
+
+
+    detail_lines = []
+    if len(src_files) > 0 and sha_status in ("MATCH", "NO_TARGET"):
+        detail_lines.append("--- 預檢：多語言安全語法驗算 ---")
+        node_bin = shutil.which("node")
+        bash_bin = shutil.which("bash")
+        for rel_str, fpath, _ in src_files[:30]:
+            low = rel_str.lower()
+            if low.endswith(".py"):
+                try:
+                    ast.parse(fpath.read_text(encoding="utf-8", errors="replace"), filename=rel_str)
+                    detail_lines.append("  " + rel_str + ": PY_AST_OK")
+                except SyntaxError as se:
+                    detail_lines.append("  " + rel_str + ": PY_SYNTAX_ERR L" + str(se.lineno) + " " + str(se.msg)[:80])
+            elif low.endswith(".user.js") or low.endswith(".js"):
+                if not node_bin:
+                    detail_lines.append("  " + rel_str + ": JS_SKIPPED_NO_NODE")
+                else:
+                    try:
+                        nr = subprocess.run([node_bin, "--check", str(fpath)], capture_output=True, text=True, timeout=15)
+                        if nr.returncode == 0:
+                            detail_lines.append("  " + rel_str + ": NODE_CHECK_OK")
+                        else:
+                            err_txt = (nr.stderr or nr.stdout or "").strip()
+                            if "Cannot use import statement outside a module" in err_txt or "Unexpected token 'export'" in err_txt:
+                                detail_lines.append("  " + rel_str + ": WARN_ESM_SYNTAX_SKIP")
+                            else:
+                                first_err = err_txt.splitlines()[0][:100] if err_txt else "unknown"
+                                detail_lines.append("  " + rel_str + ": NODE_CHECK_ERR " + first_err)
+                    except Exception:
+                        detail_lines.append("  " + rel_str + ": NODE_CHECK_TIMEOUT")
+            elif low.endswith(".sh"):
+                if not bash_bin:
+                    detail_lines.append("  " + rel_str + ": SH_SKIPPED_NO_BASH")
+                else:
+                    try:
+                        sr = subprocess.run([bash_bin, "-n", str(fpath)], capture_output=True, text=True, timeout=15)
+                        if sr.returncode == 0:
+                            detail_lines.append("  " + rel_str + ": BASH_N_OK")
+                        else:
+                            first_err = (sr.stderr or "").strip().splitlines()[0][:100] if sr.stderr else "unknown"
+                            detail_lines.append("  " + rel_str + ": BASH_N_ERR " + first_err)
+                    except Exception:
+                        detail_lines.append("  " + rel_str + ": BASH_N_TIMEOUT")
+
+
+        if total_src_lines > 1500:
+            detail_lines.append("--- 結構骨架（僅為導航索引，不取代【0.4】分段完整通讀） ---")
+            re_js_fn = re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_\x24]{1,64})\s*\x28")
+            re_js_ar = re.compile(r"^\s*(?:const|let|var)\s+([A-Za-z0-9_\x24]{1,64})\s*=\s*(?:async\s*)?\x28")
+            re_js_cl = re.compile(r"^\s*(?:export\s+)?class\s+([A-Za-z0-9_\x24]{1,64})\b")
+
+
+            skel_items = []
+            for rel_str, fpath, _ in src_files:
+                low = rel_str.lower()
+                if low.endswith(".user.js") or low.endswith(".js"):
+                    text_lines = fpath.read_text(encoding="utf-8", errors="replace").splitlines()
+                    skel_items.append("[" + rel_str + " :: 啟發式骨架，仍須全文通讀核實]")
+                    for idx, ln in enumerate(text_lines, 1):
+                        m = re_js_cl.match(ln) or re_js_fn.match(ln) or re_js_ar.match(ln)
+                        if m:
+                            skel_items.append("  L" + str(idx) + " " + m.group(1))
+
+
+            detail_lines.extend(skel_items[:120])
+            if len(skel_items) > 120:
+                detail_lines.append("  ... (骨架總計 " + str(len(skel_items)) + " 項，已截斷僅顯示前 120 項，請對後段補跑定向搜尋)")
+
+
+        detail_lines.append("--- 風險關鍵字行號摘要（單行聚合） ---")
+        js_pats = [
+            ("innerHTML", re.compile(r"\binnerHTML\b")),
+            ("outerHTML", re.compile(r"\bouterHTML\b")),
+            ("insertAdjacentHTML", re.compile(r"\binsertAdjacentHTML\b")),
+            ("eval", re.compile(r"\beval\s*\x28")),
+            ("new Function", re.compile(r"\bnew\s+Function\b")),
+            ("setTimeout", re.compile(r"\bsetTimeout\b")),
+            ("setInterval", re.compile(r"\bsetInterval\b")),
+            ("new RegExp", re.compile(r"\bnew\s+RegExp\b")),
+            ("unsafeWindow", re.compile(r"\bunsafeWindow\b")),
+            ("GM_api", re.compile(r"\bGM_[A-Za-z0-9_]+"))
+        ]
+        hits_map = {}
+        for rel_str, fpath, _ in src_files:
+            low = rel_str.lower()
+            if not (low.endswith(".user.js") or low.endswith(".js")):
+                continue
+            flines = fpath.read_text(encoding="utf-8", errors="replace").splitlines()
+            for idx, ln in enumerate(flines, 1):
+                for label, pat in js_pats:
+                    if pat.search(ln):
+                        hits_map.setdefault(label, []).append(rel_str + ":L" + str(idx))
+
+
+        if not hits_map:
+            detail_lines.append("  (無命中預設高風險模式)")
+        else:
+            for label, locs in hits_map.items():
+                total_n = len(locs)
+                shown = locs[:15]
+                msg = "  " + label + "（總命中 " + str(total_n) + " 筆，顯示前 " + str(len(shown)) + " 筆）：" + ", ".join(shown)
+                if len(shown) < total_n:
+                    msg += " [已截斷，請以搜尋工具複驗]"
+                detail_lines.append(msg)
+
+
+    max_lines = 295
+    max_chars = 19500
+    final_lines = list(header_lines)
+    cur_chars = sum(len(x) + 1 for x in final_lines)
+    truncated = False
+    for dline in detail_lines:
+        if len(final_lines) >= max_lines or (cur_chars + len(dline) + 1) > max_chars:
+            truncated = True
+            break
+        final_lines.append(dline)
+        cur_chars += len(dline) + 1
+
+
+    if detail_lines:
+        final_lines.append("OUTPUT_TRUNCATED=" + ("YES" if truncated else "NO"))
+
+
+    print("\n".join(final_lines))
+
+
+main()
+PY
+```
+
+
+---
+
+
+## 【2. 快速退出條款（Fail-Fast，防腦補死線）】
+
+
+執行動 1 後，請第一時間依據終端輸出判定：
+
+
+| 終端輸出條件 | 系統判定 | 處置動作 |
+| :--- | :--- | :--- |
+| 終端回報無 `python3` 執行環境 | **中止** | 視同同步失敗，立即中止 |
+| 輸出出現 `PLACEHOLDER_UNFILLED` 或 `CLONE_FAILED` | **中止** | 參數未填或抓倉失敗，立即中止 |
+| `SOURCE_FILE_COUNT=0` | **中止** | 無目標原始碼，立即中止 |
+| `SHA_CHECK: MISMATCH` | **中止** | 提交版本不符，立即中止 |
+| `SHA_CHECK: MATCH` 或 `SHA_CHECK: NO_TARGET`（且上列皆通過） | **放行** | `NO_TARGET` 代表採最新 `HEAD`，不視為不符 |
+
+
+🚨 若觸發任一「**中止**」條件：
+👉 **嚴禁猜測、嚴禁憑記憶腦補代碼內容、嚴禁產生任何報告檔案、嚴禁輸出任何交付標籤！**
+請立即終止動作，直接在對話框回覆：
+「❌【同步中止：倉庫或檔案異常】終端已執行獲取指令，但拉取失敗、無目標原始碼檔案，或最新提交 Commit SHA 不一致。請確認中繼倉庫檔案是否已完整投送最新版本。」
+
+
+---
+
+
+## 【3. 紅隊角色注入、真實工作流基線與四大戰場實彈突刺】
+
+
+### 3.1 目標腳本檔案與審查基線
+* **目標腳本**：《股市爆料同學會-自選股狙擊戰情室》 `v2.2.7.3`（作用網域 `*://www.cmoney.tw/forum/*`）。
+* **核心硬體環境與真實工作流（嚴格以此為基準，杜絕教科書式過度防禦！）**：
+  1. **在家（完整戰鬥態）**：3 螢幕 ＋ 3 特化瀏覽器分工並行：
+     - **Sleipnir 4.x**：PM / QA 日常盯價與操作（單鍵與手勢極強，老舊排版與 sticky 次像素容易偏移）。
+     - **Brave**：QA 跨台對比與研報表格深度閱讀。
+     - **Firefox**：ENG 除錯與程式碼分析（原生 F-keys 與快捷鍵容易衝突）。
+     - 多站點、多分頁高頻並行，最忌諱「跨分頁操作導致 `GM_getValue`/`GM_setValue` Storage 快照相互覆寫」。
+  2. **外出／公司（極簡生存態）**：單螢幕 ＋ 單純功能操作，不依賴高頻雲端同步。
+  3. **維護哲學與拒絕無效防禦**：作者自用為主，改版習慣直接修改程式碼預設值（`DEFAULT_DB`），自訂群組為主、站點同步群組已極少使用。**嚴禁**花篇幅空談「使用者自己把匯入 JSON 改爛」、「無痕模式儲存空間爆滿」、「惡意第三方投毒攻擊自用工具」等偽命題！
+
+
+### 3.2 四大戰場紅隊實彈突刺要求（動 2：通讀全文 ＋ Node.js 實彈測試）
+請先依【0.4】分段通讀全部目標原始碼（若倉庫內附有交接檔／需求檔可並讀比對），再用沙盒內建 `node` 撰寫**零外部依賴的實彈測試腳本**（Mock `GM_*` API、`document`/`window`、事件派發、多頁籤並發競態），針對以下四大戰場進行實彈攻擊與取證：
+
+
+1. **戰場一：資料流斷鏈、跨分頁競態與抹殺風險**
+   * 審查 `getDB()` → 修改 → `saveDB()` 全鏈路：當分頁 A（背景自動報價更新 `runAllBackgroundQuoteUpdate`）與分頁 B（手動改目標價/筆記）並行時，是否會發生整包 `ws_sniper_database_v200` 快照相互覆寫而靜默丟失目標價／筆記？
+   * 審查 `DEFAULT_DB` 升級與 `sanitizeConfig()`、策略包匯入 (`handleConfirmImportWizard`)、群組刪除/批量操作，以及當前「自訂群組缺乏更名機制／與篩選狀態 `VIEW_STATE_KEY` 殘留孤兒鍵」等資料一致性問題。
+2. **戰場二：幽靈控制項與設定空轉（UI vs 底層 0 讀取）**
+   * 用 AST / RegExp 比對 HTML 模板中的每一個 `id` / `class` 控制項、`DEFAULT_DB` 每個欄位、以及 `GM_*` 儲存鍵：抓出「UI 有刻但底層未讀取」、「設定改了卻未即時連動或重開被覆蓋」、或「按鈕與熱鍵在跨瀏覽器（如 Firefox F-key / AHK 解析）失靈」的項目。
+3. **戰場三：假性成功、靜默吞噬與爬蟲脆弱性**
+   * 審查 `fetchWithRetry`、`fetchSingleStockQuote`、`fetchDividendDetails`、`scanSiteWatchlists`、`applyDiffMerge`、`importFullDatabaseJSON`：在 HTTP 429/5xx、CMoney HTML 改版抓不到選擇器、或回傳異常結構時，是否 `catch` 吞掉錯誤後仍彈出「✅ 更新完成」或把舊資料洗成 `0` / 空值。
+4. **戰場四：SPA 異步水合、事件洩漏、樣式穿透與 XSS/正則邊界**
+   * 審查 `handleRouteChanges()`（1000ms `setInterval` 輪詢切頁後調用 `initUI()` 的時序與監聽器掛載）、`bindTableInputEvents()` / `renderDashboardTable()` 重繪時的記憶體與 DOM 行為。
+   * 審查 `parseSafeMarkdown()` 2.0（HTML 白名單回補、表格 Token 替換與輸入順序是否可能繞過轉義或誤傷內容）、`openNoteZoomModal()` / `document.click` 失焦關閉競態、以及 `.ws-batch-bar` / `.ws-table th` 在老舊核心（Sleipnir 4.x）與現代核心下的已知穿透風險。
+
+
+---
+
+
+## 【4. 紅隊報告規範（實證優先，零水字）】
+
+
+1. **檔頭固定追蹤欄位**：
+   * `Audit_SHA: [完整 40 碼 HEAD]`
+   * `Audit_BRANCH: [動 1 輸出之實際 BRANCH 值]`
+   * `Node_Live_Tests: [已執行實彈測試腳本數 / 觸發異常數]`
+2. **報告必備結構**：
+   * **紅隊突刺核決總表**（依 `P0 阻斷` / `P1 高危` / `P2 觀察` 分級，嚴禁把偽命題塞進 P0/P1）。
+   * **四大戰場逐項實彈攻防紀錄**（每項缺陷必須附上：**真實檔案與行號**、**原始碼字面量片段 ≤ 5 行**、**Node.js 實彈重現步驟與實際輸出結果**、**最小可行修補方案**）。
+   * **幽靈控制項與資料流閉環盤點矩陣**（精簡表列，只對異常項展開）。
+   * **已核對正常項摘要**（單行精簡列出，禁止貼長代碼或教科書廢話）。
+
+
+---
+
+
+## 【5. 交付契約（通用主路徑 ＋ 站點逃生口）】
+
+
+### 5.1 沙盒物理落盤與顯式驗證（動 3）
+優先使用沙盒原生寫檔工具將完整紅隊報告寫入 `BASE_DIR/output/紅隊突刺審查報告-自選股狙擊戰情室-v2.2.7.3.md`（**嚴禁**在 `target_repo` 內建 `output` 或 `download` 目錄），接著執行下方單發驗證指令完成雙目錄複製與 MD5 顯式驗證：
+
+
+```bash
+python3 - <<'PY'
+import hashlib
+import os
+import shutil
+from pathlib import Path
+
+
+raw_pwd = os.environ.get("PWD") or os.getcwd()
+base_dir = Path(raw_pwd)
+if base_dir.name == "target_repo":
+    base_dir = base_dir.parent
+
+
+out_dir = base_dir / "output"
+dl_dir = base_dir / "download"
+out_dir.mkdir(parents=True, exist_ok=True)
+dl_dir.mkdir(parents=True, exist_ok=True)
+
+
+report_name = "紅隊突刺審查報告-自選股狙擊戰情室-v2.2.7.3.md"
+report_path = out_dir / report_name
+dl_path = dl_dir / report_name
+
+
+if not report_path.is_file():
+    print("REPORT_MISSING: " + str(report_path))
+else:
+    shutil.copy2(report_path, dl_path)
+    def file_info(p):
+        data = p.read_bytes()
+        return hashlib.md5(data).hexdigest(), len(data)
+    md5_out, size_out = file_info(report_path)
+    md5_dl, size_dl = file_info(dl_path)
+    print("OUT_FILE=" + str(report_path) + " (" + str(size_out) + " bytes)")
+    print("DL_FILE=" + str(dl_path) + " (" + str(size_dl) + " bytes)")
+    print(md5_out + "  " + str(report_path))
+    print(md5_dl + "  " + str(dl_path))
+    print("MD5_MATCH=" + ("YES" if md5_out == md5_dl and size_out == size_dl else "NO"))
+    print("SIZE_BYTES=" + str(size_dl))
+    print("DELIVERY_SRC=" + str(report_path))
+PY
+```
+
+
+* **確認門檻**：`output` 與 `download` 兩份檔案皆存在、大小一致且 `MD5_MATCH=YES`。
+
+
+### 5.2 對話框交付（依落盤結果判定，零冗餘防爆）
+* **共同要求**：對話框開頭必須輸出「紅隊審查核決面板」（**字數 ≤ 300 字**，必須包含：結論判定、P0/P1/P2 缺陷統計、Node 實彈攻擊命中數、`download` 副本位元組數、MD5 雜湊後 8 碼）。
+* **防爆鐵律**：只要已確認物理落盤成功，除【5.3】站點逃生口明訂之交付標籤外，面板結束後**立即終止輸出**，**嚴禁**在對話框重複傾倒報告全文；唯獨確認身處「完全無任何檔案系統工具的純聊天視窗」時，方可在面板下方以單一程式碼區塊貼出報告全文。
+
+
+### 5.3 各站點逃生口（僅於通用路徑受阻時觸發）
+* **MiniMax ／ MCode 逃生口**：
+  1. 若原生寫檔面對長報告消耗過多輸出額度，允許改用 `python3` 腳本或 heredoc 生成報告至 `BASE_DIR/output/紅隊突刺審查報告-自選股狙擊戰情室-v2.2.7.3.md`，並於同一指令內接續複製與驗證。
+  2. 對話框核決面板結束後，直接輸出下方 XML 標籤（勿用反引號包裹），且**`src` 必須填寫工作區邏輯絕對路徑**：
+
+
+<deliver-assets>
+<media src="/workspace/output/紅隊突刺審查報告-自選股狙擊戰情室-v2.2.7.3.md" caption="紅隊突刺審查報告 - 自選股狙擊戰情室 v2.2.7.3" type="file" />
+</deliver-assets>
+
+
+* **Z.ai 逃生口**：
+  1. 若原生讀檔失敗需從終端查看代碼，單次輸出嚴格限制在 **450 行以內**（防 30,000 字元截斷）。
+  2. 必須確認副本位於專案根目錄（如 `/home/z/my-project`）底下的 `download` 目錄，以觸發原生下載卡片；**不可輸出 XML 標籤**。
+* **Claude ／ 其他沙盒逃生口**：
+  1. 若檔案行數逼近工具回合上限，允許先依【1. 動 1】結構骨架表，再對四大戰場關聯模組分段全讀，並於報告開頭註記實讀行號區間。
+  2. 只要沙盒已產出可下載檔案，僅輸出核決面板並標註實體路徑即止，嚴禁重印全文。
+```
+
+
+---
