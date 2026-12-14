@@ -102,7 +102,6 @@
             font-size: var(--ws-font-size-note) !important;
         }
 
-
         /* 💥 核心防禦：通用隱藏規則與所有彈窗/工具列隱藏權重防禦 */
         .ws-hidden,
         #ws-main-panel.ws-hidden,
@@ -119,7 +118,6 @@
         #ws-btn-clear-search.ws-hidden {
             display: none !important;
         }
-
 
         /* 懸浮按鈕 */
         #ws-float-btn {
@@ -145,7 +143,6 @@
             box-shadow: 0 6px 20px rgba(56, 189, 248, 0.4);
         }
         #ws-float-btn:active { transform: scale(0.95); }
-
 
         /* Toast 訊息 */
         #ws-toast-container {
@@ -176,7 +173,6 @@
             opacity: 0;
             transform: translateY(-8px);
         }
-
 
         /* 原位微氣泡通知 (In-Place Contextual Toast, 妥協案 20) */
         .ws-inplace-toast {
@@ -217,7 +213,6 @@
                 transform: translateY(-12px) scale(0.96);
             }
         }
-
 
         /* 智能視口防溢出懸浮預覽氣泡 */
         #ws-note-hover-preview {
@@ -265,7 +260,6 @@
             text-align: right;
         }
 
-
         /* 背景遮罩 */
         #ws-modal-overlay {
             position: fixed;
@@ -276,7 +270,6 @@
             z-index: 999998;
         }
         #ws-modal-overlay.ws-hidden { display: none !important; }
-
 
         /* 戰情室主面板 */
         #ws-main-panel {
@@ -295,7 +288,6 @@
             overflow: hidden;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
-
 
         /* 工具列 */
         .ws-panel-header {
@@ -377,7 +369,6 @@
         }
         .ws-close-btn:hover { color: #f8fafc; }
 
-
         /* 全庫更新按鈕 Loading 狀態 */
         .ws-btn-loading {
             animation: ws-btn-pulse 1.5s infinite ease-in-out !important;
@@ -385,7 +376,6 @@
             cursor: wait !important;
             pointer-events: none !important;
         }
-
 
         @keyframes ws-btn-pulse {
             0% {
@@ -404,7 +394,6 @@
                 box-shadow: 0 0 0 0 rgba(2, 132, 199, 0);
             }
         }
-
 
         /* 視角切換器按鈕群 */
         .ws-view-switch-group {
@@ -435,7 +424,6 @@
             color: #ffffff;
             font-weight: 600;
         }
-
 
         /* 頂部即時搜尋框 */
         .ws-search-wrap {
@@ -472,7 +460,6 @@
         }
         #ws-btn-clear-search:hover { color: #f8fafc; }
 
-
         /* 批量操作懸浮工具列 (v2.2.7.3: 負下外距 -1px 咬合消除表頭穿透微隙) */
         .ws-batch-bar {
             background: #1e293b;
@@ -492,7 +479,6 @@
         .ws-batch-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .ws-batch-divider { color: #475569; margin: 0 4px; }
 
-
         .ws-btn-filter-today {
             color: #f59e0b !important;
             border-color: #78350f !important;
@@ -503,7 +489,6 @@
             color: #fbbf24 !important;
             border-color: #f59e0b !important;
         }
-
 
         .ws-btn-filter-near {
             color: #facc15 !important;
@@ -516,7 +501,6 @@
             border-color: #facc15 !important;
         }
 
-
         .ws-btn-filter-passed {
             color: #94a3b8 !important;
             border-color: #334155 !important;
@@ -527,7 +511,6 @@
             color: #f8fafc !important;
             border-color: #64748b !important;
         }
-
 
         .ws-btn-filter-buy {
             color: #4ade80 !important;
@@ -540,7 +523,6 @@
             border-color: #4ade80 !important;
         }
 
-
         .ws-select-mini {
             min-height: 2.2em;
             height: auto !important;
@@ -548,7 +530,6 @@
             box-sizing: border-box;
             font-size: 12px;
         }
-
 
         /* 表格區與排序表頭 (Sleipnir 4.x 16px 天幕遮罩與防折行) */
         .ws-table-container {
@@ -604,7 +585,6 @@
             color: #38bdf8;
         }
 
-
         .ws-table td {
             padding: 6px 8px;
             border-bottom: 1px solid #1e293b;
@@ -615,7 +595,6 @@
             background: rgba(51, 65, 85, 0.45);
         }
 
-
         /* 標的連結 */
         .ws-stock-link {
             color: #38bdf8;
@@ -624,25 +603,21 @@
         }
         .ws-stock-link:hover { text-decoration: underline; }
 
-
         /* 漲跌與殖利率動態顏色 */
         .ws-price-up { color: #ef4444 !important; font-weight: 600; }
         .ws-price-down { color: #22c55e !important; font-weight: 600; }
         .ws-price-flat { color: #94a3b8 !important; }
-
 
         .ws-yield-high { color: var(--ws-yield-high-color) !important; font-weight: 700; }
         .ws-yield-mid  { color: var(--ws-yield-mid-color) !important; font-weight: 600; }
         .ws-yield-norm { color: var(--ws-yield-norm-color) !important; }
         .ws-yield-zero { color: var(--ws-yield-zero-color) !important; }
 
-
         .ws-yield-past {
             opacity: 0.65 !important;
             font-style: normal;
             letter-spacing: -0.2px;
         }
-
 
         /* 輸入框 */
         .ws-input {
@@ -704,7 +679,6 @@
             max-width: 110px;
         }
 
-
         /* 警示徽章 */
         .ws-badge {
             display: inline-flex;
@@ -719,7 +693,6 @@
         .ws-badge-buy { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.3); }
         .ws-badge-near { background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.3); }
         .ws-badge-wait { background: rgba(148, 163, 184, 0.15); color: #94a3b8; }
-
 
         /* 排序操作按鈕 */
         .ws-order-btn-group {
@@ -740,7 +713,6 @@
             opacity: 0.25;
             cursor: not-allowed;
         }
-
 
         /* 彈窗卡片通用 */
         .ws-modal-card {
@@ -777,13 +749,11 @@
         }
         .ws-custom-input:focus { border-color: #38bdf8; }
 
-
         #ws-add-modal {
             top: 55px;
             right: 180px;
             width: 360px;
         }
-
 
         /* 現代化頁籤式設定面板 */
         #ws-settings-modal {
@@ -848,7 +818,6 @@
         .ws-settings-section { display: none; }
         .ws-settings-section.active { display: flex; flex-direction: column; gap: 12px; }
 
-
         .ws-theme-row {
             display: flex;
             justify-content: space-between;
@@ -909,7 +878,6 @@
             text-align: right;
         }
 
-
         .ws-font-stepper {
             display: inline-flex;
             align-items: center;
@@ -931,7 +899,6 @@
         .ws-font-stepper button:hover {
             color: #ffffff;
         }
-
 
         .ws-sort-item-row {
             display: flex;
@@ -996,7 +963,6 @@
             background: rgba(239, 68, 68, 0.2);
         }
 
-
         /* Diff 彈窗 */
         .ws-diff-modal {
             position: fixed;
@@ -1059,7 +1025,6 @@
         .ws-diff-tag-same { color: #94a3b8; }
         .ws-diff-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
-
         /* 策略筆記全景自適應視窗 */
         .ws-note-zoom-modal {
             position: fixed;
@@ -1115,7 +1080,6 @@
             box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
         }
 
-
         /* 筆記 Markdown 雙模預覽展示區與擴充語法 (研報級排版擴充) */
         #ws-note-zoom-preview {
             flex: 1;
@@ -1162,7 +1126,6 @@
             margin: 10px 0;
         }
 
-
         /* Markdown 階梯決策表格 */
         .ws-md-table-wrap {
             width: 100%;
@@ -1200,7 +1163,6 @@
             background: rgba(56, 189, 248, 0.08);
         }
 
-
         /* 區塊引言 / 機構審查放行重點框 */
         .ws-md-quote {
             border-left: 3px solid #38bdf8;
@@ -1212,7 +1174,6 @@
             font-size: 0.95em;
             line-height: 1.55;
         }
-
 
         /* 情境壓力測試 / 數學估值公式卡片 */
         .ws-md-math-block {
@@ -1228,7 +1189,6 @@
             overflow-x: auto;
             line-height: 1.6;
         }
-
 
         .ws-note-zoom-footer {
             display: flex;
@@ -1291,14 +1251,46 @@
     }
 
 
+    function findTableRowByCode(code) {
+        const rows = document.querySelectorAll('#ws-table-body tr[data-code]');
+        for (let i = 0; i < rows.length; i++) {
+            if (rows[i].getAttribute('data-code') === code) {
+                return rows[i];
+            }
+        }
+        return null;
+    }
+
+
     function sanitizeConfig(db) {
         if (!db) db = JSON.parse(JSON.stringify(DEFAULT_DB));
         if (!db.customGroups || !Array.isArray(db.customGroups)) db.customGroups = [...DEFAULT_DB.customGroups];
         if (!db.customGroupStocks || typeof db.customGroupStocks !== 'object') db.customGroupStocks = {};
         db.customGroups.forEach(g => {
-            if (!Array.isArray(db.customGroupStocks[g])) db.customGroupStocks[g] = [];
+            if (!Array.isArray(db.customGroupStocks[g])) {
+                db.customGroupStocks[g] = [];
+            } else {
+                const cleaned = [];
+                db.customGroupStocks[g].forEach(rawC => {
+                    const c = String(rawC || '').trim().toUpperCase();
+                    if (/^[A-Z0-9]+$/.test(c) && !cleaned.includes(c)) cleaned.push(c);
+                });
+                db.customGroupStocks[g] = cleaned;
+            }
         });
         if (!db.groups || typeof db.groups !== 'object') db.groups = {};
+        Object.keys(db.groups).forEach(g => {
+            if (!Array.isArray(db.groups[g])) {
+                db.groups[g] = [];
+            } else {
+                const cleaned = [];
+                db.groups[g].forEach(rawC => {
+                    const c = String(rawC || '').trim().toUpperCase();
+                    if (/^[A-Z0-9]+$/.test(c) && !cleaned.includes(c)) cleaned.push(c);
+                });
+                db.groups[g] = cleaned;
+            }
+        });
         if (!db.stocks || typeof db.stocks !== 'object') db.stocks = {};
         db.fontSizeBase = db.fontSizeBase || 13;
         db.fontSizeNote = db.fontSizeNote || 14;
@@ -1317,30 +1309,48 @@
         if (db.yieldPastDimming == null) db.yieldPastDimming = true;
 
 
-        Object.keys(db.stocks).forEach(code => {
-            const s = db.stocks[code];
-            if (!s.code) s.code = code;
-            if (!s.name) s.name = code;
-            if (typeof s.price !== 'number' || isNaN(s.price)) s.price = 0;
-            if (typeof s.change !== 'number' || isNaN(s.change)) s.change = 0;
-            if (typeof s.changePercent !== 'number' || isNaN(s.changePercent)) s.changePercent = 0;
-            if (!s.volume) s.volume = '-';
-            if (!s.pe) s.pe = '-';
-            if (!Array.isArray(s.groups)) s.groups = [];
-            if (s.targetPre == null) s.targetPre = 0;
-            if (s.targetPost == null) s.targetPost = 0;
-            if (s.note == null) s.note = '';
-            if (s.exDate == null) s.exDate = '';
-            if (s.dividendCash == null) s.dividendCash = 0;
-            if (s.dividendStock == null) s.dividendStock = 0;
+        const normalizeStockNum = (val, allowNegative = false) => {
+            const n = (typeof val === 'number' && isFinite(val)) ? val : parseNumeric(val);
+            if (typeof n !== 'number' || !isFinite(n)) return 0;
+            if (!allowNegative && n < 0) return 0;
+            return n;
+        };
 
 
-            if (s.customGroup && db.customGroups.includes(s.customGroup)) {
-                if (!Array.isArray(db.customGroupStocks[s.customGroup])) {
-                    db.customGroupStocks[s.customGroup] = [];
+        Object.keys(db.stocks).forEach(rawCode => {
+            const code = String(rawCode || '').trim().toUpperCase();
+            const s = db.stocks[rawCode];
+            if (!/^[A-Z0-9]+$/.test(code) || !s || typeof s !== 'object') {
+                delete db.stocks[rawCode];
+                return;
+            }
+            if (rawCode !== code) {
+                if (!db.stocks[code]) db.stocks[code] = s;
+                delete db.stocks[rawCode];
+            }
+            const targetStock = db.stocks[code];
+            targetStock.code = code;
+            if (!targetStock.name) targetStock.name = code;
+            targetStock.price = normalizeStockNum(targetStock.price, false);
+            targetStock.change = normalizeStockNum(targetStock.change, true);
+            targetStock.changePercent = normalizeStockNum(targetStock.changePercent, true);
+            if (!targetStock.volume) targetStock.volume = '-';
+            if (!targetStock.pe) targetStock.pe = '-';
+            if (!Array.isArray(targetStock.groups)) targetStock.groups = [];
+            targetStock.targetPre = normalizeStockNum(targetStock.targetPre, true);
+            targetStock.targetPost = normalizeStockNum(targetStock.targetPost, true);
+            if (targetStock.note == null) targetStock.note = '';
+            if (targetStock.exDate == null) targetStock.exDate = '';
+            targetStock.dividendCash = normalizeStockNum(targetStock.dividendCash, false);
+            targetStock.dividendStock = normalizeStockNum(targetStock.dividendStock, false);
+
+
+            if (targetStock.customGroup && db.customGroups.includes(targetStock.customGroup)) {
+                if (!Array.isArray(db.customGroupStocks[targetStock.customGroup])) {
+                    db.customGroupStocks[targetStock.customGroup] = [];
                 }
-                if (!db.customGroupStocks[s.customGroup].includes(code)) {
-                    db.customGroupStocks[s.customGroup].push(code);
+                if (!db.customGroupStocks[targetStock.customGroup].includes(code)) {
+                    db.customGroupStocks[targetStock.customGroup].push(code);
                 }
             }
         });
@@ -1365,12 +1375,17 @@
 
 
     function getExCache() {
-        return GM_getValue(EX_CACHE_KEY, {});
+        const raw = GM_getValue(EX_CACHE_KEY, {});
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            return {};
+        }
+        return raw;
     }
 
 
     function saveExCache(cache) {
-        GM_setValue(EX_CACHE_KEY, cache);
+        const safeCache = (!cache || typeof cache !== 'object' || Array.isArray(cache)) ? {} : cache;
+        GM_setValue(EX_CACHE_KEY, safeCache);
     }
 
 
@@ -1402,7 +1417,14 @@
 
 
     function loadViewState() {
-        const state = GM_getValue(VIEW_STATE_KEY, { group: 'ALL', status: 'ALL', viewMode: null });
+        let state = GM_getValue(VIEW_STATE_KEY, null);
+        if (!state || typeof state !== 'object' || Array.isArray(state)) {
+            state = { group: 'ALL', status: 'ALL', viewMode: null };
+        } else {
+            if (!state.group) state.group = 'ALL';
+            if (!state.status) state.status = 'ALL';
+            if (state.viewMode === undefined) state.viewMode = null;
+        }
         const db = getDB();
         if (!isValidGroupFilter(state.group, db)) {
             state.group = 'ALL';
@@ -1556,9 +1578,32 @@
        ========================================================================== */
     async function fetchWithRetry(url, options = {}, retries = 2) {
         for (let i = 0; i <= retries; i++) {
+            let timeoutId = null;
+            const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            const fetchOptions = controller
+                ? Object.assign({}, options, { signal: controller.signal })
+                : Object.assign({}, options);
+
+
             try {
-                const res = await fetch(url, options);
+                const fetchPromise = fetch(url, fetchOptions);
+                fetchPromise.catch(() => {});
+
+
+                const timeoutPromise = new Promise((_, reject) => {
+                    timeoutId = setTimeout(() => {
+                        if (controller) {
+                            try { controller.abort(); } catch (abortErr) {}
+                        }
+                        reject(new Error('WS_FETCH_TIMEOUT'));
+                    }, 15000);
+                });
+
+
+                const res = await Promise.race([fetchPromise, timeoutPromise]);
+                clearTimeout(timeoutId);
                 if (res.status === 429) {
+                    if (i === retries) return null;
                     const delay = 1000 * Math.pow(2, i);
                     console.warn(`[WS] 遭遇 429 限制，等待 ${delay}ms 後重試...`);
                     await sleep(delay);
@@ -1566,6 +1611,7 @@
                 }
                 return res;
             } catch (err) {
+                if (timeoutId) clearTimeout(timeoutId);
                 if (i === retries) throw err;
                 await sleep(1000 * Math.pow(2, i));
             }
@@ -1603,29 +1649,44 @@
 
 
     async function fetchDividendDetails(code) {
-        const cache = getExCache();
-        const now = Date.now();
-        const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-
-
-        if (cache[code] && (now - cache[code].cachedAt < SEVEN_DAYS) && cache[code].dividendCash !== undefined) {
-            return cache[code];
-        }
-
-
+        let validCachedFallback = null;
         try {
+            const cache = getExCache();
+            const now = Date.now();
+            const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+
+
+            if (
+                cache &&
+                typeof cache === 'object' &&
+                !Array.isArray(cache) &&
+                cache[code] &&
+                typeof cache[code] === 'object' &&
+                cache[code].dividendCash !== undefined &&
+                typeof cache[code].dividendCash === 'number' &&
+                isFinite(cache[code].dividendCash) &&
+                cache[code].dividendCash >= 0 &&
+                (cache[code].dividendStock == null || (typeof cache[code].dividendStock === 'number' && isFinite(cache[code].dividendStock) && cache[code].dividendStock >= 0))
+            ) {
+                validCachedFallback = cache[code];
+                if (now - cache[code].cachedAt < SEVEN_DAYS) {
+                    return cache[code];
+                }
+            }
+
+
             const res = await fetchWithRetry(`https://www.cmoney.tw/forum/stock/${code}?s=dividend`);
-            if (!res || !res.ok) return cache[code] || null;
+            if (!res || !res.ok) return validCachedFallback;
             const html = await res.text();
             const doc = new DOMParser().parseFromString(html, 'text/html');
 
 
             const firstRow = doc.querySelector('.dividend__wrapper--table tbody tr, .stockPanel__view table tbody tr');
-            if (!firstRow) return cache[code] || null;
+            if (!firstRow) return validCachedFallback;
 
 
             const cells = Array.from(firstRow.querySelectorAll('td')).map(td => td.innerText.trim());
-            if (cells.length < 3) return cache[code] || null;
+            if (cells.length < 3) return validCachedFallback;
 
 
             const foundCash = parseNumeric(cells[1]);
@@ -1643,6 +1704,11 @@
             }
 
 
+            if (!isFinite(foundCash) || !isFinite(foundStock) || foundCash < 0 || foundStock < 0) {
+                return validCachedFallback;
+            }
+
+
             const resultObj = {
                 exDate: foundDate,
                 dividendCash: Number(foundCash.toFixed(3)),
@@ -1657,7 +1723,7 @@
             return resultObj;
         } catch (e) {
             console.warn(`[WS] 抓取 ${code} 股利明細失敗:`, e);
-            return cache[code] || null;
+            return validCachedFallback;
         }
     }
 
@@ -1681,8 +1747,19 @@
         }
 
 
-        GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
         isScraping = true;
+        GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
+        await sleep(50);
+
+
+        const verifyLock = GM_getValue(WS_UPDATE_LOCK_KEY, null);
+        if (!verifyLock || verifyLock.tabId !== CURRENT_TAB_ID) {
+            isScraping = false;
+            wsShowToast('⚠️ 其他分頁正在執行全庫報價更新，請稍後再試', true);
+            return;
+        }
+
+
         const fetchBtn = document.getElementById('ws-fetch-btn');
         const updateText = document.getElementById('ws-last-update-text');
         const origLastUpdate = initialDb.lastUpdateDate;
@@ -1698,17 +1775,46 @@
         try {
             let updatedCount = 0;
             let failedCount = 0;
+            let lockAborted = false;
+            let lockAbortReason = '';
+
+
+            const tryRenewLock = () => {
+                const curLock = GM_getValue(WS_UPDATE_LOCK_KEY, null);
+                if (curLock && curLock.tabId !== CURRENT_TAB_ID) {
+                    lockAborted = true;
+                    if (Date.now() - curLock.lockedAt < WS_UPDATE_LOCK_TTL) {
+                        lockAbortReason = '⚠️ 更新鎖已逾時並由其他分頁接管，本次更新已中止';
+                    } else {
+                        lockAbortReason = '⚠️ 更新鎖狀態已變更（鎖持有者異動且已逾時），本次更新已中止';
+                    }
+                    return false;
+                }
+                if (curLock === null || curLock.tabId === CURRENT_TAB_ID) {
+                    GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
+                    return true;
+                }
+                lockAborted = true;
+                lockAbortReason = '⚠️ 更新鎖狀態異常，本次更新已中止';
+                return false;
+            };
 
 
             for (let i = 0; i < codes.length; i++) {
                 const code = codes[i];
                 const pct = Math.round(((i + 1) / codes.length) * 100);
                 if (updateText) {
-                    updateText.innerHTML = `<span style="color:#38bdf8; font-weight:600;">⏳ 更新報價 [${i + 1}/${codes.length}] ${code} (${pct}%)...</span>`;
+                    updateText.innerHTML = `<span style="color:#38bdf8; font-weight:600;">⏳ 更新報價 [${i + 1}/${codes.length}] ${escapeHtml(code)} (${pct}%)...</span>`;
                 }
 
 
                 const quote = await fetchSingleStockQuote(code);
+                if (!tryRenewLock()) {
+                    wsShowToast(lockAbortReason, true);
+                    break;
+                }
+
+
                 if (quote && quote.price > 0) {
                     const latestDb = getDB();
                     if (latestDb.stocks[code]) {
@@ -1726,52 +1832,60 @@
                 } else {
                     failedCount++;
                 }
-                GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
                 await sleep(150);
             }
 
 
-            if (updateText) updateText.innerHTML = `<span style="color:#f59e0b; font-weight:600;">📅 正在同步除息日程與股利...</span>`;
-            const chunkSize = 3;
-            for (let i = 0; i < codes.length; i += chunkSize) {
-                const chunk = codes.slice(i, i + chunkSize);
-                const results = await Promise.all(chunk.map(async (code) => {
-                    const details = await fetchDividendDetails(code);
-                    return { code, details };
-                }));
+            if (!lockAborted) {
+                if (updateText) updateText.innerHTML = `<span style="color:#f59e0b; font-weight:600;">📅 正在同步除息日程與股利...</span>`;
+                const chunkSize = 3;
+                for (let i = 0; i < codes.length; i += chunkSize) {
+                    const chunk = codes.slice(i, i + chunkSize);
+                    const results = await Promise.all(chunk.map(async (code) => {
+                        const details = await fetchDividendDetails(code);
+                        return { code, details };
+                    }));
 
 
-                const latestDb = getDB();
-                let hasDivUpdate = false;
-                results.forEach(({ code, details }) => {
-                    if (details && latestDb.stocks[code]) {
-                        latestDb.stocks[code].exDate = details.exDate || '';
-                        latestDb.stocks[code].dividendCash = details.dividendCash || 0;
-                        latestDb.stocks[code].dividendStock = details.dividendStock || 0;
-                        hasDivUpdate = true;
+                    if (!tryRenewLock()) {
+                        wsShowToast(lockAbortReason, true);
+                        break;
                     }
-                });
-                if (hasDivUpdate) {
-                    saveDB(latestDb);
+
+
+                    const latestDb = getDB();
+                    let hasDivUpdate = false;
+                    results.forEach(({ code, details }) => {
+                        if (details && latestDb.stocks[code]) {
+                            latestDb.stocks[code].exDate = details.exDate || '';
+                            latestDb.stocks[code].dividendCash = details.dividendCash || 0;
+                            latestDb.stocks[code].dividendStock = details.dividendStock || 0;
+                            hasDivUpdate = true;
+                        }
+                    });
+                    if (hasDivUpdate) {
+                        saveDB(latestDb);
+                    }
+                    await sleep(400);
                 }
-                GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
-                await sleep(400);
             }
 
 
-            if (updatedCount === 0) {
-                wsShowToast(`❌ 更新失敗：0 檔成功 / ${failedCount} 檔失敗，已保留既有報價`, true);
-            } else {
-                const now = new Date();
-                const latestDb = getDB();
-                latestDb.lastUpdateDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-                saveDB(latestDb);
-
-
-                if (failedCount > 0) {
-                    wsShowToast(`⚠️ 報價更新完成：成功 ${updatedCount} 檔 / 失敗 ${failedCount} 檔`, true);
+            if (!lockAborted) {
+                if (updatedCount === 0) {
+                    wsShowToast(`❌ 更新失敗：0 檔成功 / ${failedCount} 檔失敗，已保留既有報價`, true);
                 } else {
-                    wsShowToast(`✅ 報價與除息日程更新完成！共更新 ${updatedCount} 檔標的`);
+                    const now = new Date();
+                    const latestDb = getDB();
+                    latestDb.lastUpdateDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    saveDB(latestDb);
+
+
+                    if (failedCount > 0) {
+                        wsShowToast(`⚠️ 報價更新完成：成功 ${updatedCount} 檔 / 失敗 ${failedCount} 檔`, true);
+                    } else {
+                        wsShowToast(`✅ 報價與除息日程更新完成！共更新 ${updatedCount} 檔標的`);
+                    }
                 }
             }
             renderDashboardTable();
@@ -2104,8 +2218,10 @@
 
         selectedDiffs.forEach(({ groupName, siteCodes }) => {
             if (!db.groups[groupName]) db.groups[groupName] = [];
-            siteCodes.forEach(code => {
-                const info = stockInfoMap[code] || {};
+            siteCodes.forEach(rawCode => {
+                const code = String(rawCode || '').trim().toUpperCase();
+                if (!/^[A-Z0-9]+$/.test(code)) return;
+                const info = stockInfoMap[rawCode] || stockInfoMap[code] || {};
                 if (!db.stocks[code]) {
                     db.stocks[code] = createInitialStock(code, info.name || code, groupName);
                     if (info.price) db.stocks[code].price = info.price;
@@ -2151,9 +2267,12 @@
 
 
         selectedDiffs.forEach(({ groupName, siteCodes }) => {
-            db.groups[groupName] = [...siteCodes];
-            siteCodes.forEach(code => {
-                const info = stockInfoMap[code] || {};
+            const validCodes = [];
+            siteCodes.forEach(rawCode => {
+                const code = String(rawCode || '').trim().toUpperCase();
+                if (!/^[A-Z0-9]+$/.test(code)) return;
+                if (!validCodes.includes(code)) validCodes.push(code);
+                const info = stockInfoMap[rawCode] || stockInfoMap[code] || {};
                 if (!db.stocks[code]) {
                     db.stocks[code] = createInitialStock(code, info.name || code, groupName);
                 } else if (db.stocks[code].name === code && info.name) {
@@ -2166,8 +2285,9 @@
 
                 if (!db.stocks[code].groups.includes(groupName)) db.stocks[code].groups.push(groupName);
             });
+            db.groups[groupName] = validCodes;
             Object.keys(db.stocks).forEach(code => {
-                if (!siteCodes.includes(code) && Array.isArray(db.stocks[code].groups)) {
+                if (!validCodes.includes(code) && Array.isArray(db.stocks[code].groups)) {
                     db.stocks[code].groups = db.stocks[code].groups.filter(g => g !== groupName);
                 }
             });
@@ -2639,6 +2759,7 @@
 
 
         const mergedStockCodes = new Set();
+        let skippedInvalidCount = 0;
 
 
         selectedGroupNames.forEach(gName => {
@@ -2649,7 +2770,12 @@
 
 
             const incomingCodes = pendingImportBundle.customGroupStocks[gName] || [];
-            incomingCodes.forEach(code => {
+            incomingCodes.forEach(rawCode => {
+                const code = String(rawCode || '').trim().toUpperCase();
+                if (!/^[A-Z0-9]+$/.test(code)) {
+                    skippedInvalidCount++;
+                    return;
+                }
                 if (!db.customGroupStocks[gName].includes(code)) {
                     db.customGroupStocks[gName].push(code);
                 }
@@ -2658,8 +2784,22 @@
         });
 
 
+        const normalizedIncomingStocks = {};
+        const rawIncomingStocks = (pendingImportBundle.stocks && typeof pendingImportBundle.stocks === 'object' && !Array.isArray(pendingImportBundle.stocks))
+            ? pendingImportBundle.stocks
+            : {};
+        Object.keys(rawIncomingStocks).forEach(rawKey => {
+            const normKey = String(rawKey || '').trim().toUpperCase();
+            if (/^[A-Z0-9]+$/.test(normKey) && rawIncomingStocks[rawKey] && typeof rawIncomingStocks[rawKey] === 'object') {
+                if (!normalizedIncomingStocks[normKey]) {
+                    normalizedIncomingStocks[normKey] = rawIncomingStocks[rawKey];
+                }
+            }
+        });
+
+
         mergedStockCodes.forEach(code => {
-            const inc = (pendingImportBundle.stocks || {})[code];
+            const inc = normalizedIncomingStocks[code];
             if (!inc) return;
             if (!db.stocks[code]) {
                 db.stocks[code] = createInitialStock(code, inc.name || code, '');
@@ -2681,20 +2821,26 @@
             }
 
 
+            const incTargetPre = parseNumeric(inc.targetPre);
+            const incTargetPost = parseNumeric(inc.targetPost);
+            const incDivCash = parseNumeric(inc.dividendCash);
+            const incDivStock = parseNumeric(inc.dividendStock);
+
+
             if (shouldOverwrite) {
-                if (inc.targetPre !== undefined && inc.targetPre > 0) local.targetPre = inc.targetPre;
-                if (inc.targetPost !== undefined && inc.targetPost > 0) local.targetPost = inc.targetPost;
+                if (inc.targetPre !== undefined && incTargetPre > 0) local.targetPre = incTargetPre;
+                if (inc.targetPost !== undefined && incTargetPost > 0) local.targetPost = incTargetPost;
                 if (inc.note) local.note = inc.note;
                 if (inc.exDate) local.exDate = inc.exDate;
-                if (inc.dividendCash) local.dividendCash = inc.dividendCash;
-                if (inc.dividendStock) local.dividendStock = inc.dividendStock;
+                if (incDivCash > 0) local.dividendCash = incDivCash;
+                if (incDivStock > 0) local.dividendStock = incDivStock;
             } else {
-                if (!local.targetPre && inc.targetPre > 0) local.targetPre = inc.targetPre;
-                if (!local.targetPost && inc.targetPost > 0) local.targetPost = inc.targetPost;
+                if (!local.targetPre && incTargetPre > 0) local.targetPre = incTargetPre;
+                if (!local.targetPost && incTargetPost > 0) local.targetPost = incTargetPost;
                 if (!local.note && inc.note) local.note = inc.note;
                 if (!local.exDate && inc.exDate) local.exDate = inc.exDate;
-                if (!local.dividendCash && inc.dividendCash) local.dividendCash = inc.dividendCash;
-                if (!local.dividendStock && inc.dividendStock) local.dividendStock = inc.dividendStock;
+                if (!local.dividendCash && incDivCash > 0) local.dividendCash = incDivCash;
+                if (!local.dividendStock && incDivStock > 0) local.dividendStock = incDivStock;
             }
         });
 
@@ -2702,6 +2848,9 @@
         saveDB(db);
         document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden');
         wsShowToast(`✅ 無損合併成功！已匯入 ${selectedGroupNames.length} 個群組與 ${mergedStockCodes.size} 檔標的策略`);
+        if (skippedInvalidCount > 0) {
+            wsShowToast(`⚠️ 已略過 ${skippedInvalidCount} 筆格式異常之股票代碼`, true);
+        }
         renderDashboardTable();
     }
 
@@ -3198,7 +3347,6 @@
                     </div>
                 </div>
 
-
                 <!-- 批量操作懸浮工具列 -->
                 <div id="ws-batch-bar" class="ws-batch-bar ws-hidden">
                     <span id="ws-batch-count-text" style="font-weight:600; color:#38bdf8;">已選取 0 檔標的</span>
@@ -3219,7 +3367,6 @@
                         <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-batch-clear-notes">清空筆記</button>
                     </div>
                 </div>
-
 
                 <!-- 自選股 Diff 比對匯入彈窗 -->
                 <div id="ws-diff-modal" class="ws-modal-card ws-diff-modal ws-hidden">
@@ -3243,7 +3390,6 @@
                         <button class="ws-btn ws-btn-danger" id="ws-diff-overwrite-btn">⚠️ 完全覆蓋 (勾選群組)</button>
                     </div>
                 </div>
-
 
                 <!-- 全景自適應 Markdown 雙模策略筆記大視窗 -->
                 <div id="ws-note-zoom-modal" class="ws-modal-card ws-note-zoom-modal ws-hidden">
@@ -3269,7 +3415,6 @@
                     </div>
                 </div>
 
-
                 <!-- 新增標的彈窗 -->
                 <div id="ws-add-modal" class="ws-modal-card ws-hidden">
                     <div class="ws-modal-title">➕ 批量新增標的</div>
@@ -3286,7 +3431,6 @@
                         <button class="ws-btn ws-btn-primary" id="ws-confirm-add-btn">確定新增</button>
                     </div>
                 </div>
-
 
                 <!-- 群組勾選匯出精靈彈窗 -->
                 <div id="ws-export-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
@@ -3309,7 +3453,6 @@
                         <button class="ws-btn ws-btn-primary" id="ws-export-wizard-confirm">📋 打包並複製 JSON</button>
                     </div>
                 </div>
-
 
                 <!-- 群組勾選匯入精靈彈窗 -->
                 <div id="ws-import-wizard-modal" class="ws-modal-card ws-diff-modal ws-hidden">
@@ -3349,7 +3492,6 @@
                     </div>
                 </div>
 
-
                 <!-- 現代化頁籤式設定彈窗 -->
                 <div id="ws-settings-modal" class="ws-modal-card ws-hidden">
                     <div class="ws-settings-header">
@@ -3384,9 +3526,7 @@
                                     </div>
                                 </div>
 
-
                                 <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
-
 
                                 <div style="font-size:13px; font-weight:600; color:#38bdf8;">📊 殖利率色彩與級距自訂</div>
                                 <div class="ws-theme-row">
@@ -3401,7 +3541,6 @@
                                     </div>
                                 </div>
 
-
                                 <div class="ws-theme-row">
                                     <span>🟡 中殖利率門檻 (≥ %)：</span>
                                     <div class="ws-theme-controls">
@@ -3414,7 +3553,6 @@
                                     </div>
                                 </div>
 
-
                                 <div class="ws-theme-row">
                                     <span>🔵 基礎殖利率門檻 (> 0%)：</span>
                                     <div class="ws-theme-controls">
@@ -3425,7 +3563,6 @@
                                         </div>
                                     </div>
                                 </div>
-
 
                                 <div class="ws-theme-row">
                                     <span>⚪ 零/未公布配息 (= 0%)：</span>
@@ -3438,9 +3575,7 @@
                                     </div>
                                 </div>
 
-
                                 <hr style="border:0; border-top:1px solid #334155; margin:2px 0;">
-
 
                                 <div style="font-size:13px; font-weight:600; color:#38bdf8;">⭕ 已除息標的呈現樣式</div>
                                 <div style="display:flex; flex-direction:column; gap:6px; font-size:12px; color:#cbd5e1;">
@@ -3454,12 +3589,10 @@
                                     </label>
                                 </div>
 
-
                                 <div style="display:flex; justify-content:flex-end; margin-top:4px;">
                                     <button class="ws-btn ws-btn-mini" id="ws-btn-reset-theme" title="恢復原廠預設門檻與色票">🔄 恢復預設值</button>
                                 </div>
                             </div>
-
 
                             <!-- Tab 2: 系統與同步 -->
                             <div class="ws-sec-sync ws-settings-section" id="ws-sec-sync">
@@ -3493,7 +3626,6 @@
                                 </div>
                             </div>
 
-
                             <!-- Tab 3: 群組管理 -->
                             <div class="ws-settings-section" id="ws-sec-groups">
                                 <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -3503,7 +3635,6 @@
                                 <div style="font-size:12px; color:#cbd5e1; line-height:1.4;">
                                     此處排序將決定戰情室主畫面「自訂分組」下拉選單的先後順序。
                                 </div>
-
 
                                 <div id="ws-group-batch-bar" style="display:flex; align-items:center; justify-content:space-between; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:6px 10px; margin:4px 0;">
                                     <div style="display:flex; align-items:center; gap:6px;">
@@ -3515,21 +3646,17 @@
                                     <button class="ws-btn ws-btn-mini ws-btn-danger" id="ws-group-batch-del-btn">🗑️ 批量刪除</button>
                                 </div>
 
-
                                 <div id="ws-custom-groups-sort-list" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:4px 2px;"></div>
-
 
                                 <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
                                     <input type="text" id="ws-new-group-name-input" class="ws-custom-input" placeholder="輸入新自訂群組名稱..." style="flex:1;">
                                     <button class="ws-btn ws-btn-mini ws-btn-primary" id="ws-btn-add-group" style="padding:6px 12px; white-space:nowrap;">➕ 新增群組</button>
                                 </div>
 
-
                                 <button class="ws-btn" id="ws-btn-reorder-groups" style="background:#10b981; border-color:#059669; color:#ffffff; font-weight:700; width:100%; margin-top:4px; padding:8px 0; border-radius:6px; cursor:pointer;">
                                     🔀 依照數值重排
                                 </button>
                             </div>
-
 
                             <!-- Tab 4: 備份與還原 -->
                             <div class="ws-settings-section" id="ws-sec-backup">
@@ -3539,13 +3666,11 @@
                                     <button class="ws-btn" id="ws-import-btn" style="flex:1;">📥 匯入完整備份 JSON</button>
                                 </div>
 
-
                                 <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">模組化群組策略包 (跨瀏覽器/跨帳號精準轉移)</div>
                                 <div style="display:flex; gap:10px;">
                                     <button class="ws-btn ws-btn-primary" id="ws-open-export-wizard-btn" style="flex:1;">📦 開啟群組匯出精靈</button>
                                     <button class="ws-btn ws-btn-primary" id="ws-open-import-wizard-btn" style="flex:1;">📥 開啟群組匯入精靈</button>
                                 </div>
-
 
                                 <div style="font-size:13px; font-weight:600; color:#38bdf8; margin-top:12px;">戰情報表導出</div>
                                 <div style="display:flex; gap:10px;">
@@ -3555,7 +3680,6 @@
                         </div>
                     </div>
                 </div>
-
 
                 <div class="ws-table-container">
                     <table class="ws-table">
@@ -5109,7 +5233,7 @@
         saveDB(db);
 
 
-        const tr = document.querySelector(`tr[data-code="${activeEditingNoteCode}"]`);
+        const tr = findTableRowByCode(activeEditingNoteCode);
         if (tr) {
             const noteInput = tr.querySelector('.ws-note-input');
             if (noteInput) {
@@ -5443,7 +5567,7 @@
                 shiftedDetails.push(`${code} (${oldTarget}➔${stock.targetPre})`);
 
 
-                const tr = document.querySelector(`tr[data-code="${code}"]`);
+                const tr = findTableRowByCode(code);
                 if (tr) {
                     const preInput = tr.querySelector('.ws-input-target-pre');
                     const postInput = tr.querySelector('.ws-input-target-post');
@@ -5480,7 +5604,7 @@
                 db.stocks[code].targetPost = 0;
 
 
-                const tr = document.querySelector(`tr[data-code="${code}"]`);
+                const tr = findTableRowByCode(code);
                 if (tr) {
                     const preInput = tr.querySelector('.ws-input-target-pre');
                     const postInput = tr.querySelector('.ws-input-target-post');
@@ -5507,7 +5631,7 @@
         codes.forEach(code => {
             if (db.stocks[code]) {
                 db.stocks[code].note = '';
-                const tr = document.querySelector(`tr[data-code="${code}"]`);
+                const tr = findTableRowByCode(code);
                 if (tr) {
                     const noteInput = tr.querySelector('.ws-note-input');
                     if (noteInput) {
@@ -5671,7 +5795,8 @@
     function handleRouteChanges() {
         const urlChanged = (location.href !== lastUrl);
         const btnMissing = !document.getElementById('ws-float-btn');
-        if (urlChanged || btnMissing) {
+        const panelMissing = !document.getElementById('ws-main-panel');
+        if (urlChanged || btnMissing || panelMissing) {
             if (urlChanged) {
                 lastUrl = location.href;
             }
@@ -5684,6 +5809,17 @@
 
 
     function bootstrap() {
+        try {
+            if (window.localStorage && window.localStorage.getItem('ws_emergency_reset_v200') === '1') {
+                GM_setValue(DB_KEY, JSON.parse(JSON.stringify(DEFAULT_DB)));
+                GM_setValue(EX_CACHE_KEY, {});
+                GM_setValue(VIEW_STATE_KEY, { group: 'ALL', status: 'ALL', viewMode: null });
+                window.localStorage.removeItem('ws_emergency_reset_v200');
+                wsShowToast('🔄 已偵測並完成跨環境緊急資料庫重置！');
+            }
+        } catch (e) {}
+
+
         initUI();
         checkDailyAutoUpdate();
 
