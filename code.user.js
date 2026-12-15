@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         股市爆料同學會-自選股狙擊戰情室
 // @namespace    http://tampermonkey.net/
-// @version      2.2.8
-// @description  全群組自選股盤後戰情看板、未除息(未來日程)嚴格過濾、原位微氣泡就近雙軌反饋、雙模視角切換(狙擊目標/殖利率分析)、A/B測試5/6欄多型適配Diff匯入、模組化群組匯出/匯入精靈、自訂群組數值化重排管理與更名、自訂群組批量管理與刪除、條件式智慧勾選器、今日除息時態與後目標自動切換、除息日即時局部刷新(含殖利率即時連動)、CSV報表匯出(RFC4180防禦)、7天快取清理、多行策略筆記全景Markdown雙模系統、全站快捷鍵呼出、純記憶體視覺排序、即時搜尋、零摩擦筆記輸入流、跨分頁互斥鎖與逐檔讀改寫防覆蓋
+// @version      2.2.8.1
+// @description  全群組自選股盤後戰情看板、未除息(未來日程)嚴格過濾、原位微氣泡就近雙軌反饋、雙模視角切換(狙擊目標/殖利率分析)、標題列條件快選常駐與智慧互斥、A/B測試5/6欄多型適配Diff匯入、模組化群組匯出/匯入精靈、自訂群組數值化重排管理與更名、自訂群組批量管理與刪除、條件式智慧勾選器、今日除息時態與後目標自動切換、除息日即時局部刷新(含殖利率即時連動)、CSV報表匯出(RFC4180防禦)、7天快取清理、多行策略筆記全景Markdown雙模系統、全站快捷鍵呼出、純記憶體視覺排序、即時搜尋、零摩擦筆記輸入流、跨分頁互斥鎖與逐檔讀改寫防覆蓋
 // @author       AI Helper & Architect
 // @match        *://www.cmoney.tw/forum/*
 // @icon         https://pic.imgdd.cc/item/698340fcd9c88c98816d3f74.png
@@ -23,9 +23,10 @@
 
 
     /* ==========================================================================
-       1. 常數定義、Schema 升級與資料庫初始化 (Schema v2.2.8)
+       1. 常數定義、Schema 升級與資料庫初始化 (Schema v2.2.8.1)
        ========================================================================== */
     const DB_KEY = 'ws_sniper_database_v200';
+    const DB_BACKUP_KEY = 'ws_sniper_database_backup_v200';
     const EX_CACHE_KEY = 'ws_exdate_cache_v130';
     const POS_KEY = 'ws_btn_pos';
     const VIEW_STATE_KEY = 'ws_view_state_v200';
@@ -40,6 +41,7 @@
         defaultViewMode: 'target', // 'target' | 'yield'
         hotkeyToggle: '!w',        // 全域呼出快捷鍵 (AHK 語法: ^=Ctrl, !=Alt, +=Shift)
         autoOpenNoteOnSingleAdd: false, // 單檔新增標的成功時自動開啟筆記
+        showTitleQuickSelect: true, // 於標題列常駐顯示條件快選按鈕
         fontSizeBase: 13,
         fontSizeNote: 14,
         yieldThresholdHigh: 7.0,
@@ -75,6 +77,7 @@
     let currentDiffData = null;
     let pendingImportBundle = null; // 暫存匯入精靈解析之策略包
     let cachedHotkeyObj = null; // 模組級已解析熱鍵快取
+    let hasShownSanitizeToast = false; // 模組級異常代碼清理單次提示守衛
 
 
     /* ==========================================================================
@@ -115,7 +118,9 @@
         #ws-note-hover-preview.ws-hidden,
         #ws-note-zoom-textarea.ws-hidden,
         #ws-note-zoom-preview.ws-hidden,
-        #ws-btn-clear-search.ws-hidden {
+        #ws-btn-clear-search.ws-hidden,
+        #ws-title-quick-select.ws-hidden,
+        #ws-batch-quick-select-group.ws-hidden {
             display: none !important;
         }
 
@@ -303,7 +308,8 @@
         .ws-title-wrap {
             display: flex;
             align-items: center;
-            gap: 12px;
+            flex-wrap: wrap;
+            gap: 10px 12px;
         }
         .ws-title {
             font-size: 18px;
@@ -314,6 +320,12 @@
         .ws-last-update {
             font-size: 12px;
             color: #94a3b8;
+        }
+        #ws-title-quick-select {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
         }
         .ws-controls {
             display: flex;
@@ -460,7 +472,7 @@
         }
         #ws-btn-clear-search:hover { color: #f8fafc; }
 
-        /* 批量操作懸浮工具列 (v2.2.7.3: 負下外距 -1px 咬合消除表頭穿透微隙) */
+        /* 批量操作懸浮工具列 (負下外距 -1px 咬合消除表頭穿透微隙) */
         .ws-batch-bar {
             background: #1e293b;
             border: 1px solid #0284c7;
@@ -477,6 +489,12 @@
             gap: 8px;
         }
         .ws-batch-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        #ws-batch-quick-select-group {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
         .ws-batch-divider { color: #475569; margin: 0 4px; }
 
         .ws-btn-filter-today {
@@ -1251,6 +1269,19 @@
     }
 
 
+    function applyTitleQuickSelectVisibility(show) {
+        const isShow = show !== false;
+        const titleQuickSelect = document.getElementById('ws-title-quick-select');
+        const batchQuickGroup = document.getElementById('ws-batch-quick-select-group');
+        if (titleQuickSelect) {
+            titleQuickSelect.classList.toggle('ws-hidden', !isShow);
+        }
+        if (batchQuickGroup) {
+            batchQuickGroup.classList.toggle('ws-hidden', isShow);
+        }
+    }
+
+
     function findTableRowByCode(code) {
         const rows = document.querySelectorAll('#ws-table-body tr[data-code]');
         for (let i = 0; i < rows.length; i++) {
@@ -1262,51 +1293,103 @@
     }
 
 
-    function sanitizeConfig(db) {
-        if (!db) db = JSON.parse(JSON.stringify(DEFAULT_DB));
-        if (!db.customGroups || !Array.isArray(db.customGroups)) db.customGroups = [...DEFAULT_DB.customGroups];
-        if (!db.customGroupStocks || typeof db.customGroupStocks !== 'object') db.customGroupStocks = {};
+    function sanitizeConfig(db, meta = null) {
+        let repaired = false;
+        let removedCount = 0;
+
+
+        if (!db || typeof db !== 'object' || Array.isArray(db)) {
+            db = JSON.parse(JSON.stringify(DEFAULT_DB));
+            repaired = true;
+        }
+        if (!db.customGroups || !Array.isArray(db.customGroups)) {
+            db.customGroups = [...DEFAULT_DB.customGroups];
+            repaired = true;
+        }
+        if (!db.customGroupStocks || typeof db.customGroupStocks !== 'object' || Array.isArray(db.customGroupStocks)) {
+            db.customGroupStocks = {};
+            repaired = true;
+        }
         db.customGroups.forEach(g => {
             if (!Array.isArray(db.customGroupStocks[g])) {
                 db.customGroupStocks[g] = [];
+                repaired = true;
             } else {
                 const cleaned = [];
                 db.customGroupStocks[g].forEach(rawC => {
                     const c = String(rawC || '').trim().toUpperCase();
-                    if (/^[A-Z0-9]+$/.test(c) && !cleaned.includes(c)) cleaned.push(c);
+                    if (!/^[A-Z0-9]+$/.test(c)) {
+                        removedCount++;
+                        repaired = true;
+                        return;
+                    }
+                    if (String(rawC) !== c || cleaned.includes(c)) {
+                        repaired = true;
+                    }
+                    if (!cleaned.includes(c)) cleaned.push(c);
                 });
                 db.customGroupStocks[g] = cleaned;
             }
         });
-        if (!db.groups || typeof db.groups !== 'object') db.groups = {};
+        if (!db.groups || typeof db.groups !== 'object' || Array.isArray(db.groups)) {
+            db.groups = {};
+            repaired = true;
+        }
         Object.keys(db.groups).forEach(g => {
             if (!Array.isArray(db.groups[g])) {
                 db.groups[g] = [];
+                repaired = true;
             } else {
                 const cleaned = [];
                 db.groups[g].forEach(rawC => {
                     const c = String(rawC || '').trim().toUpperCase();
-                    if (/^[A-Z0-9]+$/.test(c) && !cleaned.includes(c)) cleaned.push(c);
+                    if (!/^[A-Z0-9]+$/.test(c)) {
+                        removedCount++;
+                        repaired = true;
+                        return;
+                    }
+                    if (String(rawC) !== c || cleaned.includes(c)) {
+                        repaired = true;
+                    }
+                    if (!cleaned.includes(c)) cleaned.push(c);
                 });
                 db.groups[g] = cleaned;
             }
         });
-        if (!db.stocks || typeof db.stocks !== 'object') db.stocks = {};
-        db.fontSizeBase = db.fontSizeBase || 13;
-        db.fontSizeNote = db.fontSizeNote || 14;
-        db.defaultViewMode = db.defaultViewMode || 'target';
-        db.hotkeyToggle = db.hotkeyToggle || '!w';
-        db.autoOpenNoteOnSingleAdd = !!db.autoOpenNoteOnSingleAdd;
+        if (!db.stocks || typeof db.stocks !== 'object' || Array.isArray(db.stocks)) {
+            db.stocks = {};
+            repaired = true;
+        }
 
 
-        if (db.yieldThresholdHigh == null) db.yieldThresholdHigh = 7.0;
-        if (db.yieldThresholdMid == null) db.yieldThresholdMid = 5.0;
-        if (!db.yieldColorHigh) db.yieldColorHigh = '#f43f5e';
-        if (!db.yieldColorMid) db.yieldColorMid = '#fbbf24';
-        if (!db.yieldColorNorm) db.yieldColorNorm = '#38bdf8';
-        if (!db.yieldColorZero) db.yieldColorZero = '#64748b';
-        if (db.yieldPastBrackets == null) db.yieldPastBrackets = true;
-        if (db.yieldPastDimming == null) db.yieldPastDimming = true;
+        if (!db.fontSizeBase) { db.fontSizeBase = 13; repaired = true; }
+        if (!db.fontSizeNote) { db.fontSizeNote = 14; repaired = true; }
+        if (!db.defaultViewMode || (db.defaultViewMode !== 'target' && db.defaultViewMode !== 'yield')) {
+            db.defaultViewMode = 'target';
+            repaired = true;
+        }
+        if (!db.hotkeyToggle) { db.hotkeyToggle = '!w'; repaired = true; }
+        if (typeof db.autoOpenNoteOnSingleAdd !== 'boolean') {
+            db.autoOpenNoteOnSingleAdd = !!db.autoOpenNoteOnSingleAdd;
+            repaired = true;
+        }
+        if (db.showTitleQuickSelect == null) {
+            db.showTitleQuickSelect = true;
+            repaired = true;
+        } else if (typeof db.showTitleQuickSelect !== 'boolean') {
+            db.showTitleQuickSelect = !!db.showTitleQuickSelect;
+            repaired = true;
+        }
+
+
+        if (db.yieldThresholdHigh == null) { db.yieldThresholdHigh = 7.0; repaired = true; }
+        if (db.yieldThresholdMid == null) { db.yieldThresholdMid = 5.0; repaired = true; }
+        if (!db.yieldColorHigh) { db.yieldColorHigh = '#f43f5e'; repaired = true; }
+        if (!db.yieldColorMid) { db.yieldColorMid = '#fbbf24'; repaired = true; }
+        if (!db.yieldColorNorm) { db.yieldColorNorm = '#38bdf8'; repaired = true; }
+        if (!db.yieldColorZero) { db.yieldColorZero = '#64748b'; repaired = true; }
+        if (db.yieldPastBrackets == null) { db.yieldPastBrackets = true; repaired = true; }
+        if (db.yieldPastDimming == null) { db.yieldPastDimming = true; repaired = true; }
 
 
         const normalizeStockNum = (val, allowNegative = false) => {
@@ -1320,57 +1403,107 @@
         Object.keys(db.stocks).forEach(rawCode => {
             const code = String(rawCode || '').trim().toUpperCase();
             const s = db.stocks[rawCode];
-            if (!/^[A-Z0-9]+$/.test(code) || !s || typeof s !== 'object') {
+            if (!/^[A-Z0-9]+$/.test(code) || !s || typeof s !== 'object' || Array.isArray(s)) {
                 delete db.stocks[rawCode];
+                removedCount++;
+                repaired = true;
                 return;
             }
             if (rawCode !== code) {
                 if (!db.stocks[code]) db.stocks[code] = s;
                 delete db.stocks[rawCode];
+                repaired = true;
             }
             const targetStock = db.stocks[code];
-            targetStock.code = code;
-            if (!targetStock.name) targetStock.name = code;
-            targetStock.price = normalizeStockNum(targetStock.price, false);
-            targetStock.change = normalizeStockNum(targetStock.change, true);
-            targetStock.changePercent = normalizeStockNum(targetStock.changePercent, true);
-            if (!targetStock.volume) targetStock.volume = '-';
-            if (!targetStock.pe) targetStock.pe = '-';
-            if (!Array.isArray(targetStock.groups)) targetStock.groups = [];
-            targetStock.targetPre = normalizeStockNum(targetStock.targetPre, true);
-            targetStock.targetPost = normalizeStockNum(targetStock.targetPost, true);
-            if (targetStock.note == null) targetStock.note = '';
-            if (targetStock.exDate == null) targetStock.exDate = '';
-            targetStock.dividendCash = normalizeStockNum(targetStock.dividendCash, false);
-            targetStock.dividendStock = normalizeStockNum(targetStock.dividendStock, false);
+            if (targetStock.code !== code) { targetStock.code = code; repaired = true; }
+            if (!targetStock.name) { targetStock.name = code; repaired = true; }
+
+
+            const normPrice = normalizeStockNum(targetStock.price, false);
+            if (targetStock.price !== normPrice) { targetStock.price = normPrice; repaired = true; }
+
+
+            const normChange = normalizeStockNum(targetStock.change, true);
+            if (targetStock.change !== normChange) { targetStock.change = normChange; repaired = true; }
+
+
+            const normChangePct = normalizeStockNum(targetStock.changePercent, true);
+            if (targetStock.changePercent !== normChangePct) { targetStock.changePercent = normChangePct; repaired = true; }
+
+
+            if (!targetStock.volume) { targetStock.volume = '-'; repaired = true; }
+            if (!targetStock.pe) { targetStock.pe = '-'; repaired = true; }
+            if (!Array.isArray(targetStock.groups)) { targetStock.groups = []; repaired = true; }
+
+
+            const normPre = normalizeStockNum(targetStock.targetPre, true);
+            if (targetStock.targetPre !== normPre) { targetStock.targetPre = normPre; repaired = true; }
+
+
+            const normPost = normalizeStockNum(targetStock.targetPost, true);
+            if (targetStock.targetPost !== normPost) { targetStock.targetPost = normPost; repaired = true; }
+
+
+            if (targetStock.note == null) { targetStock.note = ''; repaired = true; }
+            if (targetStock.exDate == null) { targetStock.exDate = ''; repaired = true; }
+
+
+            const normCash = normalizeStockNum(targetStock.dividendCash, false);
+            if (targetStock.dividendCash !== normCash) { targetStock.dividendCash = normCash; repaired = true; }
+
+
+            const normStock = normalizeStockNum(targetStock.dividendStock, false);
+            if (targetStock.dividendStock !== normStock) { targetStock.dividendStock = normStock; repaired = true; }
 
 
             if (targetStock.customGroup && db.customGroups.includes(targetStock.customGroup)) {
                 if (!Array.isArray(db.customGroupStocks[targetStock.customGroup])) {
                     db.customGroupStocks[targetStock.customGroup] = [];
+                    repaired = true;
                 }
                 if (!db.customGroupStocks[targetStock.customGroup].includes(code)) {
                     db.customGroupStocks[targetStock.customGroup].push(code);
+                    repaired = true;
                 }
             }
         });
+
+
+        if (meta && typeof meta === 'object') {
+            meta.repaired = repaired;
+            meta.removedCount = removedCount;
+        }
+
+
+        if (removedCount > 0 && document.body && (!hasShownSanitizeToast || (meta && meta.forceNotify))) {
+            hasShownSanitizeToast = true;
+            wsShowToast(`⚠️ 已自動清理 ${removedCount} 筆格式異常之股票代碼`, true);
+        }
+
+
         return db;
     }
 
 
     function getDB() {
-        let db = GM_getValue(DB_KEY, null);
+        const existingDb = GM_getValue(DB_KEY, null);
+        let db = existingDb;
         if (!db) {
             const v130Db = GM_getValue('ws_sniper_database_v130', null);
             const oldDb = GM_getValue('ws_sniper_database', null);
             db = v130Db || oldDb || JSON.parse(JSON.stringify(DEFAULT_DB));
         }
-        return sanitizeConfig(db);
+        const meta = { repaired: false, removedCount: 0 };
+        const sanitizedDb = sanitizeConfig(db, meta);
+        if (existingDb && meta.repaired) {
+            GM_setValue(DB_KEY, sanitizedDb);
+        }
+        return sanitizedDb;
     }
 
 
-    function saveDB(db) {
-        GM_setValue(DB_KEY, sanitizeConfig(db));
+    function saveDB(db, meta = null) {
+        GM_setValue(DB_KEY, sanitizeConfig(db, meta));
     }
 
 
@@ -1418,17 +1551,32 @@
 
     function loadViewState() {
         let state = GM_getValue(VIEW_STATE_KEY, null);
+        let viewStateDirty = false;
         if (!state || typeof state !== 'object' || Array.isArray(state)) {
             state = { group: 'ALL', status: 'ALL', viewMode: null };
         } else {
-            if (!state.group) state.group = 'ALL';
-            if (!state.status) state.status = 'ALL';
-            if (state.viewMode === undefined) state.viewMode = null;
+            if (!state.group) {
+                state.group = 'ALL';
+                viewStateDirty = true;
+            }
+            if (!state.status) {
+                state.status = 'ALL';
+                viewStateDirty = true;
+            }
+            if (state.viewMode !== 'target' && state.viewMode !== 'yield') {
+                if (state.viewMode !== null) {
+                    viewStateDirty = true;
+                }
+                state.viewMode = null;
+            }
         }
         const db = getDB();
         if (!isValidGroupFilter(state.group, db)) {
             state.group = 'ALL';
-            saveViewState('ALL', state.status || 'ALL', state.viewMode || null);
+            viewStateDirty = true;
+        }
+        if (viewStateDirty) {
+            saveViewState(state.group, state.status, state.viewMode);
         }
         return state;
     }
@@ -1598,18 +1746,36 @@
                         reject(new Error('WS_FETCH_TIMEOUT'));
                     }, 15000);
                 });
+                timeoutPromise.catch(() => {});
 
 
                 const res = await Promise.race([fetchPromise, timeoutPromise]);
-                clearTimeout(timeoutId);
                 if (res.status === 429) {
+                    clearTimeout(timeoutId);
+                    timeoutId = null;
                     if (i === retries) return null;
                     const delay = 1000 * Math.pow(2, i);
                     console.warn(`[WS] 遭遇 429 限制，等待 ${delay}ms 後重試...`);
                     await sleep(delay);
                     continue;
                 }
-                return res;
+                if (!res.ok) {
+                    clearTimeout(timeoutId);
+                    timeoutId = null;
+                    return res;
+                }
+
+
+                const textPromise = res.text();
+                textPromise.catch(() => {});
+                const bodyText = await Promise.race([textPromise, timeoutPromise]);
+                clearTimeout(timeoutId);
+                timeoutId = null;
+                return {
+                    ok: true,
+                    status: res.status,
+                    text: async () => bodyText
+                };
             } catch (err) {
                 if (timeoutId) clearTimeout(timeoutId);
                 if (i === retries) throw err;
@@ -1748,31 +1914,30 @@
 
 
         isScraping = true;
-        GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
-        await sleep(50);
-
-
-        const verifyLock = GM_getValue(WS_UPDATE_LOCK_KEY, null);
-        if (!verifyLock || verifyLock.tabId !== CURRENT_TAB_ID) {
-            isScraping = false;
-            wsShowToast('⚠️ 其他分頁正在執行全庫報價更新，請稍後再試', true);
-            return;
-        }
-
-
         const fetchBtn = document.getElementById('ws-fetch-btn');
         const updateText = document.getElementById('ws-last-update-text');
         const origLastUpdate = initialDb.lastUpdateDate;
 
 
-        if (fetchBtn) {
-            fetchBtn.classList.add('ws-btn-loading');
-            fetchBtn.innerText = '⏳ 更新中...';
-            fetchBtn.disabled = true;
-        }
-
-
         try {
+            GM_setValue(WS_UPDATE_LOCK_KEY, { tabId: CURRENT_TAB_ID, lockedAt: Date.now() });
+            await sleep(50);
+
+
+            const verifyLock = GM_getValue(WS_UPDATE_LOCK_KEY, null);
+            if (!verifyLock || verifyLock.tabId !== CURRENT_TAB_ID) {
+                wsShowToast('⚠️ 其他分頁正在執行全庫報價更新，請稍後再試', true);
+                return;
+            }
+
+
+            if (fetchBtn) {
+                fetchBtn.classList.add('ws-btn-loading');
+                fetchBtn.innerText = '⏳ 更新中...';
+                fetchBtn.disabled = true;
+            }
+
+
             let updatedCount = 0;
             let failedCount = 0;
             let lockAborted = false;
@@ -1784,9 +1949,9 @@
                 if (curLock && curLock.tabId !== CURRENT_TAB_ID) {
                     lockAborted = true;
                     if (Date.now() - curLock.lockedAt < WS_UPDATE_LOCK_TTL) {
-                        lockAbortReason = '⚠️ 更新鎖已逾時並由其他分頁接管，本次更新已中止';
+                        lockAbortReason = '⚠️ 更新鎖已由其他分頁有效接管，本次更新已中止';
                     } else {
-                        lockAbortReason = '⚠️ 更新鎖狀態已變更（鎖持有者異動且已逾時），本次更新已中止';
+                        lockAbortReason = '⚠️ 更新鎖持有者已異動且已逾時，本次更新已中止';
                     }
                     return false;
                 }
@@ -2758,6 +2923,20 @@
         const db = getDB();
 
 
+        const normalizedIncomingStocks = {};
+        const rawIncomingStocks = (pendingImportBundle.stocks && typeof pendingImportBundle.stocks === 'object' && !Array.isArray(pendingImportBundle.stocks))
+            ? pendingImportBundle.stocks
+            : {};
+        Object.keys(rawIncomingStocks).forEach(rawKey => {
+            const normKey = String(rawKey || '').trim().toUpperCase();
+            if (/^[A-Z0-9]+$/.test(normKey) && rawIncomingStocks[rawKey] && typeof rawIncomingStocks[rawKey] === 'object' && !Array.isArray(rawIncomingStocks[rawKey])) {
+                if (!normalizedIncomingStocks[normKey]) {
+                    normalizedIncomingStocks[normKey] = rawIncomingStocks[rawKey];
+                }
+            }
+        });
+
+
         const mergedStockCodes = new Set();
         let skippedInvalidCount = 0;
 
@@ -2769,10 +2948,10 @@
             if (!db.customGroupStocks[gName]) db.customGroupStocks[gName] = [];
 
 
-            const incomingCodes = pendingImportBundle.customGroupStocks[gName] || [];
+            const incomingCodes = (pendingImportBundle.customGroupStocks && pendingImportBundle.customGroupStocks[gName]) || [];
             incomingCodes.forEach(rawCode => {
                 const code = String(rawCode || '').trim().toUpperCase();
-                if (!/^[A-Z0-9]+$/.test(code)) {
+                if (!/^[A-Z0-9]+$/.test(code) || !normalizedIncomingStocks[code]) {
                     skippedInvalidCount++;
                     return;
                 }
@@ -2781,20 +2960,6 @@
                 }
                 mergedStockCodes.add(code);
             });
-        });
-
-
-        const normalizedIncomingStocks = {};
-        const rawIncomingStocks = (pendingImportBundle.stocks && typeof pendingImportBundle.stocks === 'object' && !Array.isArray(pendingImportBundle.stocks))
-            ? pendingImportBundle.stocks
-            : {};
-        Object.keys(rawIncomingStocks).forEach(rawKey => {
-            const normKey = String(rawKey || '').trim().toUpperCase();
-            if (/^[A-Z0-9]+$/.test(normKey) && rawIncomingStocks[rawKey] && typeof rawIncomingStocks[rawKey] === 'object') {
-                if (!normalizedIncomingStocks[normKey]) {
-                    normalizedIncomingStocks[normKey] = rawIncomingStocks[rawKey];
-                }
-            }
         });
 
 
@@ -2845,11 +3010,11 @@
         });
 
 
-        saveDB(db);
+        saveDB(db, { forceNotify: true });
         document.getElementById('ws-import-wizard-modal')?.classList.add('ws-hidden');
         wsShowToast(`✅ 無損合併成功！已匯入 ${selectedGroupNames.length} 個群組與 ${mergedStockCodes.size} 檔標的策略`);
         if (skippedInvalidCount > 0) {
-            wsShowToast(`⚠️ 已略過 ${skippedInvalidCount} 筆格式異常之股票代碼`, true);
+            wsShowToast(`⚠️ 已略過 ${skippedInvalidCount} 筆格式異常或明細缺漏之股票代碼`, true);
         }
         renderDashboardTable();
     }
@@ -2877,10 +3042,11 @@
 
         if (parsed.stocks && typeof parsed.stocks === 'object') {
             if (!confirm('⚠️ 警告：您即將匯入【全庫完整備份】！\n這將完全覆蓋當前瀏覽器的所有群組、UI 設定與標的資料，確定執行？')) return;
-            saveDB(parsed);
+            saveDB(parsed, { forceNotify: true });
             const updatedDb = getDB();
             applyFontSizes(updatedDb.fontSizeBase || 13, updatedDb.fontSizeNote || 14);
             applyYieldTheme(updatedDb);
+            applyTitleQuickSelectVisibility(updatedDb.showTitleQuickSelect !== false);
             refreshCachedHotkey(updatedDb.hotkeyToggle || '!w');
             // 自動關閉設定視窗並同步 UI
             const settingsModal = document.getElementById('ws-settings-modal');
@@ -2968,8 +3134,8 @@
                 sanitizeCsvCell(s.exDate || ''),
                 dCash,
                 dStock,
-                cashYield,
-                totalYield,
+                sanitizeCsvCell(cashYield),
+                sanitizeCsvCell(totalYield),
                 sanitizeCsvCell(s.note || '')
             ];
             csvRows.push(row.join(','));
@@ -3167,6 +3333,10 @@
         if (autoOpenCheck) autoOpenCheck.checked = !!currentDb.autoOpenNoteOnSingleAdd;
 
 
+        const showTitleQuickSelectCheck = document.getElementById('ws-show-title-quick-select-check');
+        if (showTitleQuickSelectCheck) showTitleQuickSelectCheck.checked = currentDb.showTitleQuickSelect !== false;
+
+
         const fontBaseVal = document.getElementById('ws-font-base-val');
         if (fontBaseVal) fontBaseVal.innerText = `${currentDb.fontSizeBase}px`;
 
@@ -3229,7 +3399,7 @@
             const btn = document.createElement('div');
             btn.id = 'ws-float-btn';
             btn.innerText = '🎯';
-            btn.title = '自選股狙擊戰情室 (v2.2.8)';
+            btn.title = '自選股狙擊戰情室 (v2.2.8.1)';
 
 
             const savedPos = GM_getValue(POS_KEY, { bottom: '30px', right: '30px' });
@@ -3313,8 +3483,14 @@
             panel.innerHTML = `
                 <div class="ws-panel-header">
                     <div class="ws-title-wrap">
-                        <div class="ws-title">🎯 自選股狙擊戰情室 <span style="font-size:12px; color:#38bdf8; font-weight:normal;">v2.2.8</span></div>
+                        <div class="ws-title">🎯 自選股狙擊戰情室 <span style="font-size:12px; color:#38bdf8; font-weight:normal;">v2.2.8.1</span></div>
                         <div class="ws-last-update" id="ws-last-update-text">最後更新: -</div>
+                        <div id="ws-title-quick-select">
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-today ws-title-quick-btn" data-condition="TODAY" title="快速勾選今日除息標的">⚡ 選今日</button>
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-near ws-title-quick-btn" data-condition="NEAR" title="快速勾選 5 天內近除息標的 (含今日)">🔺 選近除息</button>
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-passed ws-title-quick-btn" data-condition="PASSED" title="快速勾選已除息標的 (含今日)">⭕ 選已除息</button>
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-buy ws-title-quick-btn" data-condition="BUY" title="快速勾選現價 <= 目標價之可入手標的">🟢 選可入手</button>
+                        </div>
                     </div>
                     <div class="ws-controls">
                         <div class="ws-view-switch-group">
@@ -3354,11 +3530,13 @@
                         <button class="ws-btn ws-btn-mini" id="ws-batch-select-all">全選</button>
                         <button class="ws-btn ws-btn-mini" id="ws-batch-select-none">全不選</button>
                         <button class="ws-btn ws-btn-mini" id="ws-batch-select-invert">反選</button>
-                        <span class="ws-batch-divider">|</span>
-                        <button class="ws-btn ws-btn-mini ws-btn-filter-today" id="ws-batch-select-today" title="快速勾選今日除息標的">⚡ 選今日</button>
-                        <button class="ws-btn ws-btn-mini ws-btn-filter-near" id="ws-batch-select-near-ex" title="快速勾選 5 天內近除息標的 (含今日)">🔺 選近除息</button>
-                        <button class="ws-btn ws-btn-mini ws-btn-filter-passed" id="ws-batch-select-passed-ex" title="快速勾選已除息標的 (含今日)">⭕ 選已除息</button>
-                        <button class="ws-btn ws-btn-mini ws-btn-filter-buy" id="ws-batch-select-buy" title="快速勾選現價 <= 目標價之可入手標的">🟢 選可入手</button>
+                        <div id="ws-batch-quick-select-group" class="ws-hidden">
+                            <span class="ws-batch-divider">|</span>
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-today" id="ws-batch-select-today" title="快速勾選今日除息標的">⚡ 選今日</button>
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-near" id="ws-batch-select-near-ex" title="快速勾選 5 天內近除息標的 (含今日)">🔺 選近除息</button>
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-passed" id="ws-batch-select-passed-ex" title="快速勾選已除息標的 (含今日)">⭕ 選已除息</button>
+                            <button class="ws-btn ws-btn-mini ws-btn-filter-buy" id="ws-batch-select-buy" title="快速勾選現價 <= 目標價之可入手標的">🟢 選可入手</button>
+                        </div>
                         <span class="ws-batch-divider">|</span>
                         <select class="ws-select ws-select-mini" id="ws-batch-group-select"></select>
                         <button class="ws-btn ws-btn-mini" id="ws-batch-apply-group">套用分組</button>
@@ -3616,6 +3794,10 @@
                                     <input type="checkbox" id="ws-auto-open-note-check">
                                 </div>
                                 <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
+                                    <span style="color:#cbd5e1;">於標題列常駐顯示條件快選按鈕</span>
+                                    <input type="checkbox" id="ws-show-title-quick-select-check">
+                                </div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; margin-top:8px;">
                                     <span style="color:#cbd5e1;">每日開啟自選頁面時自動同步報價</span>
                                     <input type="checkbox" id="ws-auto-sync-check">
                                 </div>
@@ -3693,6 +3875,9 @@
             document.body.appendChild(panel);
 
 
+            applyTitleQuickSelectVisibility(db.showTitleQuickSelect !== false);
+
+
             if (!document.getElementById('ws-note-hover-preview')) {
                 const previewBubble = document.createElement('div');
                 previewBubble.id = 'ws-note-hover-preview';
@@ -3712,6 +3897,15 @@
             document.getElementById('ws-close-btn')?.addEventListener('click', toggleDashboard);
             document.getElementById('ws-fetch-btn')?.addEventListener('click', runAllBackgroundQuoteUpdate);
             document.getElementById('ws-diff-sync-btn')?.addEventListener('click', triggerDiffSyncWizard);
+
+
+            // 標題列常駐條件快選事件委派
+            document.getElementById('ws-title-quick-select')?.addEventListener('click', (e) => {
+                const btn = e.target.closest('.ws-title-quick-btn');
+                if (!btn) return;
+                const condition = btn.getAttribute('data-condition');
+                if (condition) handleBatchSelectByCondition(condition);
+            });
 
 
             // 搜尋框即時過濾綁定
@@ -4070,6 +4264,7 @@
                 const defaultViewSelect = document.getElementById('ws-default-view-select');
                 const hotkeyInput = document.getElementById('ws-hotkey-input');
                 const autoOpenCheck = document.getElementById('ws-auto-open-note-check');
+                const showTitleQuickSelectCheck = document.getElementById('ws-show-title-quick-select-check');
 
 
                 settingsBtn?.addEventListener('click', () => {
@@ -4150,6 +4345,15 @@
                     currentDb.autoOpenNoteOnSingleAdd = e.target.checked;
                     saveDB(currentDb);
                     wsShowToast(`單檔新增自動開筆記已${e.target.checked ? '開啟' : '關閉'}`);
+                });
+
+
+                showTitleQuickSelectCheck?.addEventListener('change', (e) => {
+                    const currentDb = getDB();
+                    currentDb.showTitleQuickSelect = !!e.target.checked;
+                    saveDB(currentDb);
+                    applyTitleQuickSelectVisibility(currentDb.showTitleQuickSelect);
+                    wsShowToast(`標題列條件快選已${currentDb.showTitleQuickSelect ? '開啟（批量列快選同步隱藏）' : '關閉（恢復顯示於批量工具列）'}`);
                 });
 
 
@@ -4532,6 +4736,7 @@
 
             const db = getDB();
             currentViewMode = viewState.viewMode || db.defaultViewMode || 'target';
+            applyTitleQuickSelectVisibility(db.showTitleQuickSelect !== false);
 
 
             renderDashboardTable();
@@ -5448,9 +5653,6 @@
 
 
         const rows = document.querySelectorAll('#ws-table-body tr[data-code]');
-        if (rows.length === 0) return;
-
-
         let matchedCount = 0;
 
 
@@ -5554,8 +5756,15 @@
         if (codes.length === 0) return;
 
 
+        const rowMap = new Map();
+        document.querySelectorAll('#ws-table-body tr[data-code]').forEach(tr => {
+            const c = tr.getAttribute('data-code');
+            if (c) rowMap.set(c, tr);
+        });
+
+
         const db = getDB();
-        let shiftedDetails = [];
+        const shiftedDetails = [];
 
 
         codes.forEach(code => {
@@ -5567,7 +5776,7 @@
                 shiftedDetails.push(`${code} (${oldTarget}➔${stock.targetPre})`);
 
 
-                const tr = findTableRowByCode(code);
+                const tr = rowMap.get(code);
                 if (tr) {
                     const preInput = tr.querySelector('.ws-input-target-pre');
                     const postInput = tr.querySelector('.ws-input-target-post');
@@ -5597,6 +5806,13 @@
         if (!confirm(`確定要清空選取的 ${codes.length} 檔標的之目標價嗎？`)) return;
 
 
+        const rowMap = new Map();
+        document.querySelectorAll('#ws-table-body tr[data-code]').forEach(tr => {
+            const c = tr.getAttribute('data-code');
+            if (c) rowMap.set(c, tr);
+        });
+
+
         const db = getDB();
         codes.forEach(code => {
             if (db.stocks[code]) {
@@ -5604,7 +5820,7 @@
                 db.stocks[code].targetPost = 0;
 
 
-                const tr = findTableRowByCode(code);
+                const tr = rowMap.get(code);
                 if (tr) {
                     const preInput = tr.querySelector('.ws-input-target-pre');
                     const postInput = tr.querySelector('.ws-input-target-post');
@@ -5627,11 +5843,18 @@
         if (!confirm(`確定要清空選取的 ${codes.length} 檔標的之策略筆記嗎？`)) return;
 
 
+        const rowMap = new Map();
+        document.querySelectorAll('#ws-table-body tr[data-code]').forEach(tr => {
+            const c = tr.getAttribute('data-code');
+            if (c) rowMap.set(c, tr);
+        });
+
+
         const db = getDB();
         codes.forEach(code => {
             if (db.stocks[code]) {
                 db.stocks[code].note = '';
-                const tr = findTableRowByCode(code);
+                const tr = rowMap.get(code);
                 if (tr) {
                     const noteInput = tr.querySelector('.ws-note-input');
                     if (noteInput) {
@@ -5811,11 +6034,16 @@
     function bootstrap() {
         try {
             if (window.localStorage && window.localStorage.getItem('ws_emergency_reset_v200') === '1') {
+                const prevDb = GM_getValue(DB_KEY, null);
+                if (prevDb && typeof prevDb === 'object' && !Array.isArray(prevDb)) {
+                    GM_setValue(DB_BACKUP_KEY, prevDb);
+                }
                 GM_setValue(DB_KEY, JSON.parse(JSON.stringify(DEFAULT_DB)));
                 GM_setValue(EX_CACHE_KEY, {});
                 GM_setValue(VIEW_STATE_KEY, { group: 'ALL', status: 'ALL', viewMode: null });
+                GM_setValue(WS_UPDATE_LOCK_KEY, null);
                 window.localStorage.removeItem('ws_emergency_reset_v200');
-                wsShowToast('🔄 已偵測並完成跨環境緊急資料庫重置！');
+                wsShowToast('🔄 已備份舊資料並完成跨環境緊急資料庫重置！');
             }
         } catch (e) {}
 

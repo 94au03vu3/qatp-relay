@@ -88,277 +88,220 @@
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
 > 🔒 **QP-07🚀 / QP-14🚀 表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`2.2.8` ｜ **2. 目標語系**：`JavaScript (Tampermonkey Userscript / Track 1)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> **1. 目標版本號**：`2.2.8.1` ｜ **2. 目標語系**：`繁體中文 (zh-TW)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單 (第 1~11 項)` ｜ **4. Profile**：`Profile-WebScript`
 
 > 🔒 **QP-02🚀 QATP 預判標籤總則與安全港閉環（引用前綴 v1.9.5-final【邊界 3】）**：  
-> ① QA 判定 `[FAIL]`（阻斷簽核）之允許集合，嚴格限縮於三類：P0 資料/架構嚴重缺陷、P1 功能/規格安全缺陷、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）。  
-> ② **🛡️ 嚴格落實非失真安全港**：輔助性讓步延遲（如 `sleep(150)` / `sleep(400)`）未列入定時器主矩陣者（惟代碼本體欠缺必要讓步導致死循環者除外）、反向驗證指標標記 `[N/A]` 且附合理無涉自述者（非不可豁免門禁最後依據者）、或非實質參數命名微瑕，一律列為 P3 工單衛生觀察項，嚴禁判定為 `[FAIL]`。
+> ① PM 於本 QATP 預判 `[FAIL]`（阻斷簽核）之允許集合，**嚴格限縮於前綴邊界 3 之三類：P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告/未遞增）**。  
+> ② **🛡️ 嚴格落實非失真安全港**：  
+>    - 輔助性讓步延遲（如網頁導航、爬蟲 Chunk 間隔、鎖競爭 `50ms` 複驗之 `sleep`）未列入主矩陣者（**惟代碼本體根本欠缺必要讓步導致死循環/CPU 飆高者，不適用安全港，恒屬 P0 工安阻斷**）；  
+>    - 反向驗證清單中標記 `[N/A]` 且附帶合理豁免/無涉自述者（**惟該指標若為 Zero-Meltdown、救援入口存活、資料完整性等不可豁免門禁之最後驗證依據，不得入港，應列 🟡 提請補證**）；  
+>    - 參數名稱非實質縮寫（`colorId` vs `colorInputId`）或排版微瑕；  
+>    👉 以上項目**嚴禁預判為 `[FAIL]`**，一律列為 P3 工單衛生觀察項。  
+> ③ **歧義從屬**：本條為前綴引用對齊，文義歧義時一律以前綴原文為準。
 
 ---
 
 ### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-QA 必須在展開測試案例表格前，獨立完成以下五大底層排查，並將發現記錄於報告【3.3.1】：
-* **0.1 【外部端點與路徑/字元轉義漏洞排查】**：核查 `fetchSingleStockQuote`、`fetchDividendDetails` 是否對 `code` 保持 CMoney 原樣端點；核查 `exportDashboardCSV` 内 `sanitizeCsvCell` 是否針對全文字欄位防禦公式注入。
-* **0.2 【字串與正則邊界吞噬排查】**：逐一審計 `parseSafeMarkdown`（特別是 `formatTableCell` 數學 `$` 剝離正則與 `parseSafeMarkdown` 全文換行保留）與 `parseAhkHotkey` 是否存在無界限 `.*` + `s` 旗標、空交替分支或換行吞噬風險。
-* **0.3 【系統資源競爭、死鎖、非同步快照覆蓋排查】**：審計 `runAllBackgroundQuoteUpdate` 之 `ws_update_lock` 逾時自癒、跨 `await` 後是否仍持有舊 `db` 或舊 `exCache` 快照、以及 `initUI` 在 SPA 重建下是否會造成全域監聽器重複掛載。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查前 10 行元數據、Sleipnir 4.x 相容紅線（嚴禁 `structuredClone`、`AbortSignal.timeout`）、以及設定沙盒異常時主看板與選單入口是否仍能正常啟動。（註：JS 正則字面量 `\n`、`\` 屬合法轉義序列，須附具體執行期推演證據方得提出語法質疑）。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：查核本腳本之 GM 儲存架構下，DevTools Console 預設 `top` 上下文與 Tampermonkey 擴充套件沙盒上下文之執行邊界差異，確認跨環境救援路徑具備可操作性。
+QA 必須在展開 TC 表格前，獨立完成以下五大底層排查。凡發現風險，附 4 要素記錄於【3.3.1】：
+* **0.1 【外部請求、輸入過濾與 CSV 輸出轉義排查】**：核查 `fetchWithRetry`、`applyDiffMerge`、`applyDiffOverwrite`、`handleConfirmImportWizard`、`exportDashboardCSV` 與 `parseSafeMarkdown` 是否存在 URL 拼接污染、未轉義 HTML 注入或 CSV 公式字元外洩。
+* **0.2 【字串與正則邊界吞噬排查】**：核查全庫所有正則字面量（特別是 `parseSafeMarkdown` 與 `sanitizeConfig` 內使用之 Pattern）是否誤用無邊界 `\s*`、`dotAll` (`s`) 旗標配合 `.*?` 或空交替分支導致跨行吞噬。
+* **0.3 【非同步競態、逾時看門狗與資源清理排查】**：核查 `fetchWithRetry` 內 `AbortController`、定時器 `clearTimeout`、`Promise.race` 與 `textPromise.catch(() => {})` 是否完整閉環；核查 `runAllBackgroundQuoteUpdate` 跨分頁鎖取得、續命與 `finally` 釋放是否無狀態洩漏；核查 `URL.revokeObjectURL` 與微氣泡定時移除。
+* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：從清單外獨立複查載入前 50ms 頂層執行路徑、`// @version` 宣告、`try-catch` 隔離及 `GM_registerMenuCommand` 存活能力；遵守 QP-08🚀 舉證責任，JS 正則字面量 `\n` 屬合法轉義序列，嚴禁誤判。
+* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查 `bootstrap()` 讀取 `window.localStorage.getItem('ws_emergency_reset_v200')` 後先行備份 `DB_KEY` 至 `DB_BACKUP_KEY` 並寫入合法預設結構與清除 `WS_UPDATE_LOCK_KEY` 之跨 Context 機制，確認於 `top` Context 與 Tampermonkey 沙盒 Context 雙層皆具備可執行性，且 `getExCache()` / `loadViewState()` 對異常 `null` 不崩潰。
 
 ---
 
 ### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
 
-1. **`UPCOMING` 未除息嚴格過濾邊界**：未取得除息日（`exDate === ''`）或當日（`diffDays === 0`）與已除息（`diffDays < 0`）標的均不屬於 `UPCOMING`，防止買進訊號誤判。（不可豁免鐵律自查：無衝突）
-2. **CMoney 路由參數原樣透傳**：僅允許請求 `https://www.cmoney.tw/forum/stock/${code}` 與 `?s=dividend`，嚴禁私自拼接前綴。（不可豁免鐵律自查：無衝突）
-3. **輸入框焦點屏蔽熱鍵與不支援 Win 鍵**：焦點位於 `INPUT` / `TEXTAREA` / `SELECT` / `isContentEditable` 時屏蔽全域熱鍵；不支援 `#` (Win 鍵) 並於輸入當下即時剔除提示。（不可豁免鐵律自查：無衝突）
-4. **純記憶體視覺排序不持久化**：表頭單欄排序為暫態看盤視角，切換分組或重整即還原群組順序；搜尋或視覺排序啟用期間凍結自訂群組順序調整按鈕。（不可豁免鐵律自查：無衝突）
-5. **目標價未失焦暫不落盤**：於 `.ws-input-target-pre` / `.ws-input-target-post` 打字過程中僅即時刷新買進警示徽章，必須於離開格子或按 Enter 觸發 `change` 事件後才寫入儲存，刻意壓低跨分頁寫盤碰撞機率。（不可豁免鐵律自查：無衝突）
-6. **不實作非核心過度防禦**：刻意不實作針對使用者手動竄改壞損 JSON、無痕模式儲存配額溢位或第三方腳本惡意投毒之過度防禦。（不可豁免鐵律自查：無衝突）
-7. **合法對稱面（非目標語系排除）**：本專案為 `Profile-WebScript`（Track 1 JS Userscript），所有屬於 Track 2（Python / PyInstaller / `utf-8-sig` CLI）及 Track 3（AHK / Win32 API / `SetKeyDelay` / H 類熱鍵）之檢查項目於本專案均屬預期性排除（By-Design）。（不可豁免鐵律自查：無衝突）
+> 🛑 **QP-04🚀 不可豁免鐵律與合法對稱面（對齊前綴【邊界 1】）**：  
+> ① 載入崩潰（Zero-Meltdown 違規）於任何環境恒不得列為 By-Design 豁免，救援入口存活為無條件底線。  
+> ② 目標情境之資料實質損壞（靜默丟失、輸出污染）恒為 P0 缺陷。  
+> ③ **合法對稱面**：非目標語系或未命中篩選條件（如無效代碼 `/^[A-Z0-9]+$/` 過濾、非目標股利表格列或 `UPCOMING` 排除當日/已除息標的）之預期性過濾空結果，經本清單載明者屬預期行為；非目標環境下之技術差異一律視為 By-Design。兩面並陳，禁止單面引用。  
+> ④ 以下每一條目均經「不可豁免鐵律自查：無衝突」。
+
+1. **UPCOMING 未除息嚴格過濾邊界**：`stock.exDate === ''` 或 `diffDays <= 0`（含今日除息與已除息）嚴格排除於 `UPCOMING` 篩選外。**不可豁免鐵律自查：無衝突**。
+2. **CMoney 端點原樣透傳禁令**：`https://www.cmoney.tw/forum/stock/${code}` 與 `?s=dividend` 嚴格原樣發起，禁止任何額外前綴拼接。**不可豁免鐵律自查：無衝突**。
+3. **輸入框焦點期間熱鍵屏蔽**：游標位於 `<input>`、`<textarea>`、`<select>` 或 `isContentEditable` 區域時屏蔽全域熱鍵。**不可豁免鐵律自查：無衝突**。
+4. **單欄排序不持久化**：表頭點擊排序僅存於記憶體快照，切換分組或重載恢復原序。**不可豁免鐵律自查：無衝突**。
+5. **Win 鍵 (`#`) 攔截**：熱鍵輸入框即時剔除 `#` 並顯示提示。**不可豁免鐵律自查：無衝突**。
+6. **Markdown 表格無跨行跨列合併**：不支援 `colspan` / `rowspan`。**不可豁免鐵律自查：無衝突**。
+7. **搜尋或視覺排序期間凍結順序調整**：禁用順序調整按鈕並於事件層雙重攔截。**不可豁免鐵律自查：無衝突**。
+8. **批量反選 DOM 作用域限制**：僅針對可視列 `#ws-table-body tr[data-code]` 取反。**不可豁免鐵律自查：無衝突**。
+9. **不實作非核心過度防禦**：不針對人工破壞之非合法 JSON 結構進行極限語法修復。**不可豁免鐵律自查：無衝突**。
+10. **目標價未失焦暫不落盤**：`input` 僅更新當列燈號，`change` 始寫盤。**不可豁免鐵律自查：無衝突**。
+11. **緊急重置備份鍵獨立排除於全庫備份外**：`ws_sniper_database_backup_v200` 僅供救援瞬間本地留存重置前快照，不納入全庫 JSON 匯出結構。**不可豁免鐵律自查：無衝突**。
 
 ---
 
 ### 2. 四大維度測試案例清單 (Test Cases)
 
-#### 🌟 維度一：新功能與修訂驗收 (TC-NEW-xx)
+🛑 **QP-01🚀 代碼位置語意錨點強制禁令**：所有 TC 之代碼位置定位一律使用語意錨點，嚴禁出現硬行號。
 
-* **TC-NEW-01：全庫報價更新逐檔讀改寫與跨分頁互斥鎖**
-  * **測試情境**：驗證多瀏覽器/多分頁並行時不互蓋手動變更，且不重複搶寫。
-  * **操作步驟**：① 檢查 `runAllBackgroundQuoteUpdate` 邏輯：模擬分頁 A 執行報價輪巡與 `chunk=3` 股利同步期間，分頁 B 修改某檔標的 `targetPre` 與 `note` 並觸發存檔；② 同時模擬分頁 B 於鎖定 TTL (`60000ms`) 內再次點擊「🔄 全庫報價更新」；③ 模擬分頁 A 發生例外中斷，驗證 `finally` 釋放機制。
-  * **預期結果**：① 分頁 A 在每次 `await` 後當下重新執行 `getDB()` 僅覆寫該檔行情／股利欄位，分頁 B 的目標價與筆記 100% 保留不被回退；② 分頁 B 觸發時因 `existingLock.tabId !== CURRENT_TAB_ID` 被攔截並顯示警示 Toast；③ `finally` 僅在 `currentLock.tabId === CURRENT_TAB_ID` 時清空鎖。
-  * **AST 語意錨點**：`runAllBackgroundQuoteUpdate 內 緊鄰 WS_UPDATE_LOCK_KEY 與 const latestDb = getDB() 處`。
+#### 🌟 維度一：新功能驗收 (TC-NEW-xx)
 
-* **TC-NEW-02：報價 DOM 失配防歸零與名稱保護**
-  * **測試情境**：CMoney 個股頁回傳異常頁面或改版導致缺少 `.stockData__price`。
-  * **操作步驟**：① 於 `fetchSingleStockQuote` 模擬回應 HTML 不含 `.stockData__price` 節點，或價位解析為 `0`；② 模擬既有標的 `name` 為 `'台積電'`、`price` 為 `1000`，執行報價更新與新增標的背景補爬流程。
-  * **預期結果**：① `fetchSingleStockQuote` 直接回傳 `null`；② 呼叫端檢查 `quote && quote.price > 0` 為假，既有 `price` 維持 `1000` 不歸零，既有 `name` 維持 `'台積電'` 不被代碼覆蓋。
-  * **AST 語意錨點**：`fetchSingleStockQuote 內 緊鄰 if (!priceEl) return null 與 if (!(price > 0)) return null 處`。
+* **TC-NEW-01：標題列條件快選常駐與事件委派連動展開**
+  * **測試情境**：驗證 0 檔勾選狀態下，使用者可直接從主面板標題列觸發四種條件快選。
+  * **操作步驟**：1. 開啟戰情室主面板，確認目前勾選數為 `0` 且 `#ws-batch-bar` 帶有 `.ws-hidden`。2. 檢視 `.ws-panel-header` 內 `.ws-title-wrap` 是否存在 `#ws-title-quick-select` 及 4 顆 `.ws-title-quick-btn`（`data-condition` 分別為 `TODAY`、`NEAR`、`PASSED`、`BUY`），且 ID 不與 `#ws-batch-select-*` 重複。3. 分別點擊有命中標的及無命中標的之條件快選按鈕。
+  * **預期結果**：命中數量 `> 0` 時，對應可視列 Checkbox 被勾選且 `#ws-batch-bar` 自動移除 `.ws-hidden` 展開工具列；命中為 `0` 時，所有可視列取消勾選、`#ws-batch-bar` 保持隱藏並顯示 `⚠️ 當前視角無符合【...】的標的` 提示。
+  * **AST 語意錨點推演**：`initUI` 內 緊鄰 `id="ws-title-quick-select"` HTML 模板與 `document.getElementById('ws-title-quick-select')?.addEventListener('click'` 委派呼叫 `handleBatchSelectByCondition(condition)`；`handleBatchSelectByCondition` 內遍歷 `#ws-table-body tr[data-code]` 並調用 `updateBatchBarState()`。
 
-* **TC-NEW-03：股利解析防負快取毒化、併發快取保護與誠實提示**
-  * **測試情境**：股利頁面 HTTP 500、無表格列，以及正常執行 `chunkSize = 3` 並發爬取。
-  * **操作步驟**：① 模擬 `fetchDividendDetails` 遇 `!res.ok`、`!firstRow` 或 `cells.length < 3`；② 模擬 `chunkSize = 3` 同時解析 3 檔有效股利；③ 模擬全庫更新全數失敗 (`updatedCount === 0`) 與部分失敗 (`failedCount > 0`)。
-  * **預期結果**：① 失敗或 DOM 失配時不呼叫 `saveExCache`，回傳既有 `cache[code] || null`，資料庫既有 `exDate`/`dividendCash`/`dividendStock` 完整保留；② 每檔解析成功後當下重新執行 `getExCache()` 再寫入單檔 Key，3 檔快取 100% 保留不互蓋；③ `updatedCount === 0` 時不覆寫 `lastUpdateDate` 並彈出紅色錯誤 Toast，部分失敗時彈出警示統計 Toast。
-  * **AST 語意錨點**：`fetchDividendDetails 內 緊鄰 if (!firstRow) return cache[code] || null 與 const latestCache = getExCache() 處`；`runAllBackgroundQuoteUpdate 內 緊鄰 if (updatedCount === 0) 處`。
+* **TC-NEW-02：標題列與批量列智慧互斥顯隱與單一分隔線防衛**
+  * **測試情境**：驗證 `showTitleQuickSelect` 開關切換時，標題列快選與批量列快選群組互斥顯隱，且批量列無多餘 `| |` 雙分隔線。
+  * **操作步驟**：1. `showTitleQuickSelect = true` 狀態下勾選 1 檔標的展開 `#ws-batch-bar`，檢查 `#ws-title-quick-select` 與 `#ws-batch-quick-select-group` 顯隱與分隔線數量。2. 切換為 `false` 後再次檢視。
+  * **預期結果**：`true` 時 `#ws-title-quick-select` 顯示、`#ws-batch-quick-select-group`（含左側第一個 `.ws-batch-divider`）具 `.ws-hidden`，`反選` 與 `套用分組` 下拉之間僅保留唯一一條 `|`；`false` 時 `#ws-title-quick-select` 隱藏、`#ws-batch-quick-select-group` 顯示並完整呈現 4 顆按鈕與前後各一條 `|`。
+  * **AST 語意錨點推演**：`applyTitleQuickSelectVisibility` 函式內對 `ws-title-quick-select` 與 `ws-batch-quick-select-group` 反向切換 `.ws-hidden`；`initUI` 內 緊鄰 `id="ws-batch-quick-select-group"` DOM 結構包裹第一條 `.ws-batch-divider` 與 4 顆 `#ws-batch-select-*` 按鈕。
 
-* **TC-NEW-04：`.ws-hidden` 通用隱藏規則補齊與刪除雙保險**
-  * **測試情境**：0 勾選狀態與非編輯模式下相關元件之隱藏與權限防護。
-  * **操作步驟**：① 檢查注入 CSS 之隱藏規則；② 於 0 勾選狀態檢視 `#ws-batch-bar`；③ 於非編輯模式檢視 `#ws-batch-delete-btn` 並直接嘗試呼叫 `handleBatchDelete()`；④ 開啟匯入精靈步驟 1 檢視 `#ws-import-wizard-step2`。
-  * **預期結果**：① `.ws-hidden` 具備全域 `display: none !important;`；② `#ws-batch-bar`、`#ws-batch-delete-btn`、`#ws-import-wizard-step2` 均完全不可見；③ 非編輯模式下 `handleBatchDelete()` 首行 `if (!isEditMode) return;` 立即中止。
-  * **AST 語意錨點**：`GM_addStyle 內 緊鄰 .ws-hidden 處` 與 `handleBatchDelete 內 緊鄰 if (!isEditMode) return 處`。
+* **TC-NEW-03：設定 Tab 2 開關即時同步與全庫 JSON 備份持久化**
+  * **測試情境**：驗證設定面板 Tab 2 之開關控制項免重整即時生效與跨匯入/重載持久化。
+  * **操作步驟**：1. 開啟 `⚙️ 設定` ➔ `⚙️ 系統與同步`（`#ws-sec-sync`），核對 `#ws-show-title-quick-select-check` 狀態。2. 取消勾選並觀察主面板標題列與批量列即時變化。3. 匯出全庫 JSON 確認包含 `"showTitleQuickSelect": false`，重置或修改為 `true` 後再匯入該 JSON 備份。
+  * **預期結果**：切換核取方塊免重整頁面即時同步標題列與批量列顯隱並觸發 Toast 提示；`syncSettingsUIWithDB()` 正確反映設定值；`importFullDatabaseJSON()` 還原後自動調用 `applyTitleQuickSelectVisibility()` 同步畫面。
+  * **AST 語意錨點推演**：`syncSettingsUIWithDB` 內 緊鄰 `ws-show-title-quick-select-check` 處；`initUI` 設定沙盒內 緊鄰 `showTitleQuickSelectCheck?.addEventListener('change'` 處；`importFullDatabaseJSON` 內 緊鄰 `applyTitleQuickSelectVisibility(updatedDb.showTitleQuickSelect !== false)` 處。
 
-* **TC-NEW-05：Sleipnir 4.x 表頭 16px 天幕遮罩與除息狀態防折行**
-  * **測試情境**：大量資料列向上滾動及窄欄顯示 `⭕ 已除息`、`⚡ 今日除息`。
-  * **操作步驟**：① 檢視 `.ws-table th::before` CSS 偽元素宣告；② 檢視 `.ws-cell-exstatus` 樣式與 `renderDashboardTable` 中「除息狀態」表頭寬度。
-  * **預期結果**：① `.ws-table th::before` 具備 `top: -16px`、`height: 16px`、`background: #1e293b !important`、`z-index: 25 !important`、`pointer-events: none`；② `.ws-cell-exstatus` 設定 `white-space: nowrap;`，表頭欄寬調整為 `90px`，狀態標籤單行呈現不折行。
-  * **AST 語意錨點**：`GM_addStyle 內 緊鄰 .ws-table th::before 與 .ws-cell-exstatus 處`；`renderDashboardTable 內 緊鄰 width: 90px; text-align: center;">除息狀態 處`。
+* **TC-NEW-04：三檔字級、流式換行排版與動態樣式級聯防呆 (Track 1 CSS Specificity Guard)**
+  * **測試情境**：驗證在最小/預設/最大三檔字級與不同 DPI 下流式換行正常，且動態設定不被 CSS `!important` 鎖死。
+  * **操作步驟**：1. 靜態檢查 `GM_addStyle` 中 `.ws-title-wrap`、`#ws-title-quick-select`、`#ws-batch-quick-select-group` 之 `display`、`flex-wrap` 與 `font-size` 規則。2. 依序將基準字級調整為 `11px`、`13px`、`20px`（以及調整筆記字級與殖利率色票），觀察畫面即時變化。
+  * **預期結果**：三檔字級下標題列與快選按鈕皆順暢換行，無文字截斷、重疊或不可見；未使用 `display: contents`；字級與色票變更免重整即時覆寫生效，未遭全域樣式 `!important` 壓制。
+  * **AST 語意錨點推演**：`GM_addStyle` 內 緊鄰 `.ws-title-wrap`、`#ws-title-quick-select`、`#ws-batch-quick-select-group` 處均宣告 `flex-wrap: wrap;` 且無寫死像素寬高與字級 `!important`；`applyFontSizes` 與 `applyYieldTheme` 寫入 `:root` CSS 變數。
 
-* **TC-NEW-06：Sleipnir 4.x `<select>` 切換自訂分組寫入相容性**
-  * **測試情境**：於老舊核心瀏覽器中僅觸發 `change`（不觸發 `input`）切換個股自訂分組。
-  * **操作步驟**：對主表 `.ws-input-custom-group` 僅派發 `change` 事件切換為另一自訂分組，檢視儲存與重繪結果。
-  * **預期結果**：`change` 監聽器於 `renderDashboardTable()` 執行前完成舊群組摘除、新群組寫入、`saveDB(db)` 與 `updateRowSignalBadge()`，畫面與 DB 同步持久化不回彈。
-  * **AST 語意錨點**：`bindTableInputEvents 內 緊鄰 element.addEventListener('change' 與 e.target.classList.contains('ws-input-custom-group') 處`。
+* **TC-NEW-05：`loadViewState()` 非法 `viewMode` 列舉驗證與自動回退**
+  * **測試情境**：驗證 `VIEW_STATE_KEY` 內的 `viewMode` 遭到外部或舊版髒值污染時，能正確清洗回退。
+  * **操作步驟**：模擬 `GM_getValue(VIEW_STATE_KEY)` 回傳 `{ group: 'ALL', status: 'ALL', viewMode: 'invalid_mode' }`，呼叫 `loadViewState()` 並檢查回傳值與持久化結果。
+  * **預期結果**：`state.viewMode` 被重設為 `null` 並透過 `saveViewState` 寫回修正；隨後於 `initUI()` / `toggleDashboard()` 中由 `db.defaultViewMode` 正確接管視角；若原為合法 `'target'`、`'yield'` 或 `null` 則原樣保留且不額外觸發寫盤。
+  * **AST 語意錨點推演**：`loadViewState` 內 緊鄰 `if (state.viewMode !== 'target' && state.viewMode !== 'yield')` 處。
 
-* **TC-NEW-07：Tab 3 自訂群組 `✏️` 更名與 4 點資料流閉環**
-  * **測試情境**：於設定面板 Tab 3 執行群組更名（包含取消、空白、同原名、重名衝突與合法更名）。
-  * **操作步驟**：① 檢查 `.ws-btn-rename-group` 渲染位置與事件綁定；② 依序輸入 `null`、純空白、同原名、已存在群組名、合法新名稱（且當下主畫面正過濾於該群組 `custom_舊名`）。
-  * **預期結果**：① 取消／同原名無異動；空白／重名觸發原位與全域錯誤提示並中止；② 合法更名完成 4 點閉環：`customGroups` 原地替換維持順序、`customGroupStocks` 搬移並 `delete` 舊鍵、所有 `stocks[code].customGroup` 更新、同步改寫 `currentGroupFilter` 並 `saveViewState()`，最後重繪並發送成功回饋。
-  * **AST 語意錨點**：`renderCustomGroupsSortList 內 緊鄰 .ws-btn-rename-group 處`。
+* **TC-NEW-06：`bootstrap()` 緊急重置舊庫備份與互斥鎖清理**
+  * **測試情境**：驗證透過 `localStorage` 緊急重置旗標復原時，會保留最後合法快照備份並解除殘留更新鎖。
+  * **操作步驟**：模擬 `DB_KEY` 存有既有標的資料、`WS_UPDATE_LOCK_KEY` 存有殘留鎖物件、`localStorage` 設 `ws_emergency_reset_v200 = '1'`，執行 `bootstrap()`。
+  * **預期結果**：先行將原 `DB_KEY` 物件寫入 `DB_BACKUP_KEY` (`ws_sniper_database_backup_v200`)；重置 `DB_KEY` 為 `DEFAULT_DB` 深拷貝、`EX_CACHE_KEY` 為 `{}`、`VIEW_STATE_KEY` 為預設結構、`WS_UPDATE_LOCK_KEY` 為 `null`；移除 `localStorage` 旗標並提示備份與重置完成。
+  * **AST 語意錨點推演**：`bootstrap` 內 緊鄰 `GM_setValue(DB_BACKUP_KEY, prevDb)` 與 `GM_setValue(WS_UPDATE_LOCK_KEY, null)` 處。
 
-* **TC-NEW-08：筆記「預覽模式」未保存防呆 5 處出口統一**
-  * **測試情境**：開啟既有筆記（預設預覽模式）➔ 切編輯修改內容 ➔ 切回預覽模式後嘗試退出。
-  * **操作步驟**：分別檢查並推演 `closeNoteZoom`、`document` 外部點擊、點擊遮罩／右上角關閉執行 `toggleDashboard`、按下 `ESC`（`handleGlobalKeyDown`）、以及透過 `openNoteZoomModal` 切換另一檔標的。對比「點開舊筆記未修改即關閉」與「修改後切回預覽再關閉」兩種分支。
-  * **預期結果**：5 處出口均已移除 `isNotePreviewMode` 豁免條件：僅在 `textarea.value === originalNoteText` 時無提示平滑關閉；只要內容與開啟基準不同（即使處於預覽模式）一律觸發 `confirm()` 防呆確認。
-  * **AST 語意錨點**：`initUI 內 緊鄰 closeNoteZoom 與 window.__ws_global_bound`、`toggleDashboard 內 緊鄰 noteZoomTextarea.value !== originalNoteText`、`handleGlobalKeyDown 內 緊鄰 ws-note-zoom-modal`、`openNoteZoomModal 內 緊鄰 activeEditingNoteCode !== code 處`。
+* **TC-NEW-07：`runAllBackgroundQuoteUpdate()` 異常保護與 `tryRenewLock()` 分支文義對齊**
+  * **測試情境**：驗證鎖寫入階段發生異常時 `isScraping` 必能釋放，且續命衝突之兩則中止提示文義精確。
+  * **操作步驟**：1. 推演 `GM_setValue(WS_UPDATE_LOCK_KEY, ...)` 拋出異常或 50ms 複驗失敗路徑，檢查 `finally` 釋放行為。2. 分別模擬 `curLock.tabId !== CURRENT_TAB_ID` 且 `Date.now() - curLock.lockedAt < 60000` 與 `>= 60000` 兩種情境調用 `tryRenewLock()`。
+  * **預期結果**：`finally` 保證恢復 `isScraping = false` 與按鈕狀態；未逾時被接管提示 `'⚠️ 更新鎖已由其他分頁有效接管，本次更新已中止'`，已逾時且持有者異動提示 `'⚠️ 更新鎖持有者已異動且已逾時，本次更新已中止'`。
+  * **AST 語意錨點推演**：`runAllBackgroundQuoteUpdate` 內 緊鄰 `isScraping = true;` 後續包裹之 `try { GM_setValue(WS_UPDATE_LOCK_KEY` 與內部 `tryRenewLock` 兩處 `lockAbortReason` 賦值。
 
-* **TC-NEW-09：編輯／排序模式索引定位與視覺排序鎖定**
-  * **測試情境**：在點擊表頭進行視覺排序（升序/降序）的同時或前後進入編輯模式調整個股順序。
-  * **操作步驟**：① 點擊現價表頭啟用視覺排序後點擊「🛠️ 編輯/排序」；② 模擬於編輯模式中再次點擊表頭啟用視覺排序，檢視順序操作鈕狀態並嘗試觸發點擊事件；③ 驗證 `bindOrderActionEvents` 搬移標的索引方式。
-  * **預期結果**：① 進入 `isEditMode` 時自動清空 `currentSortColumn`／`currentSortOrder` 並 Toast 提示恢復自訂原始順序；② 若視覺排序啟用中，`renderDashboardTable` 停用四向順序按鈕且 `bindOrderActionEvents` 拒絕執行；③ 實際移動標的時以 `list.indexOf(code)` 定位（不採用 `tr[data-index]`），絕不誤移他檔標的。
-  * **AST 語意錨點**：`initUI 內 緊鄰 editBtn?.addEventListener`、`renderDashboardTable 內 緊鄰 isOrderDisabled = isSearchActive || isVisualSortActive`、`bindOrderActionEvents 內 緊鄰 list.indexOf(code) 處`。
+* **TC-NEW-08：`handleConfirmImportWizard()` 殘缺策略包空索引剔除**
+  * **測試情境**：驗證策略包內群組名單列有某股票代碼，但該策略包之 `stocks` 字典缺乏該代碼明細時之處理。
+  * **操作步驟**：輸入測試策略包 `{ _type: 'ws_custom_bundle_v1', customGroups: ['G1'], customGroupStocks: { 'G1': ['2330', '9999', 'BAD$'] }, stocks: { '2330': { code: '2330', name: '台積電' } } }`，執行精靈匯入確認。
+  * **預期結果**：僅 `'2330'` 寫入 `db.customGroupStocks['G1']` 與 `mergedStockCodes`；`'9999'`（缺明細）與 `'BAD$'`（格式不合法）皆不寫入，並計入 `skippedInvalidCount = 2` 觸發警告 Toast。
+  * **AST 語意錨點推演**：`handleConfirmImportWizard` 內 先建立 `normalizedIncomingStocks` 處與 `if (!/^[A-Z0-9]+$/.test(code) || !normalizedIncomingStocks[code])` 條件分支。
 
-* **TC-NEW-10：刪除群組後 `currentGroupFilter` / `VIEW_STATE_KEY` 過濾器自癒**
-  * **測試情境**：正檢視某自訂群組 `custom_A` 時，於 Tab 3 單筆或批量刪除 `A`；或啟動時 `VIEW_STATE_KEY` 殘留已不存在之分組。
-  * **操作步驟**：於 Tab 3 執行單筆刪除與批量刪除目前過濾中之群組，並模擬 `loadViewState()` 讀入失效 `custom_Ghost` / `cm_Ghost`。
-  * **預期結果**：`isValidGroupFilter` 檢核失敗時，`healCurrentGroupFilter` 與 `loadViewState` 立即將過濾器重設為 `'ALL'` 並呼叫 `saveViewState()`，主表恢復顯示全部分組而不出現幽靈空白列表。
-  * **AST 語意錨點**：`isValidGroupFilter`、`healCurrentGroupFilter`、`loadViewState` 與 `renderDashboardTable 開頭處`。
+* **TC-NEW-09：`fetchWithRetry()` 15 秒逾時看門狗涵蓋 Body 文字讀取階段**
+  * **測試情境**：驗證伺服器快速回傳 `200 OK` Header 後，若 Body stream 傳輸卡死超過 `15000ms` 時能否正確中止與重試。
+  * **操作步驟**：白箱推演 `fetchPromise` 回傳 `{ ok: true, status: 200, text: () => new Promise(() => {}) }` 掛起情境，並比對 `429` 與 `!res.ok` 分支計時器清理。
+  * **預期結果**：`res.status === 429` 與 `!res.ok` 皆於讀取 Body 前 `clearTimeout(timeoutId)`；`res.ok` 時保留同一 `timeoutId` 進行 `Promise.race([textPromise, timeoutPromise])`，逾時於 15s 觸發 `controller.abort()` 與 `WS_FETCH_TIMEOUT` 拒絕並進入指數退避重試，且 `textPromise.catch(() => {})` 防止未捕獲 Rejection；成功讀取則清除定時器並回傳 `{ ok: true, status, text }`。
+  * **AST 語意錨點推演**：`fetchWithRetry` 內 緊鄰 `const textPromise = res.text();` 與 `Promise.race([textPromise, timeoutPromise])` 處。
 
-* **TC-NEW-11：匯入精靈孤兒清理與覆蓋開關**
-  * **測試情境**：策略包匯入變更既有標的之 `customGroup`，以及切換「覆蓋本地已存在的筆記、目標價與除息日」核取方塊。
-  * **操作步驟**：① 檢視 `#ws-import-wizard-step2` 之 `#ws-import-overwrite-check` 預設勾選狀態與 `openImportWizard` 重設邏輯；② 模擬標的原屬 `'舊分組'` 匯入改為 `'新分組'`；③ 分別以勾選 (`true`) 與取消勾選 (`false`) 執行 `handleConfirmImportWizard`。
-  * **預期結果**：① 切換分組前自 `db.customGroupStocks['舊分組']` 移除該代碼，不遺留孤兒索引；② 勾選覆蓋時更新非空/正值欄位；取消勾選時僅在本地對應欄位為空或 `0` 時才補入，保留既有研究數據。
-  * **AST 語意錨點**：`handleConfirmImportWizard 內 緊鄰 ws-import-overwrite-check 與 oldGroup !== inc.customGroup 處`。
+* **TC-NEW-10：`exportDashboardCSV()` 殖利率欄位防公式注入與編碼格式驗證**
+  * **測試情境**：驗證導出之 CSV 報表對所有字串及殖利率百分比欄位之安全性與 Windows Excel 相容性。
+  * **操作步驟**：白箱檢查 `exportDashboardCSV` 中 `row` 陣列組裝、`sanitizeCsvCell` 定義、`csvContent` 組合與 Blob 類型。
+  * **預期結果**：`cashYield` 與 `totalYield` 明確經 `sanitizeCsvCell(cashYield)`、`sanitizeCsvCell(totalYield)` 包裝；`sanitizeCsvCell` 對開頭 `/^[=+\-@\t\r]/` 補前綴 `'` 並轉義雙引號；報表前綴 `\uFEFF` UTF-8 BOM 且以 `\r\n` (CRLF) 拼接行尾。
+  * **AST 語意錨點推演**：`exportDashboardCSV` 內 緊鄰 `sanitizeCsvCell(cashYield)` 與 `const csvContent = '\uFEFF' + csvRows.join('\r\n');` 處。
 
-* **TC-NEW-12：`DEFAULT_DB.defaultViewMode` 預設視角生效與深拷貝隔離**
-  * **測試情境**：清除 `VIEW_STATE_KEY` 後載入，以及初始化空資料庫時驗證 `DEFAULT_DB` 不被記憶體寫入污染。
-  * **操作步驟**：① 檢查 `loadViewState()` 無存檔時之回傳物件；② 檢查 `sanitizeConfig` 與 `getDB` 初始化空庫寫法；③ 修改 `DEFAULT_DB.defaultViewMode` 為 `'yield'` 模擬全新載入。
-  * **預期結果**：① `loadViewState()` 預設 `viewMode: null`，使 `initUI` 與 `toggleDashboard` 確實採用 `db.defaultViewMode`；② 初始化採用 `JSON.parse(JSON.stringify(DEFAULT_DB))` 深拷貝（無 `structuredClone`），修改後之資料庫物件與 `DEFAULT_DB` 參考隔離。
-  * **AST 語意錨點**：`loadViewState 內 緊鄰 viewMode: null`、`getDB` 與 `sanitizeConfig 內 緊鄰 JSON.parse(JSON.stringify(DEFAULT_DB)) 處`。
-
-* **TC-NEW-13：目標價離開格子寫盤與即時燈號預覽分離**
-  * **測試情境**：使用者於 `.ws-input-target-pre` / `.ws-input-target-post` 連續輸入數字過程中與焦點離開後之行為。
-  * **操作步驟**：① 派發 `input` 事件改變輸入值；② 派發 `change` 事件（模擬失焦或 Enter）。
-  * **預期結果**：① `input` 事件僅構造暫態 `tempStock` 刷新當列 `updateRowSignalBadge`，不執行 `saveDB`；② `change` 事件重讀 `getDB()` 更新目標價、執行 `saveDB(db)` 並刷新徽章。
-  * **AST 語意錨點**：`bindTableInputEvents 內 緊鄰 Object.assign({}, db.stocks[code] 與 e.target.classList.contains('ws-input-target-pre') 處`。
-
-* **TC-NEW-14：AHK 熱鍵格式收緊、風險提醒不硬鎖與模組級快取**
-  * **測試情境**：設定合法單鍵/功能鍵（`F2`、`!w`）、高風險鍵（`F5`、`^w`）及非法文字（`ctrl+w`），並測試可編輯區域焦點屏蔽與快取命中。
-  * **操作步驟**：① 傳入 `'ctrl+w'`、`'F2'`、`'F5'`、`'^w'`、`'!w'` 至 `parseAhkHotkey` 與 `#ws-hotkey-input` `change` 處理器；② 於 `contentEditable` 元素聚焦時觸發熱鍵；③ 匯入全庫備份 JSON 後檢查快取更新。
-  * **預期結果**：① `'ctrl+w'` 被 `parseAhkHotkey` 回傳 `null` 拒收並恢復為 `'!w'`；`'F2'` 合法保存；`'F5'` / `'^w'` 允許保存並彈出風險提示 Toast；② `cachedHotkeyObj` 於初始化、變更與全庫匯入後刷新，按鍵時不重複呼叫 `getDB()`；③ `isContentEditable` 焦點期間屏蔽熱鍵。
-  * **AST 語意錨點**：`parseAhkHotkey`、`initUI 內 緊鄰 isHighRisk`、`importFullDatabaseJSON 內 緊鄰 refreshCachedHotkey`、`handleGlobalKeyDown 內 緊鄰 cachedHotkeyObj 與 isContentEditable 處`。
-
-* **TC-NEW-15：Markdown 表格 `$` 智慧清洗、換行存活性與 Nonce Token 防 `$&` 碰撞**
-  * **測試情境**：貼入含貨幣金額 `US$100`、`$50`、LaTeX `$P_{Base}$`、替換特殊字元 `$&` / `$$` 及多段落換行之研報表格筆記。
-  * **操作步驟**：對 `parseSafeMarkdown` 輸入混合多行筆記：包含 4 段常規文字換行、一組含 `| 價位 | 目標 |` 之表格（單元格含 `US$100`、`$150.5`、`$P_{Base}$` 與 `**重點**`）、以及段落內含字面 `@@@` 與 `$&` 字串。
-  * **預期結果**：① 表格內 `US$100` 與 `$150.5` 完整保留 `$` 符號，`$P_{Base}$` 外層 `$` 被剝除為 `P_{Base}`；② 表格還原採用 `tableNonce` 與 `.split(token).join(tblHtml)`，內含 `$&` 不觸發展開異常；③ **換行存活性驗證**：非表格區多段落文字經轉換後之 `<br>` 與區塊標籤（`.ws-md-h4`、`.ws-md-li`、`.ws-md-quote`）換行結構數量落入預期區間，絕不將多行文本壓扁為單行。
-  * **AST 語意錨點**：`parseSafeMarkdown 內 緊鄰 formatTableCell`、`tableNonce`、`safe.split(token).join(tblHtml) 處`。
-
-* **TC-NEW-16：批量全選狀態同步、群組下拉保留原選與 SPA 按鈕復活單例防重入**
-  * **測試情境**：點擊批量列全選／全不選／反選按鈕、重繪主表、以及 SPA 頁面清理 `#ws-float-btn` 後之自動重建。
-  * **操作步驟**：① 觸發全選／反選檢查 `#ws-check-all.checked`；② 於 `#ws-batch-group-select` 選定某群組後觸發 `renderDashboardTable()`；③ 模擬移除 `#ws-float-btn` 後執行 `handleRouteChanges()` 並檢查 `window.__ws_global_bound`。
-  * **預期結果**：① `updateBatchBarState()` 精確同步 `#ws-check-all.checked`；② `#ws-batch-group-select` 若原群組仍存在則還原選中；③ `handleRouteChanges()` 在 `!document.getElementById('ws-float-btn')` 時重建按鈕，且 `window.__ws_global_bound` 確保 `document` 層級 `click`/`keydown` 監聽器不重複疊加。
-  * **AST 語意錨點**：`updateBatchBarState`、`renderDashboardTable 內 緊鄰 prevBatchGroup`、`initUI 內 緊鄰 window.__ws_global_bound`、`handleRouteChanges 內 緊鄰 btnMissing 處`。
-
-* **TC-NEW-17：動態外觀覆寫權重即時生效驗證（Track 1 強制 AC）**
-  * **測試情境**：驗證使用者透過設定介面動態變更介面基準字級、多行筆記字級與殖利率四級色票，能即時反映於畫面而不被樣式表 `!important` 或高權重選擇器反向鎖死。
-  * **操作步驟**：① 於設定面板 Tab 1 點擊 `+` 調整基準字級（如 `13px -> 15px`）與筆記字級（如 `14px -> 18px`）；② 透過拾色器與 HEX 欄位變更 `--ws-yield-high-color`（如 `#f43f5e -> #00ff88`）；③ 觀察未重整頁面下的渲染結果與 `:root` CSS 變數套用情況。
-  * **預期結果**：變更當下無需重整頁面即刻於戰情室表格、按鈕及大筆記視窗生效，所有動態屬性均由 `:root` CSS 變數驅動，無任何寫死之靜態值搭配 `!important` 鎖死覆寫。
-  * **AST 語意錨點**：`applyFontSizes`、`applyYieldTheme` 與 `GM_addStyle 內 緊鄰 var(--ws-font-size-base) 及 var(--ws-yield-high-color) 處`。
+* **TC-NEW-11：Safe Markdown 2.0 換行存活性驗證與貨幣 `$` 保留**
+  * **測試情境**：驗證多段落含標題、引言、決策表格（內含 `US$100` 貨幣金額及 `$P_{Base}$` 數學標記）、清單與 `$&` 字元之真實筆記，在編輯保存及預覽渲染後換行不被吞噬。
+  * **操作步驟**：將含 6 段以上、混合換行、表格 `<br>`、`$P_{Base}$`、`US$100` 與 `$&` 的多行測試樣本輸入筆記並切換預覽與保存。
+  * **預期結果**：保存進 `stock.note` 之 `\n` 換行總數 100% 原樣保留未遭 `.trim()` 截斷；預覽渲染輸出保留 `<br>`、`<div class="ws-md-h4">`、`<div class="ws-md-quote">`、`<div class="ws-md-table-wrap">` 段落層級（換行/區塊邊界數符合預期區間，絕不壓扁為單行），`US$100` 原樣保留，`$P_{Base}$` 剝離外層 `$` 且 `$&` 不觸發 Token 還原錯亂。
+  * **AST 語意錨點推演**：`parseSafeMarkdown` 內 緊鄰 `tableNonce`、`formatTableCell` 正則與 `safe.split(token).join(tblHtml)` 處；`saveNoteZoomContent` 內直接賦值 `stock.note = textarea.value;` 處。
 
 ---
 
 #### 🔄 維度二：關鍵防禦機制實體存活審查 (AST Defense Invariant Audit) (TC-REG-xx)
 
-* **TC-REG-01：Metadata 純淨度與老舊引擎相容紅線檢查**
-  * **測試情境**：核查腳本頭部權限宣告與全檔 API 相容性。
-  * **操作步驟**：全檔檢索 `@version`、`@grant`、`structuredClone`、`AbortSignal.timeout`。
-  * **預期結果**：頭部宣告 `@version      2.2.8`；無 `unsafeWindow`；全檔零出現 `structuredClone` 與 `AbortSignal.timeout`。
-  * **AST 語意錨點**：`腳本頭部元數據區塊` 及全文靜態掃描。
+* **TC-REG-01：跨分頁互斥鎖與逐檔讀改寫防覆蓋**
+  * **檢驗目標**：確認 `WS_UPDATE_LOCK_KEY` (`60000ms` TTL)、寫鎖後 `sleep(50)` 二次驗證、`tryRenewLock()` 與逐檔 `getDB()` ➔ `saveDB()` 完整保留。
+  * **AST 語意錨點推演**：`runAllBackgroundQuoteUpdate` 內 緊鄰 `verifyLock = GM_getValue(WS_UPDATE_LOCK_KEY, null)`、`latestDb = getDB()` 與 `finally` 所有權判斷釋放處。
 
-* **TC-REG-02：XSS 防禦與 CSV RFC 4180 全欄位公式防注入不變量**
-  * **測試情境**：匯入含 `<script>` 之標的名稱與筆記，以及匯出含 `=SUM(A1)`、`+123`、`-cmd`、`@calc` 開頭字元之 CSV 報表。
-  * **操作步驟**：追蹤 `escapeHtml` 覆蓋位置及 `exportDashboardCSV` 內 `sanitizeCsvCell` 轉義所有欄位與 `\uFEFF` BOM 前綴。
-  * **預期結果**：HTML 輸出全數經五重轉義；CSV 所有文字欄位開頭遇 `[=+\-@\t\r]` 自動補 `'` 並以雙引號包覆，內嵌雙引號轉義為 `""`。
-  * **AST 語意錨點**：`escapeHtml` 與 `exportDashboardCSV 內 緊鄰 sanitizeCsvCell 處`。
+* **TC-REG-02：報價 DOM 失配禁歸零與負股利禁毒化快取**
+  * **檢驗目標**：確認 `fetchSingleStockQuote()` 於缺 `.stockData__price` 或 `!(price > 0)` 時回傳 `null`；`fetchDividendDetails()` 對負值或無表格列不寫入 7 天快取，且 `await` 後重讀 `getExCache()` 寫入。
+  * **AST 語意錨點推演**：`fetchSingleStockQuote` 內 緊鄰 `if (!(price > 0)) return null;` 處；`fetchDividendDetails` 內 緊鄰 `foundCash < 0 || foundStock < 0` 與 `const latestCache = getExCache();` 處。
 
-* **TC-REG-03：正則換行邊界與 Day-0 除息時態不變量**
-  * **測試情境**：除息日為當日 (`diffDays === 0`) 之買進警示比對及全檔正則掃描。
-  * **操作步驟**：檢查 `updateRowSignalBadge`、`renderDashboardTable`、`handleBatchSelectByCondition` 中 `diffDays <= 0` 之判定邏輯與全檔正則清單。
-  * **預期結果**：當日除息一致判定為 `isExPassed = true` 並採用 `targetPost` 比對；全檔正則零 `dotAll` 吞噬、零空交替分支。
-  * **AST 語意錨點**：`renderDashboardTable`、`updateRowSignalBadge` 與 `parseLocalDate` 處。
+* **TC-REG-03：Sleipnir 4.x 雙核相容防線存活**
+  * **檢驗目標**：確認 `.ws-table th::before` 16px 天幕遮罩、`.ws-cell-exstatus` 不折行與 `90px` 欄寬、`AbortController` 特徵偵測、`bindTableInputEvents` `<select>` 移至 `change` 落盤，以及新群組容器未使用 `display: contents`。
+  * **AST 語意錨點推演**：`GM_addStyle` 內 `.ws-table th::before` 與 `#ws-batch-quick-select-group` 規則處；`bindTableInputEvents` 內 `element.addEventListener('change'` 分支。
 
-* **TC-REG-04：`applyDiffOverwrite` 舊群組成員清理與 `sanitizeConfig` 自癒閉環**
-  * **測試情境**：站點同步覆蓋移除某標的，或載入含遺漏欄位／遺漏分組索引之舊資料庫。
-  * **操作步驟**：① 於 `applyDiffOverwrite` 推演某標的從 `siteCodes` 移除；② 於 `sanitizeConfig` 推演僅有 `s.customGroup = '核心存股'` 但 `db.customGroupStocks['核心存股']` 缺少該代碼。
-  * **預期結果**：① `applyDiffOverwrite` 自舊標的 `groups` 陣列移除 `groupName`；② `sanitizeConfig` 自動補齊缺漏欄位並將代碼回補至對應 `customGroupStocks` 陣列。
-  * **AST 語意錨點**：`applyDiffOverwrite 內 緊鄰 !siteCodes.includes(code) 處` 與 `sanitizeConfig 內 緊鄰 customGroupStocks[s.customGroup].push(code) 處`。
+* **TC-REG-04：全入口代碼白名單與安全 DOM 列查詢**
+  * **檢驗目標**：確認 `sanitizeConfig`、`applyDiffMerge`、`applyDiffOverwrite`、`handleConfirmImportWizard` 與手動批量新增均強制執行 `/^[A-Z0-9]+$/` 白名單過濾；`saveNoteZoomContent` 單筆列查詢使用 `findTableRowByCode(code)` 無模板字串選擇器拼接。
+  * **AST 語意錨點推演**：`findTableRowByCode` 函式體及 `sanitizeConfig` 內 `!/^[A-Z0-9]+$/.test(code)` 守衛。
 
-* **TC-REG-05：設定模組錯誤隔離與雙模按鈕變數統一**
-  * **測試情境**：設定模組內部發生 DOM 例外時，驗證主看盤面板不受阻斷；驗證 `openNoteZoomModal` 區域變數一致性。
-  * **操作步驟**：檢查 `initUI` 設定區塊 `try-catch` 邊界與 `openNoteZoomModal` 內切換鈕宣告。
-  * **預期結果**：設定區塊例外被 `console.error` 捕獲不影響看盤按鈕；`openNoteZoomModal` 統一使用 `noteZoomModeBtn`，已完全消除 `modeBtn` 殘留。
-  * **AST 語意錨點**：`initUI 內 緊鄰 catch (err)` 與 `openNoteZoomModal 內 緊鄰 const noteZoomModeBtn 處`。
+* **TC-REG-05：筆記 5 處關閉防呆去豁免與 SPA 全域單例事件防重入**
+  * **檢驗目標**：確認點擊外部、`closeNoteZoom`、`toggleDashboard`、`openNoteZoomModal` 換檔與 `handleGlobalKeyDown` ESC 均僅檢查 `textarea.value !== originalNoteText`（無 `isNotePreviewMode` 豁免）；`handleRouteChanges()` 兼測 `panelMissing`，`initUI()` 受 `window.__ws_global_bound` 單例保護。
+  * **AST 語意錨點推演**：`initUI` 內 `if (!window.__ws_global_bound)` 區塊及 `handleRouteChanges` 內 `panelMissing = !document.getElementById('ws-main-panel')` 處。
 
 ---
 
 #### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
-* **TC-RISK-01：跨分頁更新崩潰鎖逾時自癒與鎖所有權競態**
-  * **測試情境**：分頁 A 執行更新至一半被使用者強制關閉，60 秒內分頁 B 嘗試更新、60 秒後分頁 B 再次嘗試；或分頁 A 執行超過 60 秒但仍在正常爬取。
-  * **操作步驟**：追蹤 `WS_UPDATE_LOCK_KEY` 讀取、TTL 比較、迴圈內續命與 `finally` 比對 `CURRENT_TAB_ID`。
-  * **預期結果**：正常長輪巡中每檔／每批皆續命 `lockedAt`，不會提前過期；分頁 A 異常崩潰超過 `60000ms` TTL 後分頁 B 可自動接管；分頁 A 延遲收尾時不會誤刪分頁 B 新持有的鎖。
-  * **AST 語意錨點**：`runAllBackgroundQuoteUpdate 內 緊鄰 WS_UPDATE_LOCK_TTL 與 finally 處`。
+* **TC-RISK-01：`sanitizeConfig` 清理提示與 `getDB()` 修復回寫無死循環風險**
+  * **風險推演**：驗證 `getDB()` 在 `existingDb && meta.repaired` 寫回時直接調用 `GM_setValue(DB_KEY, sanitizedDb)` 而非 `saveDB()`，不會觸發遞迴；且 `hasShownSanitizeToast` 確保即使 `renderDashboardTable` 連續調用 `getDB()` 亦只顯示一次異常代碼清理彙總 Toast，且在 `document.body` 存在時才觸發。
+  * **AST 語意錨點推演**：`sanitizeConfig` 末段 `if (removedCount > 0 && document.body && (!hasShownSanitizeToast || (meta && meta.forceNotify)))` 與 `getDB` 內 `if (existingDb && meta.repaired) { GM_setValue(DB_KEY, sanitizedDb); }` 處。
 
-* **TC-RISK-02：搜尋過濾＋欄位視覺排序＋編輯模式交替狀態競態**
-  * **測試情境**：先啟用搜尋關鍵字、再開啟編輯模式、清空搜尋後又點擊表頭排序。
-  * **操作步驟**：推演 `isOrderDisabled`、`editBtn` 點擊轉換與 `bindOrderActionEvents` 守衛條件交互作用。
-  * **預期結果**：只要存在搜尋關鍵字或欄位視覺排序任一狀態，順序移動按鈕維持停用且底層事件直接 return 攔截，絕不對非原始排序之索引進行搬移。
-  * **AST 語意錨點**：`renderDashboardTable 內 緊鄰 isOrderDisabled` 與 `bindOrderActionEvents 首行處`。
+* **TC-RISK-02：`fetchWithRetry` 非同步中止與 `unhandledrejection` 抑制**
+  * **風險推演**：確認當 `Promise.race([fetchPromise, timeoutPromise])` 或 `Promise.race([textPromise, timeoutPromise])` 因 15s 超時搶先 reject 時，被拋棄之底層 `fetchPromise` 與 `textPromise`（及預先掛載之 `timeoutPromise`）皆已掛載 `.catch(() => {})`，於 Console 不產生未捕獲 Promise 拒絕錯誤。
+  * **AST 語意錨點推演**：`fetchWithRetry` 內 `fetchPromise.catch(() => {})`、`timeoutPromise.catch(() => {})` 與 `textPromise.catch(() => {})` 處。
 
-* **TC-RISK-03：SPA 路由高頻切換與全域事件單例防重入**
-  * **測試情境**：於 CMoney 討論區連續切換不同個股頁或自選頁，導致頁面 DOM 部分重建。
-  * **操作步驟**：推演 `handleRouteChanges` 每 1000ms 觸發與多次進入 `initUI()` 時 `#ws-float-btn`、`#ws-main-panel` 與 `window.__ws_global_bound` 狀態。
-  * **預期結果**：按鈕消失即重建、面板不重複生成、`document` 級 `click` / `keydown` 監聽只綁定一次，按下自訂熱鍵絕不會一次觸發開關兩次。
-  * **AST 語意錨點**：`initUI 內 緊鄰 if (!window.__ws_global_bound)` 與 `handleRouteChanges 內 緊鄰 btnMissing 處`。
+* **TC-RISK-03：批量 DOM 更新 `rowMap` 單次索引與特殊代碼一致性**
+  * **風險推演**：於 `handleBatchShiftTarget`、`handleBatchClearTarget`、`handleBatchClearNotes` 建立 `rowMap = new Map()` 後，比對 `tr.getAttribute('data-code')` 精準度與空表格情境下零報錯行為。
+  * **AST 語意錨點推演**：`handleBatchShiftTarget`、`handleBatchClearTarget`、`handleBatchClearNotes` 起始處之 `const rowMap = new Map();` 掃描迴圈。
 
-* **TC-RISK-04：高倍率 DPI 與大量筆記懸停防溢出幾何推演**
-  * **測試情境**：於 150% DPI 或視窗右下角邊緣懸停長篇策略筆記。
-  * **操作步驟**：追蹤 `showNoteHoverPreview` 內 `bubble.getBoundingClientRect` / `offsetWidth` Clamp 計算邏輯。
-  * **預期結果**：氣泡自動向左與向上翻折並保留 `8px` 邊界安全間距，不溢出可視視口之外。
-  * **AST 語意錨點**：`showNoteHoverPreview 內 緊鄰 vw = window.innerWidth 處`。
+* **TC-RISK-04：`QP-Track1-DualLayer-Rescue` 雙環境災難救援可行性驗證**
+  * **風險推演**：驗證於 DevTools 預設 `top` Context 寫入 `localStorage` 緊急重置旗標 `ws_emergency_reset_v200 = '1'` 重整頁面，與切換至 Tampermonkey 沙盒 Context 直接調用 `GM_setValue` 重置（寫入合法結構物件與清除鎖）兩條路徑之執行邊界與備份寫入一致性。
+  * **AST 語意錨點推演**：`bootstrap` 最前端 `try { if (window.localStorage && window.localStorage.getItem('ws_emergency_reset_v200') === '1') { ... } } catch (e) {}` 處。
 
 ---
 
 #### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (Static Mock Data-Flow Trace) (TC-DEBT-xx)
 
-* **TC-DEBT-01：全新安裝零狀態啟動推演**
-  * **測試情境**：`GM_getValue` 對 `DB_KEY`、舊版 Key 與 `VIEW_STATE_KEY` 全數回傳 `null` / 預設值。
-  * **操作步驟**：追蹤 `bootstrap()` ➔ `initUI()` ➔ `getDB()` ➔ `loadViewState()` ➔ `renderDashboardTable()` 資料流。
-  * **預期結果**：深拷貝生成獨立 `DEFAULT_DB` 副本，無結構錯誤，視角正確取用 `DEFAULT_DB.defaultViewMode`，空資料下表格顯示無符合標的提示列不拋錯。
-  * **AST 語意錨點**：`getDB`、`sanitizeConfig` 與 `loadViewState` 處。
+* **TC-DEBT-01：舊版資料庫升級遷移平滑補全**
+  * **推演輸入**：模擬 `v2.2.8`（無 `showTitleQuickSelect`）或 `v1.3.0` 舊版資料庫物件經 `getDB()` 載入。
+  * **預期結果**：`sanitizeConfig` 補全 `showTitleQuickSelect: true`，設定 `meta.repaired = true` 並由 `getDB()` 單次寫回持久化；無 `TypeError` 發生，標題列快選預設正常顯示。
+  * **AST 語意錨點推演**：`sanitizeConfig` 內 `if (db.showTitleQuickSelect == null)` 與 `getDB` 內遷移回寫邏輯。
 
-* **TC-DEBT-02：極端殘缺標的物件與失效視角狀態自癒推演**
-  * **測試情境**：注入破損標的 `{ "2330": { price: NaN, customGroup: "核心存股" } }`，且 `VIEW_STATE_KEY.group = "custom_已刪除"`。
-  * **操作步驟**：執行 `getDB()` 與 `loadViewState()` 並進入 `renderDashboardTable()`。
-  * **預期結果**：`sanitizeConfig` 補全 `code: "2330"`、`name: "2330"`、`price: 0`、`change: 0`、`changePercent: 0`、`groups: []` 並將 `"2330"` 回補至 `customGroupStocks['核心存股']`；`loadViewState` 與 `healCurrentGroupFilter` 將過濾器自動歸位 `'ALL'`。
-  * **AST 語意錨點**：`sanitizeConfig 內 緊鄰 Object.keys(db.stocks).forEach` 與 `healCurrentGroupFilter 處`。
+* **TC-DEBT-02：變數讀寫活性雙向核驗 (No Write-Only Zombie State)**
+  * **推演檢核**：逐一盤點全腳本模組級狀態變數（`isScraping`、`isEditMode`、`currentGroupFilter`、`currentStatusFilter`、`currentViewMode`、`currentSearchKeyword`、`currentSortColumn`、`currentSortOrder`、`activeEditingNoteCode`、`originalNoteText`、`isNotePreviewMode`、`currentDiffData`、`pendingImportBundle`、`cachedHotkeyObj`、`hasShownSanitizeToast`、`lastUrl`、`window.__ws_global_bound`），確認讀取計數與寫入計數皆大於 0；並核對儲存鍵 `DB_BACKUP_KEY` (`ws_sniper_database_backup_v200`) 為刻意設計之災難救援本地快照寫入鍵（非記憶體狀態變數）。
+  * **AST 語意錨點推演**：頂層常數與 `let` 狀態宣告區至各函式讀寫引用點。
 
-* **TC-DEBT-03：變數讀寫活性雙向審查**
-  * **測試情境**：檢查模組級狀態變數、新增常數與局部變數是否存在有寫無讀之殭屍變數。
-  * **操作步驟**：逐一核對 `WS_UPDATE_LOCK_KEY`、`WS_UPDATE_LOCK_TTL`、`CURRENT_TAB_ID`、`cachedHotkeyObj`、`AHK_ALLOWED_SPECIAL_KEYS`、`window.__ws_global_bound` 之寫入與讀取位置。
-  * **預期結果**：上述所有新增識別符均存在明確寫入與消費讀取路徑，無 Write-Only 殭屍變數。
-  * **AST 語意錨點**：`頂部常數與模組狀態區` 及各對應消費函式。
+* **TC-DEBT-03：極端殘缺 / `null` 儲存值自癒推演**
+  * **推演輸入**：模擬 `DB_KEY` 為非物件字串 `"corrupted"`、`EX_CACHE_KEY` 為 `null`、`VIEW_STATE_KEY` 為陣列 `[]` 且 `stocks` 內含負數 `dividendCash: -5` 與非法代碼 `"<script>"`。
+  * **預期結果**：`getDB()` 回復為合法 `DEFAULT_DB` 並寫回修復結果、負股利歸零、非法代碼清理且單次提示；`getExCache()` 回傳 `{}`；`loadViewState()` 回傳 `{ group: 'ALL', status: 'ALL', viewMode: null }`；面板與選單 100% 正常存活。
+  * **AST 語意錨點推演**：`sanitizeConfig` 起始型別檢查、`getExCache` 陣列防護與 `loadViewState` 陣列防護。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
-請 QA 嚴格依照以下結構回傳驗收報告：
+請 QA 嚴格依下列結構回傳驗收報告：
 
 #### 3.1 測試環境與涵蓋範圍總覽
-明確確認四項定錨：版本號 `2.2.8`、語系 `JavaScript (Tampermonkey Userscript / Track 1)`、By-Design 豁免清單（第 1 節）、Profile `Profile-WebScript`。
+確認四項規格定錨：`目標版本號: 2.2.8.1`、`目標語系: 繁體中文 (zh-TW)`、`By-Design 豁免清單: 第 1~11 項`、`Profile: Profile-WebScript`。
 
 #### 3.2 四大維度逐項檢驗表格
-針對維度一至維度四每一項靜態可推演之 TC（`TC-NEW-01` 至 `TC-DEBT-03`），逐項給出四態終審標籤（`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`；遇待裁決或越界則填 `[🟡 未決待處置]`）與對應 AST 語意錨點驗證結論。
+對 `TC-NEW-01` ~ `TC-NEW-11`、`TC-REG-01` ~ `TC-REG-05`、`TC-RISK-01` ~ `TC-RISK-04`、`TC-DEBT-01` ~ `TC-DEBT-03` 全量靜態檢驗並給予四態終審標籤（`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`；未決者填 `[🟡 未決待處置]`）。
 
 #### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
 
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | Sleipnir 4.x 表頭 16px 天幕、防折行與 `<select>` 存檔實測 | `GM_addStyle 內 緊鄰 .ws-table th::before` 與 `bindTableInputEvents 內 緊鄰 change` | 於 Sleipnir 4.x 滾動表格、確認 `⭕ 已除息` 單行顯示、切換 `<select>` 分組重整網頁後仍保存，附 Console 無報錯截圖或文字回報 | 待回填 |
-| **MV-02** | Brave / Firefox 隱藏防線、預覽防呆與研報 `$` 保留實測 | `GM_addStyle 內 緊鄰 .ws-hidden`、`initUI 內 緊鄰 closeNoteZoom`、`formatTableCell` | 確認 0 勾選與非編輯隱藏正確；貼入含 `US$100` 與 `$P_{Base}$` 表格測試預覽渲染，並實測「編輯➔切預覽➔點外部」觸發未保存提示 | 待回填 |
-| **MV-03** | 跨分頁更新競態實測 | `runAllBackgroundQuoteUpdate 內 緊鄰 WS_UPDATE_LOCK_KEY 與 const latestDb = getDB()` | 分頁 A 執行全庫更新期間，分頁 B 修改某標的目標價（離開格子）與筆記，驗證 A 完成後 B 之修改 100% 保留；另測雙分頁同時點更新被鎖阻擋 | 待回填 |
-| **MV-04** | 動態外觀字級與殖利率色票即時覆寫實測 | `applyFontSizes` 與 `applyYieldTheme` | 於設定 Tab 1 修改基準字級、筆記字級與殖利率色票，驗證畫面免重整即時生效 | 待回填 |
-| **MV-05** | 災難救援雙環境 Context 驗證 (`QP-Track1-DualLayer-Rescue`) | `bootstrap` / `DB_KEY` / `GM_setValue` | 確認於瀏覽器 DevTools 預設 `top` Context 與切換至 Tampermonkey 擴充套件沙盒 Context 執行重置指令之環境差異與可用性回報 | 待回填 |
+| **MV-01** | 標題列快選常駐與智慧互斥雙向切換 (Brave/Chrome/Firefox) | `initUI` 內 `#ws-title-quick-select` 與 `applyTitleQuickSelectVisibility` 處 | 驗證 0 勾選時點擊標題列 4 顆按鈕展開 `#ws-batch-bar` 且無雙 `\|` 分隔線；切換 Tab 2 開關免重整立即互斥顯隱並重整持久 | 待回填 |
+| **MV-02** | 三檔字級 (`11/13/20px`) 與 DPI (`100%/125%/150%`) 流式排版 ＋ 動態樣式級聯 | `GM_addStyle` 內 `.ws-title-wrap`、`#ws-title-quick-select`、`#ws-batch-quick-select-group` 與 `applyYieldTheme` 處 | 貼回切換三檔字級與殖利率色票時，標題列自動換行無爆框截斷且免重整即時覆寫生效截圖/觀察 | 待回填 |
+| **MV-03** | Sleipnir 4.x 實機相容性驗證 | `GM_addStyle` 內 `.ws-table th::before`、`#ws-batch-quick-select-group` (`inline-flex`) 與 `bindTableInputEvents` 處 | 驗證 16px 天幕遮罩無透字、除息狀態單行不折行、批量列按鈕正常排列且 Console 無語法錯誤 | 待回填 |
+| **MV-04** | Safe Markdown 2.0 換行存活性與筆記 5 路徑防呆 | `parseSafeMarkdown` 內 `formatTableCell` / `tableNonce` 與 `closeNoteZoom` 處 | 輸入多行含 `US$100`、`$P_{Base}$` 與 `$&` 表格保存並切換預覽後點外部/ESC 驗證確認彈窗與排版 | 待回填 |
+| **MV-05** (`QP-Track1-DualLayer-Rescue`) | 跨 Context 雙路徑災難救援與備份清理驗證 (`top` Context vs Tampermonkey 沙盒) | `bootstrap` 內 `ws_emergency_reset_v200` 備份至 `DB_BACKUP_KEY` 與清除 `WS_UPDATE_LOCK_KEY` 處 | 分別於預設 `top` Context 設 `localStorage` 旗標重整，以及切換至 Tampermonkey 沙盒調用 `GM_setValue` 重置，驗證 `ws_sniper_database_backup_v200` 生成與 `ws_update_lock` 歸零 | 待回填 |
+| **MV-06** | 跨分頁競態寫入、Body 15s 逾時中止與 CSV 匯出實機驗證 | `runAllBackgroundQuoteUpdate` 內 `tryRenewLock`、`fetchWithRetry` 內 `textPromise` 與 `exportDashboardCSV` 處 | 驗證雙分頁同步/改價不互蓋、`tryRenewLock` 提示文義精確，及匯出 CSV 於 Excel 開啟無亂碼與公式警告 | 待回填 |
+
+*專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
 
 #### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-若判定 `[FAIL]` 或發現異常，必須附帶完整 4 要素（語意錨點、最小復現推演、實際 vs 預期、置信度標記）。
+凡判定 `[FAIL]` 或回報異常者，必須附帶缺陷復現 4 要素（具體代碼語意錨點、最小復現邏輯推演、實際行為 vs 預期行為、置信度標記與證據鏈）。
 
 #### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-承接 Phase 0（0.1 至 0.5）排查結果，如有任何風險或 P3 衛生觀察項均於此專區回報。
+承接 Phase 0（0.1 至 0.5 項）獨立白箱排查結果，於此專區回報。
 
 #### 3.4 最終 PASS / FAIL 簽核結論與發布建議
-* 全量靜態 TC 完成四態閉環且無未決 🟡 項時，依 QP-13🚀 簽發 **【6-A 技術手冊封存核准】**，解除 ENG 交付責任；3.2.1 `MV-01` 至 `MV-05` 獨立轉入 **【6-B 維運與動態追蹤待辦】**。
-* 若存有任何未解 `[FAIL]` 或 `[🟡 未決待處置]`，則退回雙門禁暫緩簽核。
+依據 **QP-13🚀 6-A / 6-B 分階段簽核機制** 判定：若 3.2 表格全量靜態案例均完成四態閉環、AST 閉環且無未決之 🟡 或實質 `[FAIL]`，即刻簽發 **【6-A 技術手冊封存核准】**，將 3.2.1 `MV-01` ~ `MV-06` 轉入 **【6-B 維運與動態追蹤待辦】**；否則觸發雙門禁 Fallback 回退。
 
 ---
 
-## 【叁、 執行輸入區 (Data Input)】
-
-```Text
-=== TARGET_VERSION: 2.2.8 ===
-=== BASELINE_VERSION: 2.2.7.3 ===
-=== TARGET_LANGUAGE: JavaScript (Tampermonkey Userscript) ===
-=== PROFILE_TYPE: Profile-WebScript ===
-=== RETIREMENT_REQUESTED: NO ===
-=== PRD_ACCEPTANCE_SUMMARY: 跨分頁TTL互斥鎖與逐檔讀改寫防覆蓋、報價DOM失配防歸零、股利禁負快取毒化與併發原子寫入、誠實失敗提示、.ws-hidden通用隱藏補齊與刪除守衛、Sleipnir4.x表頭16px天幕與防折行、<select>改分組change事件寫入、Tab3群組更名4點閉環、筆記預覽模式未保存防呆統一、編輯排序索引修正與視覺排序鎖定、刪群組過濾器自癒、匯入孤兒清理與覆蓋開關、DEFAULT_DB預設視角與深拷貝隔離、目標價離開格子寫盤、AHK熱鍵驗證收緊與快取、Markdown表格數學$清洗與Nonce防$&碰撞、SPA按鈕復活單例防重入、移除unsafeWindow與統一noteZoomModeBtn ===
-=== TARGET_CODE_START ===
-(請貼上 自選股狙擊戰情室 2.2.8.txt 全文)
-=== TARGET_CODE_END ===
-```
-
----
-
-## 【肆、 跨輪次任務切換解除鎖定協定 (Task Switch Hook)】
-
-本 PM 與審核機制現處於常駐監聽狀態：待 QA 回傳驗收報告（或進入階段 4.5 仲裁），將立即執行白箱優先鐵律審查；若後續接收到工程師產出之 `v2.2.8` 技術交接檔，將即刻切換為《技術交接文檔簽核報告》審查模式（嚴禁全文復述交接檔，嚴格校驗語意錨點無行號、AST 結算數學等式閉環、變數活性與安全港規範）。
+*(註：已進入階段 4/4.5/5 監聽待機，請將上方【貳、 QA 測試驗證任務書 (QATP)】交由 QA 執行驗收；收到 QA 報告後我將進行異議仲裁與後續簽核。)*
