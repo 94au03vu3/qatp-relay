@@ -1,5 +1,5 @@
-; Version: 4.0.1
-; AHK v2 - 小說內容分析工具 v4.0.1
+; Version: 4.0.2
+; AHK v2 - 小說內容分析工具 v4.0.2
 #Requires AutoHotkey v2.0
 #Warn
 #SingleInstance Force
@@ -11,12 +11,10 @@ DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "WStr", "NovelAnalyze
 
 
 /*
-v4.0.1 Hotfix 摘要（基於 v4.0.0）：
-- HF-01: SearchRegexPatterns 改用 GetTickCount64 單調時鐘與高頻超時檢核
-- HF-02: LoadConfig 補充 int 上界常數並以 ^\d{1,10}$ 防範 64 位元整數溢位
-- HF-03: 修復範例字典標頭註解內嵌 /* */ 導致提前閉合之自噪問題
-- HF-04: ReloadReplaceDictionary 統一 \t 正規化與 ReplaceSeparator 計數口徑
-- HF-05: ApplyWindowIcons 預清理、SaveConfig 寫失敗提示、ResolvePath 雙斜線相容與彈窗焦點維護註解
+v4.0.2 Hotfix 摘要（基於 v4.0.1）：
+- HF-06: SearchRegexPatterns 補齊 else（無匹配）分支 GetTickCount64 超時檢核與 break 2 中止
+- HF-07: ReloadReplaceDictionary 對齊左側非空計數，ReadIntSetting 新增 maxVal 上界夾逼
+- HF-08: 新增 SafeAppendRegexLog 防唯讀寫入失敗保護，確保主搜尋流程不斷裂且不誤報完成
 */
 
 
@@ -134,6 +132,19 @@ WriteUtf8NoBom(filePath, content) {
 AppendUtf8NoBom(filePath, content) {
     EnsureParentDir(filePath)
     FileAppend(content, filePath, "UTF-8-RAW")
+}
+
+
+SafeAppendRegexLog(logPath, text, &enableLog) {
+    if (!enableLog) {
+        return
+    }
+    try {
+        AppendUtf8NoBom(logPath, text)
+    } catch {
+        enableLog := false
+        ShowTooltip("⚠️ 診斷 Log 寫入失敗，已略過記錄", 2500)
+    }
 }
 
 
@@ -306,7 +317,7 @@ SaveConfig(schema := "") {
     }
 
 
-    out := "; 小說內容分析工具 v4.0.1 設定檔 (UTF-8 無 BOM)`r`n`r`n"
+    out := "; 小說內容分析工具 v4.0.2 設定檔 (UTF-8 無 BOM)`r`n`r`n"
     writtenSections := Map()
 
 
@@ -523,14 +534,20 @@ StrRepeat(Str, Count) {
 }
 
 
-ReadIntSetting(ctrl, fallbackVal, minVal := 1) {
+ReadIntSetting(ctrl, fallbackVal, minVal := 1, maxVal := 0) {
     if (!IsObject(ctrl)) {
         return fallbackVal
     }
     txt := Trim(ctrl.Text)
     if (txt != "" && RegExMatch(txt, "^\d{1,10}$")) {
         val := Integer(txt)
-        return (val < minVal) ? minVal : val
+        if (val < minVal) {
+            val := minVal
+        }
+        if (maxVal > 0 && val > maxVal) {
+            val := maxVal
+        }
+        return val
     }
     return fallbackVal
 }
@@ -989,9 +1006,9 @@ StartDuplicateDetection(*) {
         return
 
 
-    samplingInterval := ReadIntSetting(Tab1_SamplingEdit, Integer(Config["Defaults"]["SamplingInterval"]), 1)
-    randomStrLen := ReadIntSetting(Tab1_StringLengthEdit, Integer(Config["Defaults"]["RandomStringLength"]), 1)
-    minDupLines := ReadIntSetting(Tab1_MinDuplicateEdit, Integer(Config["Defaults"]["MinDuplicateLines"]), 2)
+    samplingInterval := ReadIntSetting(Tab1_SamplingEdit, Integer(Config["Defaults"]["SamplingInterval"]), 1, 100000)
+    randomStrLen := ReadIntSetting(Tab1_StringLengthEdit, Integer(Config["Defaults"]["RandomStringLength"]), 1, 10000)
+    minDupLines := ReadIntSetting(Tab1_MinDuplicateEdit, Integer(Config["Defaults"]["MinDuplicateLines"]), 2, 100000)
     progressInterval := Integer(Config["Defaults"]["ProgressUpdateInterval"])
 
 
@@ -1286,9 +1303,9 @@ GetContextText(Lines, LineNum, MatchedStr, TabType := "", CustomRange := "", Mat
     if (CustomRange != "") {
         UseContextRange := CustomRange
     } else if (TabType == "tab2") {
-        UseContextRange := ReadIntSetting(Tab2_ContextRangeEdit, Integer(Config["Defaults"]["Tab2ContextRange"]), 0)
+        UseContextRange := ReadIntSetting(Tab2_ContextRangeEdit, Integer(Config["Defaults"]["Tab2ContextRange"]), 0, 5000)
     } else if (TabType == "tab4") {
-        UseContextRange := ReadIntSetting(Tab4_ContextRangeEdit, Integer(Config["Defaults"]["Tab4ContextRange"]), 0)
+        UseContextRange := ReadIntSetting(Tab4_ContextRangeEdit, Integer(Config["Defaults"]["Tab4ContextRange"]), 0, 5000)
     } else {
         UseContextRange := 10
     }
@@ -1495,7 +1512,10 @@ ReloadReplaceDictionary(*) {
             CleanedLine := CleanSeparator(Line)
             NormalizedLine := StrReplace(CleanedLine, "`t", " ")
             if (InStr(NormalizedLine, ReplaceSeparator)) {
-                ValidPairs++
+                Parts := StrSplit(NormalizedLine, ReplaceSeparator, , 2)
+                if (Parts.Length >= 2 && Trim(Parts[1]) != "") {
+                    ValidPairs++
+                }
             }
         }
 
@@ -1940,7 +1960,7 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
         LogHeader := "=== 正則匹配診斷 Log ===`r`n"
                    . "開始時間: " . FormatTime(A_Now, "yyyy/MM/dd HH:mm:ss") . "`r`n"
                    . "總行數: " . Lines.Length . "`r`n`r`n"
-        AppendUtf8NoBom(LogPath, LogHeader)
+        SafeAppendRegexLog(LogPath, LogHeader, &EnableLog)
     }
 
 
@@ -1955,9 +1975,9 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
 
 
         if (EnableLog) {
-            AppendUtf8NoBom(LogPath, "----------------------------------------`r`n"
+            SafeAppendRegexLog(LogPath, "----------------------------------------`r`n"
                 . "正則 #" . A_Index . ": " . TargetWord . "`r`n"
-                . "模式: " . Pattern . "`r`n`r`n")
+                . "模式: " . Pattern . "`r`n`r`n", &EnableLog)
         }
 
 
@@ -1982,9 +2002,7 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
 
                 if ((DllCall("kernel32\GetTickCount64", "UInt64") - StartTime) > TimeoutMs) {
                     TimeoutReached := true
-                    if (EnableLog) {
-                        AppendUtf8NoBom(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n")
-                    }
+                    SafeAppendRegexLog(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n", &EnableLog)
                     break
                 }
 
@@ -2020,7 +2038,7 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
                                 LogEntry .= "  完整行: " . CurrentLine . "`r`n"
                             }
                             LogEntry .= "`r`n"
-                            AppendUtf8NoBom(LogPath, LogEntry)
+                            SafeAppendRegexLog(LogPath, LogEntry, &EnableLog)
                         }
 
 
@@ -2042,21 +2060,22 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
 
                         if (MatchCount >= MaxMatches) {
                             TimeoutReached := true
-                            if (EnableLog) {
-                                AppendUtf8NoBom(LogPath, "⚠️ 達到最大匹配數限制！`r`n`r`n")
-                            }
+                            SafeAppendRegexLog(LogPath, "⚠️ 達到最大匹配數限制！`r`n`r`n", &EnableLog)
                             break 2
                         }
 
 
                         if ((DllCall("kernel32\GetTickCount64", "UInt64") - StartTime) > TimeoutMs) {
                             TimeoutReached := true
-                            if (EnableLog) {
-                                AppendUtf8NoBom(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n")
-                            }
+                            SafeAppendRegexLog(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n", &EnableLog)
                             break 2
                         }
                     } else {
+                        if ((DllCall("kernel32\GetTickCount64", "UInt64") - StartTime) > TimeoutMs) {
+                            TimeoutReached := true
+                            SafeAppendRegexLog(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n", &EnableLog)
+                            break 2
+                        }
                         break
                     }
                 }
@@ -2066,7 +2085,7 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
             if (MatchCount > 0) {
                 WarningMsg := TimeoutReached ? " ⚠️超時或達上限" : ""
                 if (EnableLog) {
-                    AppendUtf8NoBom(LogPath, "結果: 找到 " . MatchCount . " 個匹配" . WarningMsg . "`r`n`r`n")
+                    SafeAppendRegexLog(LogPath, "結果: 找到 " . MatchCount . " 個匹配" . WarningMsg . "`r`n`r`n", &EnableLog)
                 }
 
 
@@ -2080,12 +2099,12 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
                 })
             } else {
                 if (EnableLog) {
-                    AppendUtf8NoBom(LogPath, "結果: 無匹配`r`n`r`n")
+                    SafeAppendRegexLog(LogPath, "結果: 無匹配`r`n`r`n", &EnableLog)
                 }
             }
         } catch Error as e {
             if (EnableLog) {
-                AppendUtf8NoBom(LogPath, "❌ 錯誤: " . e.Message . "`r`n`r`n")
+                SafeAppendRegexLog(LogPath, "❌ 錯誤: " . e.Message . "`r`n`r`n", &EnableLog)
             }
 
 
@@ -2106,10 +2125,12 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
 
 
     if (EnableLog) {
-        AppendUtf8NoBom(LogPath, "========================================`r`n"
+        SafeAppendRegexLog(LogPath, "========================================`r`n"
             . "完成時間: " . FormatTime(A_Now, "yyyy/MM/dd HH:mm:ss") . "`r`n"
-            . "Log 文件位置: " . LogPath . "`r`n")
-        ShowTooltip("✅ Log 已生成：" . LogPath, 3000)
+            . "Log 文件位置: " . LogPath . "`r`n", &EnableLog)
+        if (EnableLog) {
+            ShowTooltip("✅ Log 已生成：" . LogPath, 3000)
+        }
     }
 
 
@@ -2410,7 +2431,7 @@ CreateMainGUI() {
     LoadResources()
 
 
-    MainGui := Gui("+Resize +MinSize800x600", "小說內容分析工具 v4.0.1")
+    MainGui := Gui("+Resize +MinSize800x600", "小說內容分析工具 v4.0.2")
     MainGui.OnEvent("DropFiles", OnFileDropped)
     MainGui.SetFont("s12", "LXGW WenKai Light")
 
@@ -2667,7 +2688,7 @@ CreateMainGUI() {
     DiagText := "=== 系統診斷信息 ===`r`n`r`n"
     DiagText .= "【版本信息】`r`n"
     DiagText .= "AHK 版本: " . A_AhkVersion . "`r`n"
-    DiagText .= "腳本版本: v4.0.1`r`n"
+    DiagText .= "腳本版本: v4.0.2`r`n"
     DiagText .= "設定檔路徑: " . ConfigPath . "`r`n`r`n"
 
 
@@ -2682,20 +2703,21 @@ CreateMainGUI() {
     DiagText .= "【配置參數（單一真理源）】`r`n"
     DiagText .= "正則超時時間: " . Config["Regex"]["TimeoutMs"] . " ms`r`n"
     DiagText .= "最大匹配數: " . Config["Regex"]["MaxMatches"] . "`r`n"
-    DiagText .= "TAB2 前後字元數: " . ReadIntSetting(Tab2_ContextRangeEdit, Integer(Config["Defaults"]["Tab2ContextRange"]), 0) . "`r`n"
-    DiagText .= "TAB4 前後字元數: " . ReadIntSetting(Tab4_ContextRangeEdit, Integer(Config["Defaults"]["Tab4ContextRange"]), 0) . "`r`n"
+    DiagText .= "TAB2 前後字元數: " . ReadIntSetting(Tab2_ContextRangeEdit, Integer(Config["Defaults"]["Tab2ContextRange"]), 0, 5000) . "`r`n"
+    DiagText .= "TAB4 前後字元數: " . ReadIntSetting(Tab4_ContextRangeEdit, Integer(Config["Defaults"]["Tab4ContextRange"]), 0, 5000) . "`r`n"
     DiagText .= "TAB4 Log 開關: " . ((IsObject(Tab4_LogCheckbox) && Tab4_LogCheckbox.Value == 1) ? "開啟" : "關閉") . "`r`n"
     DiagText .= "字典目錄: " . GetDictDir() . "`r`n"
     DiagText .= "編輯器解析: " . ResolveEditorExecutable() . "`r`n`r`n"
 
 
-    DiagText .= "【v4.0.1 核心架構狀態】`r`n"
+    DiagText .= "【v4.0.2 核心架構狀態】`r`n"
     DiagText .= "- 純 UTF-8 無 BOM (UTF-8-RAW) 寫入: 已啟用`r`n"
     DiagText .= "- 工作列獨立分組 (NovelAnalyzer.v4): 已啟用`r`n"
     DiagText .= "- 幽靈 GUI 零建立管線: 已啟用`r`n"
     DiagText .= "- TAB4 精準匹配片段上下文修復: 已啟用`r`n"
     DiagText .= "- TAB3 .bak 備份前置安全門禁: 已啟用`r`n"
-    DiagText .= "- GetTickCount64 高頻超時與設定上界防護: 已啟用`r`n"
+    DiagText .= "- GetTickCount64 全分支高頻超時與設定上界防護: 已啟用`r`n"
+    DiagText .= "- SafeAppendRegexLog 防唯讀容錯寫入: 已啟用`r`n"
 
 
     DiagEdit.Text := DiagText
