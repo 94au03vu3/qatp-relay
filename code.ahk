@@ -1,5 +1,5 @@
-; Version: 4.0.0
-; AHK v2 - 小說內容分析工具 v4.0.0
+; Version: 4.0.1
+; AHK v2 - 小說內容分析工具 v4.0.1
 #Requires AutoHotkey v2.0
 #Warn
 #SingleInstance Force
@@ -11,15 +11,12 @@ DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "WStr", "NovelAnalyze
 
 
 /*
-v4.0.0 重構摘要：
-1. 全面實作純 UTF-8 無 BOM (UTF-8-RAW) I/O，自實作 config.ini 讀寫與鍵值補齊回退（禁用 IniRead/IniWrite）
-2. 實作獨立工作列分組 (AppUserModelID) 與 Win32 LoadImage + WM_SETICON 主視窗/托盤圖示綁定
-3. 選項 B 極簡 4-TAB 介面重構：移除冗餘展開門檻與雙軌 DetailEdit，改為「複製全局結果」+「彈窗檢視全局」雙按鈕
-4. 徹底消除自動複製幽靈 GUI 記憶體洩漏：autoclip=1 時嚴格零 Gui 建立
-5. 修正 TAB 4 GetContextText 切片長度錯位（改傳實際匹配字串 MatchResult.Match）與 Log AfterText +1 邊界
-6. 修正 OnGuiResize 幾何縮放溢位、彈窗原生 Close/Escape 追蹤清理與 g_clickableEditsMap 句柄回收
-7. TAB 3 自動存檔落地強制 .bak 備份前置門禁 + 暫存檔原子寫回
-8. 實作三級 Notepad++ 路徑解析器（config.ini -> 運行中進程動態探測 -> 系統 notepad.exe）
+v4.0.1 Hotfix 摘要（基於 v4.0.0）：
+- HF-01: SearchRegexPatterns 改用 GetTickCount64 單調時鐘與高頻超時檢核
+- HF-02: LoadConfig 補充 int 上界常數並以 ^\d{1,10}$ 防範 64 位元整數溢位
+- HF-03: 修復範例字典標頭註解內嵌 /* */ 導致提前閉合之自噪問題
+- HF-04: ReloadReplaceDictionary 統一 \t 正規化與 ReplaceSeparator 計數口徑
+- HF-05: ApplyWindowIcons 預清理、SaveConfig 寫失敗提示、ResolvePath 雙斜線相容與彈窗焦點維護註解
 */
 
 
@@ -27,6 +24,7 @@ v4.0.0 重構摘要：
 global ReplaceSeparator := " <> "
 global ConfigPath := A_ScriptDir . "\config.ini"
 global Config := Map()
+global g_ConfigWarning := ""
 
 
 ; Win32 圖示句柄（關閉時釋放）
@@ -158,12 +156,12 @@ GetDefaultConfigSchema() {
             {Key: "RegexDict2", Type: "str", Default: "正則查找字典2.txt", AllowEmpty: false}
         ]},
         {Section: "Defaults", Keys: [
-            {Key: "SamplingInterval", Type: "int", Default: "10", Min: 1},
-            {Key: "RandomStringLength", Type: "int", Default: "20", Min: 1},
-            {Key: "MinDuplicateLines", Type: "int", Default: "2", Min: 2},
-            {Key: "ProgressUpdateInterval", Type: "int", Default: "100", Min: 1},
-            {Key: "Tab2ContextRange", Type: "int", Default: "10", Min: 0},
-            {Key: "Tab4ContextRange", Type: "int", Default: "10", Min: 0},
+            {Key: "SamplingInterval", Type: "int", Default: "10", Min: 1, Max: 100000},
+            {Key: "RandomStringLength", Type: "int", Default: "20", Min: 1, Max: 10000},
+            {Key: "MinDuplicateLines", Type: "int", Default: "2", Min: 2, Max: 100000},
+            {Key: "ProgressUpdateInterval", Type: "int", Default: "100", Min: 1, Max: 100000},
+            {Key: "Tab2ContextRange", Type: "int", Default: "10", Min: 0, Max: 5000},
+            {Key: "Tab4ContextRange", Type: "int", Default: "10", Min: 0, Max: 5000},
             {Key: "Tab2Quote", Type: "bool", Default: "0"},
             {Key: "Tab2AutoClip", Type: "bool", Default: "1"},
             {Key: "Tab3AutoSave", Type: "bool", Default: "1"},
@@ -172,9 +170,9 @@ GetDefaultConfigSchema() {
             {Key: "Tab4EnableLog", Type: "bool", Default: "0"}
         ]},
         {Section: "Regex", Keys: [
-            {Key: "MaxMatches", Type: "int", Default: "1000", Min: 1},
-            {Key: "TimeoutMs", Type: "int", Default: "120000", Min: 1000},
-            {Key: "ProgressInterval", Type: "int", Default: "100", Min: 1}
+            {Key: "MaxMatches", Type: "int", Default: "1000", Min: 1, Max: 1000000},
+            {Key: "TimeoutMs", Type: "int", Default: "120000", Min: 1000, Max: 3600000},
+            {Key: "ProgressInterval", Type: "int", Default: "100", Min: 1, Max: 100000}
         ]}
     ]
     return schema
@@ -182,9 +180,10 @@ GetDefaultConfigSchema() {
 
 
 LoadConfig() {
-    global ConfigPath, Config
+    global ConfigPath, Config, g_ConfigWarning
 
 
+    g_ConfigWarning := ""
     schema := GetDefaultConfigSchema()
     rawSections := Map()
     sectionOrder := []
@@ -251,7 +250,7 @@ LoadConfig() {
 
 
             if (keyDef.Type == "int") {
-                if (RegExMatch(val, "^\d+$") && Integer(val) >= keyDef.Min) {
+                if (RegExMatch(val, "^\d{1,10}$") && Integer(val) >= keyDef.Min && Integer(val) <= keyDef.Max) {
                     Config[secName][k] := String(Integer(val))
                 } else {
                     Config[secName][k] := keyDef.Default
@@ -299,7 +298,7 @@ LoadConfig() {
 
 
 SaveConfig(schema := "") {
-    global ConfigPath, Config
+    global ConfigPath, Config, g_ConfigWarning
 
 
     if (!IsObject(schema)) {
@@ -307,7 +306,7 @@ SaveConfig(schema := "") {
     }
 
 
-    out := "; 小說內容分析工具 v4.0.0 設定檔 (UTF-8 無 BOM)`r`n`r`n"
+    out := "; 小說內容分析工具 v4.0.1 設定檔 (UTF-8 無 BOM)`r`n`r`n"
     writtenSections := Map()
 
 
@@ -348,7 +347,8 @@ SaveConfig(schema := "") {
 
     try {
         WriteUtf8NoBom(ConfigPath, out)
-    } catch {
+    } catch as e {
+        g_ConfigWarning := "⚠️ 設定檔寫入失敗（僅套用記憶體預設值）"
     }
 }
 
@@ -357,7 +357,7 @@ ResolvePath(relOrAbsPath) {
     if (relOrAbsPath == "") {
         return ""
     }
-    if (RegExMatch(relOrAbsPath, "^([A-Za-z]:\\|\\\\)")) {
+    if (RegExMatch(relOrAbsPath, "^([A-Za-z]:[\\/]|\\\\)")) {
         return relOrAbsPath
     }
     return A_ScriptDir . "\" . LTrim(relOrAbsPath, "\")
@@ -390,6 +390,9 @@ ApplyWindowIcons(hwnd) {
     if (iconPath == "" || !FileExist(iconPath)) {
         return
     }
+
+
+    CleanupWindowIcons()
 
 
     try {
@@ -525,7 +528,7 @@ ReadIntSetting(ctrl, fallbackVal, minVal := 1) {
         return fallbackVal
     }
     txt := Trim(ctrl.Text)
-    if (txt != "" && RegExMatch(txt, "^\d+$")) {
+    if (txt != "" && RegExMatch(txt, "^\d{1,10}$")) {
         val := Integer(txt)
         return (val < minVal) ? minVal : val
     }
@@ -1143,7 +1146,7 @@ ReloadSearchDictionary(*) {
 
 
 CreateSampleSearchDictionary(FilePath) {
-    SampleContent := "/*`r`n範例關鍵字查找字典`r`n支持 /* */ 區塊註解`r`n*/`r`n"
+    SampleContent := "/*`r`n範例關鍵字查找字典`r`n支持區塊註解`r`n*/`r`n"
     SampleContent .= "毒品`r`n政府`r`n特.務`r`n插 入`r`n毒pin`r`n"
     SampleContent .= "/*`r`n暫時不需要的關鍵字`r`n共產黨`r`n民主`r`n自由`r`n*/`r`n"
 
@@ -1447,7 +1450,7 @@ CopyTab2GlobalResults(*) {
 
 
 ShowTab2GlobalPopup(*) {
-    global TabResultsData, PopupWindows
+    global TabResultsData
 
 
     if (!TabResultsData["Tab2"].Results.Length) {
@@ -1464,7 +1467,7 @@ ShowTab2GlobalPopup(*) {
 
 ; ===================== TAB 3: 查找並替換 =====================
 ReloadReplaceDictionary(*) {
-    global Tab3_DictStatusText, Config
+    global Tab3_DictStatusText, Config, ReplaceSeparator
 
 
     CurrentDict := GetCurrentReplaceDictFile()
@@ -1490,7 +1493,8 @@ ReloadReplaceDictionary(*) {
 
         for Line in Lines {
             CleanedLine := CleanSeparator(Line)
-            if (InStr(CleanedLine, "<>")) {
+            NormalizedLine := StrReplace(CleanedLine, "`t", " ")
+            if (InStr(NormalizedLine, ReplaceSeparator)) {
                 ValidPairs++
             }
         }
@@ -1507,7 +1511,7 @@ CreateSampleReplaceDictionary(FilePath) {
     global ReplaceSeparator
 
 
-    SampleContent := "/*`r`n範例替換字典`r`n格式：原文" . ReplaceSeparator . "替換文字`r`n支持 /* */ 區塊註解`r`n*/`r`n"
+    SampleContent := "/*`r`n範例替換字典`r`n格式：原文" . ReplaceSeparator . "替換文字`r`n支持區塊註解`r`n*/`r`n"
     SampleContent .= "特.務" . ReplaceSeparator . "特務`r`n"
     SampleContent .= "插 入" . ReplaceSeparator . "插入`r`n"
     SampleContent .= "毒pin" . ReplaceSeparator . "毒品`r`n"
@@ -1962,7 +1966,7 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
             MatchCount := 0
             LineNumbers := []
             LineNumbersSet := Map()
-            StartTime := A_TickCount
+            StartTime := DllCall("kernel32\GetTickCount64", "UInt64")
             TimeoutReached := false
 
 
@@ -1972,15 +1976,16 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
 
 
                 if (Mod(LineNum, ProgressInterval) == 0) {
-                    ElapsedTime := A_TickCount - StartTime
-                    if (ElapsedTime > TimeoutMs) {
-                        TimeoutReached := true
-                        if (EnableLog) {
-                            AppendUtf8NoBom(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n")
-                        }
-                        break
-                    }
                     StatusText.Text := "正則搜尋: " . TargetWord . " (處理第" . LineNum . "行)"
+                }
+
+
+                if ((DllCall("kernel32\GetTickCount64", "UInt64") - StartTime) > TimeoutMs) {
+                    TimeoutReached := true
+                    if (EnableLog) {
+                        AppendUtf8NoBom(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n")
+                    }
+                    break
                 }
 
 
@@ -2039,6 +2044,15 @@ SearchRegexPatterns(TextContent, RegexPatterns) {
                             TimeoutReached := true
                             if (EnableLog) {
                                 AppendUtf8NoBom(LogPath, "⚠️ 達到最大匹配數限制！`r`n`r`n")
+                            }
+                            break 2
+                        }
+
+
+                        if ((DllCall("kernel32\GetTickCount64", "UInt64") - StartTime) > TimeoutMs) {
+                            TimeoutReached := true
+                            if (EnableLog) {
+                                AppendUtf8NoBom(LogPath, "⚠️ 超時！處理到第 " . LineNum . " 行`r`n`r`n")
                             }
                             break 2
                         }
@@ -2308,6 +2322,7 @@ CreateGlobalPopupWindow(Title, DetailText) {
     PopupWindows.Push(GlobalExpandGui)
 
 
+    ; 維護註解：首控制項須保持 ReadOnly 而非 Disabled，以確保彈窗取得鍵盤焦點並正常觸發 Escape 事件
     ResultEdit := GlobalExpandGui.Add("Edit", "x10 y10 w680 h390 VScroll ReadOnly")
     ResultEdit.SetFont("s10", "LXGW WenKai Light")
     ResultEdit.Text := DetailText
@@ -2384,7 +2399,7 @@ CloseAllPopupWindows(*) {
 
 ; ===================== 主視窗建立 =====================
 CreateMainGUI() {
-    global Config
+    global Config, g_ConfigWarning
     global MainGui, StatusText, TabControl, InputGroupBox, InputMethodCombo, FilePathEdit, BrowseBtn, ClosePopupsBtn, ReloadBtn
     global Tab1_GroupBox, Tab1_SamplingEdit, Tab1_StringLengthEdit, Tab1_MinDuplicateEdit, Tab1_ResultEdit, Tab1_ProgressBar
     global Tab2_DictCombo, Tab2_DictStatusText, Tab2_ContextRangeEdit, Tab2_QuoteCheckbox, Tab2_autoclipCheckbox, Tab2_CopyGlobalBtn, Tab2_GlobalExpandBtn, Tab2_ProgressBar, Tab2_ResultEdit
@@ -2395,7 +2410,7 @@ CreateMainGUI() {
     LoadResources()
 
 
-    MainGui := Gui("+Resize +MinSize800x600", "小說內容分析工具 v4.0.0")
+    MainGui := Gui("+Resize +MinSize800x600", "小說內容分析工具 v4.0.1")
     MainGui.OnEvent("DropFiles", OnFileDropped)
     MainGui.SetFont("s12", "LXGW WenKai Light")
 
@@ -2623,6 +2638,11 @@ CreateMainGUI() {
     MainGui.Show("w800 h700")
 
 
+    if (g_ConfigWarning != "") {
+        StatusText.Text := g_ConfigWarning
+    }
+
+
     ReloadSearchDictionary()
     ReloadReplaceDictionary()
     ReloadRegexDictionary()
@@ -2640,13 +2660,14 @@ CreateMainGUI() {
     DiagGui.SetFont("s10", "Consolas")
 
 
+    ; 維護註解：首控制項須保持 ReadOnly 而非 Disabled，以確保診斷視窗取得鍵盤焦點並正常觸發 Escape 事件
     DiagEdit := DiagGui.Add("Edit", "x10 y10 w580 h380 VScroll ReadOnly")
 
 
     DiagText := "=== 系統診斷信息 ===`r`n`r`n"
     DiagText .= "【版本信息】`r`n"
     DiagText .= "AHK 版本: " . A_AhkVersion . "`r`n"
-    DiagText .= "腳本版本: v4.0.0`r`n"
+    DiagText .= "腳本版本: v4.0.1`r`n"
     DiagText .= "設定檔路徑: " . ConfigPath . "`r`n`r`n"
 
 
@@ -2668,12 +2689,13 @@ CreateMainGUI() {
     DiagText .= "編輯器解析: " . ResolveEditorExecutable() . "`r`n`r`n"
 
 
-    DiagText .= "【v4.0.0 核心架構狀態】`r`n"
+    DiagText .= "【v4.0.1 核心架構狀態】`r`n"
     DiagText .= "- 純 UTF-8 無 BOM (UTF-8-RAW) 寫入: 已啟用`r`n"
     DiagText .= "- 工作列獨立分組 (NovelAnalyzer.v4): 已啟用`r`n"
     DiagText .= "- 幽靈 GUI 零建立管線: 已啟用`r`n"
     DiagText .= "- TAB4 精準匹配片段上下文修復: 已啟用`r`n"
     DiagText .= "- TAB3 .bak 備份前置安全門禁: 已啟用`r`n"
+    DiagText .= "- GetTickCount64 高頻超時與設定上界防護: 已啟用`r`n"
 
 
     DiagEdit.Text := DiagText
