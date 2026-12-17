@@ -80,207 +80,263 @@
 
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
-> **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`2.0.0` ｜ **2. 目標語系與編碼**：`繁體中文／多編碼自動偵測讀取 (UTF-8 / CP936 / CP950) 與純 UTF-8-RAW 無 BOM 寫入` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-DesktopScript`
+> **1. 目標版本號**：`3.0.0` ｜ **2. 目標語系與編碼**：`繁體中文 ／ UTF-8-RAW 無 BOM 寫入，UTF-8 相容讀取（輸出換行統一 CRLF）` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-DesktopScript`
 
 > **QATP 預判標籤總則與安全港閉環**：  
-> ① 阻斷簽核 (`[FAIL]`) 嚴格限縮於 P0 工安級、P1 架構安全級與法定契約項（含版本號未宣告／未遞增、硬編碼繁簡字表違規、`#Warn` 撞名、寫檔帶 BOM）。  
-> ② 輔助微調間距（如 `OnGuiResize` 控件 0px 貼邊）、合理 `By-Design` 邊界與非功能性寫法差異列為 P3 觀察項，嚴禁誤判 `[FAIL]`。
+> ① 阻斷簽核之 `[FAIL]` 預判嚴格限縮於 P0 工安級、P1 架構安全級及法定契約項（含版本號未宣告或未遞增）。  
+> ② 輔助性設計差異、純讀寫外部工具共存、外部資料驅動規則、合理跨軌排除項及非實質命名縮寫納入非失真安全港，僅得列為 P3 觀察項，嚴禁判 `[FAIL]`。  
+> ③ 嚴禁於 QATP 任何欄位使用實體代碼硬行號，一律使用上下文語意錨點定位。
 
 ---
 
-### 0. 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
+### 0. Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-QA 必須於展開測試案例表格前獨立執行以下五大底層排查，若發現問題須附「語意錨點、最小復現推演、實際 vs 預期、置信度」記錄於【3.3.1】：
+QA 必須於展開測試案例表格前獨立完成以下五大底層白箱排查，凡發現風險項目須完整附帶 4 要素記錄於報告 3.3.1：
 
-* **0.1 【外部進程調用、Shell 指令與路徑轉義漏洞排查】**：核查 `OpenFileWithEditor` 呼叫 `Run` 時執行檔與目標檔路徑是否雙引號包覆；核查 `SaveConfig`、`ExportResults`、`ExportDebugLog` 是否具備 `.tmp` 原子寫入與清理邏輯；核查是否已完全移除 `IniRead`／`IniWrite` 及遮蔽內建 `SplitPath` 之自定義函式。
-* **0.2 【字串與正則邊界吞噬排查】**：核查 `RegExEscapeWithPunctuation` 是否完整轉義 14 個 PCRE 元字元（特別是 `[`、`]`、`\`、`?`、`.`、`(`、`)`）並先以 PUA `Chr(0xE000)`～`Chr(0xE00A)` 隔離再展開為 `[.。]` 等安全字符類；核查 `SearchSingleBlock` 動態組裝正則是否鎖定 `[BOUNDARY: SINGLE_LINE]`、禁用 `s` (dotAll) 與無界 `.*`、且全部 `RegExMatch` 皆包覆於 `try / catch`。
-* **0.3 【系統資源競爭、死鎖、幽靈 GUI 與 GDI 句柄洩漏排查】**：核查 `StartComparison` 之 `g_IsComparing` 防重入與 `try / finally` 按鈕還原；核查 `OnGuiClose` 是否註銷 `OnMessage(0x202, ...)`、調用 `CancelAllTooltips()` 清除 `g_HideTooltipFuncs` 內所有計時器、調用 `ReleaseCustomIcon()` (`DestroyIcon`) 釋放大小圖示句柄，並確認無隱藏幽靈 `Gui()` 建立。
-* **0.4 【全域頂層語法與入口盲區排查 (Zero-Meltdown Audit)】**：依 **AHK v2 五大真理** 審查全檔：
-  1. `:=` 為唯一賦值運算子，`=`／`==`／`!==` 為合法比較運算子；
-  2. assume-local 函式對全域變數僅讀取、或對全域 `Map`／`Array`／`Object` 進行鍵值／屬性寫入均合法免 `global`（僅重新指派全域識別碼本身須宣告 `global`）；
-  3. 反引號 `` ` `` 為唯一逸出字元，反斜線 `\` 恒為普通路徑字元；
-  4. GUI 控制項（`ClickCopyCheckbox.Value`、`DebugCheckbox.Value` 等）本身即為狀態單一真理源，免宣告鏡像全域變數；
-  5. 核驗無任何函式內區域變數與全域函式／全域變數撞名（如 `compareTexts` 與 `CompareTexts`），並確認腳本內零硬編碼繁簡對照表。
-* **0.5 【權限邊界、降級路徑與救援可行性排查】**：核查腳本未擅加 `A_IsAdmin` 或 `*RunAs` 以保護 `DropFiles` UIPI 通路；核查外部字典 (`dicts\*.txt`、`t2s_dict.txt`)、自訂 `.ico` 與 Notepad++ 均具備平滑降級路徑，缺漏時不拋未處理例外且不阻斷啟動。
+* **0.1 【外部進程調用、檔案原子保護與路徑轉義漏洞排查】**：
+  * 核查 `SaveConfig` 內 `.tmp` 先刪除後以 `FileOpen(..., "w", "UTF-8-RAW")` 寫入並執行 `FileMove(..., 1)` 之原子覆蓋流程，確認寫入失敗時不毀損原 `config.ini`。
+  * 核查 `ResolvePath` 對相對／絕對路徑之拼接邏輯及 `DetectNotepadPlusPlusPath` 各候選路徑拼接，確認無雙重反斜線異常或未受 `try` 保護之進程探測崩潰。
+* **0.2 【字串與正則邊界吞噬排查】**：
+  * 複掃 `RemoveDuplicateChaptersRegex` 之 `ChapterRegex` 與 `SpecialRegex`、`ProcessChapterNumbers` 雙階段正則、`ProcessChapterTitleSequences`、`ExtractChapterTitlesForExport`、`ParseModifiedChapterList` 及 `ExecuteChapterFunction` 之 `(\r\n){3,}`，確認無 `.*` 搭配 `s` 修飾符之跨行吞噬、無空交替分支，且 `LoadConfig` 僅依第一個 `=` 切分而不截斷正則內 `=` 號。
+  * 複掃 `IsBodyNarrativeLine` 與 `InStr` 前置剪枝對 `ProcessChapterNumbers`、`DetermineChapterPaddingDigits`、`RemoveDuplicateChaptersRegex`、`ProcessChapterTitleSequences`、`ParseChapterFormatForUpDown`、`ReorderChapterNumbersMain` 與 `CheckMissingItems` 之一致性覆蓋。
+* **0.3 【系統資源競爭、死鎖、幽靈 GUI 與 GDI 句柄洩漏排查】**：
+  * 核查 `g_ToastGui` 每次重建前是否確實執行 `SetTimer(HideToastCallback, 0)` 與銷毀舊實例；`CloseMainApp` 是否依序設定 `g_IsClosing := true`、停止 `HideToastCallback` 與 `HideToolTip` 計時器、銷毀視窗並透過 `ReleaseCustomIcon` 呼叫 `DestroyIcon` 釋放 `g_MainIconH` 與 `g_ExportIconH`。
+  * 核查 `CheckMissingItems` 是否改用 `FoundSet := Map()` 達成單層線性查詢，確認無殘留巢狀 $O(N^2)$ 迴圈。
+* **0.4 【全域頂層語法與入口盲區排查 (Zero-Meltdown Audit)】**：
+  * 核查頭部前 10 行 `; Version: 3.0.0`、`#Requires AutoHotkey v2.0`、`#SingleInstance Force`、`#Warn` 與 `SetCurrentProcessExplicitAppUserModelID`，以及全碼無 AHK v1 遺留語法。
+  * 審查須嚴格遵守 **AHK v2 五大語法真理**：
+    ① `:=` 為唯一賦值運算子，`=`／`==` 為合法比較運算子；
+    ② Assume-local 函式對全域變數僅作純讀取、或對全域 `Map`／`Array`／`Object` 進行成員屬性／鍵值寫入與方法呼叫均合法且免 `global`（僅重新指派全域識別碼本身須 `global`）；
+    ③ 反引號 `` ` `` 為唯一逸出字元，反斜線 `\` 恒為普通路徑字元；
+    ④ 狀態由 GUI 控制項（`Control.Value`）或實體 INI 持有者，免宣告鏡像全域變數；
+    ⑤ AHK v2 原生函式與標準 Win32 API 呼叫（`SetCurrentProcessExplicitAppUserModelID`、`LoadImageW`、`SendMessage`、`DestroyIcon`、`WinGetProcessPath`、`WinSetTransparent`、`UTF-8-RAW`）均為合法實作。
+* **0.5 【權限邊界、降級路徑與救援可行性排查】**：
+  * 核查全碼是否維持標準 `User` 權限（無 `A_IsAdmin` 與 `*RunAs`）；確認 `IconPath`、`SoundSuccessPath`、`SoundErrorPath`、`NotepadPlusPlusPath` 缺失或留空時均可平滑降級；確認 `HideToastCallback` 與 `HideToolTip` 皆採具名函式（無匿名閉包內 `try`）且卡死時可不依賴既有視窗透過托盤／`taskkill`／`#SingleInstance Force` 重啟脫困。
 
 ---
 
-### 1. 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
+### 1. 架構妥協與驗收豁免須知 (By-Design Exceptions)
 
-1. **【豁免項 BD-01】外部繁簡字典選配範圍限制**
-   - **預期排除邊界**：系統採零內建字表設計，未配置 `dicts\*.txt` 或 `t2s_dict.txt` 時自動降級為純原文比對；不在外部字典覆蓋範圍內的冷僻異體字（或跨超 3 行以上之破碎段落）不強制保證匹配。
-   - **異常邊界聲明**：若外部字典存在且合法（符合 `繁體=簡體` 格式），不得因解析錯誤或編碼問題無視字典或彈窗阻斷。
-   - **不可豁免鐵律自查**：無衝突（冷啟動與主流程無條件存活，不引發資料損壞）。
-
-2. **【豁免項 BD-02】無上下文孤立屏蔽區塊跳過**
-   - **預期排除邊界**：當母板某屏蔽區塊左右截斷後之可用上下文總字元數 `＜ 2`（例如獨立整行僅有 `***`）時，為避免對全書海量誤配，予以跳過並在詳細報表標註 `(前後文過短，無法定位)`。
-   - **異常邊界聲明**：只要左右截斷後可用上下文合計 `≥ 2` 字元，即不得誤判為過短跳過。
-   - **不可豁免鐵律自查**：無衝突（不靜默丟失正常語境，且於詳細報表顯式通報）。
-
-3. **【豁免項 BD-03】右側簡體還原詞之母板側翼拼接策略**
-   - **預期排除邊界**：當比對源為簡體站點時，為避免一對多簡轉繁歧義（如 `发` 誤轉 `髮／發`）污染原文，右側採「母板原始含空白前文 ＋ 比對源原始 `ReplacedText` ＋ 母板原始含空白後文」拼裝，並在詳細報表附註 `ℹ️ [含繁簡差異]` 供人工核對，不直接原地修改母板原檔。
-   - **異常邊界聲明**：不得將比對站之外圍簡體字或異體標點（如 `“”`）倒灌至母板前／後文側翼中。
-   - **不可豁免鐵律自查**：無衝突（杜絕右側污染母板既有結構，保護下游字典品質）。
+1. **正文防護閾值界線（`IsBodyNarrativeLine`）**
+   * **預期排除邊界**：行長超過 60 字元或含有全形句號 `。` 之段落判定為小說正文敘述句，在轉數字、補零、去重、序號與缺漏統計中故意略過並保留 `RawLine` 原貌。
+   * **異常邊界（不豁免）**：若正常短章節標題（`≤ 60` 字且不含 `。`）被誤判為正文略過，或該行於一般情況下遭到 `Trim` 洗掉縮排，則屬實質缺陷。
+   * **不可豁免鐵律自查**：無衝突（防護正文資料不被誤改，符合資料無損底線）。
+2. **唯一保留之數量不匹配互動彈窗**
+   * **預期排除邊界**：全系統已取消完成／錯誤／警告 `MsgBox`，唯獨頁籤 4 匯入時若 `ModifiedChapters.Length != ExtractedChaptersForExport.Length`，保留 `YesNo` 確認 `MsgBox` 以防止整本書錯位覆蓋；選擇 `Yes` 後仍依前 N 筆順序替換並略過溢出項屬模型原生邊界。
+   * **異常邊界（不豁免）**：除上述數量不匹配確認外，若 Tab 1～4 完成或一般錯誤仍彈出阻塞式 `MsgBox`，判定為違規缺陷。
+   * **不可豁免鐵律自查**：無衝突（雙重確認正是為阻斷資料實質錯位損壞）。
+3. **外部編輯器探測基礎設施保留範圍**
+   * **預期排除邊界**：`[Paths] NotepadPlusPlusPath` 與 `DetectNotepadPlusPlusPath()` 依規格保留作為組態與四級探測基礎設施，不在頁籤 4 或 `ExportImportGui` 額外新增啟動外部編輯器之按鈕，匯入維持自 `A_Clipboard` 讀取。
+   * **異常邊界（不豁免）**：若 `DetectNotepadPlusPlusPath()` 在運行中無 Notepad++ 實例或路徑缺失時拋出未捕捉例外造成當機，則屬實質缺陷。
+   * **不可豁免鐵律自查**：無衝突（不影響入口存活與剪貼簿資料完整）。
+4. **零 `Sleep` 讓步等待計時模型**
+   * **預期排除邊界**：上緣吐司與 ToolTip 皆採單次負值 `SetTimer` 非阻塞自動銷毀，刻意不使用 `Sleep` 阻斷主執行緒訊息迴圈；`DurationMs` 設為 `0` 時停用彈出吐司僅更新狀態列。
+   * **異常邊界（不豁免）**：若多次快速連按造成舊 `ToastGui` 殘留未銷毀或程式關閉時因計時器觸發拋出控制項已銷毀例外，則屬 P0／P1 缺陷。
+   * **不可豁免鐵律自查**：無衝突（無隱藏資源洩漏）。
 
 ---
 
 ### 2. 四大維度測試案例清單 (Test Cases)
 
-#### 維度一：新功能與核心重構驗收 (`QP-Track3-*`)
+#### 維度一：新功能與核心重構驗收 (`QP-Track3-NEW-xx`)
 
-* **QP-Track3-01：頭部版本宣告、獨立工作列與零內建字表合規**
-  - **測試情境**：檢查腳本頭部宣告、工作列識別設定及是否嚴格遵守零內建繁簡字表鐵律。
-  - **操作步驟**：檢查腳本頂部前 10 行宣告、全域變數定義與執行前之 `DllCall` 初始化位置，並掃描全腳本是否有硬編碼繁簡對照表。
-  - **預期結果**：前 10 行包含 `; Version: 2.0.0`、`#Requires AutoHotkey v2.0`、`#Warn`；頂部建窗前呼叫 `SetCurrentProcessExplicitAppUserModelID("MaskDiffTool.v2")`；全腳本零硬編碼繁簡對照 `Map`。
-  - **語意錨點推演**：位於腳本最頂層宣告區緊鄰 `#SingleInstance Force` 與 `CreateMainGUI` 內 `MainGui := Gui(...)` 之前。
+* **`QP-Track3-NEW-01`：法定頭部宣告、AUMID 識別與純 UTF-8 無 BOM 腳本契約**
+  * **測試情境**：驗證腳本檔案頭標、工作列獨立識別初始化與檔案本身之位元組編碼格式。
+  * **操作／驗證步驟**：檢視檔案前 10 行標頭與執行序最頂部呼叫，並以位元組角度確認腳本檔案與 `config.ini` 寫出編碼設定。
+  * **預期結果**：前 10 行內必須包含 `; Version: 3.0.0`、`#Requires AutoHotkey v2.0`、`#SingleInstance Force`、`#Warn`；所有建窗前優先執行 `DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "WStr", "TextTitleProcessor.v3")`；實體檔案儲存與寫檔契約全數採用純 UTF-8 無 BOM（`UTF-8-RAW`）。
+  * **語意錨點推演**：位於腳本最頂部前 10 行及 `DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", ...)` 處。
 
-* **QP-Track3-02：外部繁簡字典自動探索鏈、升冪覆蓋律與平滑降級**
-  - **測試情境**：驗證 `dicts\*.txt` 升冪載入與後檔覆蓋、回退 `t2s_dict.txt`、以及無字典時平滑降級。
-  - **操作步驟**：(A) 於 `A_ScriptDir "\dicts\"` 放入 `01_base_1to1.txt`、`02_multi_to_one.txt`（含同 Key 映射）與 `03_custom_variants.txt`（含 `後=后` 等覆蓋項），觀察載入結果與註解／空行過濾；(B) 移除 `dicts\` 保留 `t2s_dict.txt`；(C) 移除所有字典檔啟動程式。
-  - **預期結果**：情況 (A) 依檔名升冪讀入，`03` 成功覆蓋 `02` 同 Key 條目，狀態列顯示載入檔數與條目數；情況 (B) 改載入 `t2s_dict.txt`；情況 (C) 正常啟動並顯示 `未載入字典（純原文比對）`，不彈任何錯誤視窗。
-  - **語意錨點推演**：`LoadExternalDicts` 內 `SortStringArray(fileNames)` 處、`ParseDictFile` 內 `g_DictMap[trad] := simp` 與 `trad !== simp` 處。
+* **`QP-Track3-NEW-02`：`config.ini` 冷啟動自動建檔、BOM 容錯與 `.tmp` 原子寫回**
+  * **測試情境**：無 `config.ini` 初次啟動、手動塞入帶 UTF-8 BOM（`0xFEFF`）之舊設定檔、以及觸發寫回時之檔案完整性。
+  * **操作／驗證步驟**：追蹤 `LoadConfig` 遇檔案不存在分支與讀檔後 `LTrim(RawText, Chr(0xFEFF))` 處理；追蹤 `SaveConfig` 寫入 `.tmp` 後呼叫 `FileMove(..., 1)` 之錯誤處理。
+  * **預期結果**：無 `config.ini` 時自動生成含 `[Paths]`、`[Theme]`、`[Toast]`、`[Defaults]`、`[RegexPresets]` 5 大區段之純 `UTF-8-RAW` 檔案；讀入含 BOM 字元時能正常剝除不污染第一個區段名稱；寫回採 `.tmp` ＋ `FileMove` 原子覆蓋，全碼無任何 `IniRead` 或 `IniWrite` 呼叫。
+  * **語意錨點推演**：位於 `LoadConfig` 內 `if (!FileExist(g_ConfigPath))` 與 `LTrim(RawText, Chr(0xFEFF))` 處，以及 `SaveConfig` 內 `FileOpen(TmpPath, "w", "UTF-8-RAW")` 與 `FileMove(TmpPath, g_ConfigPath, 1)` 處。
 
-* **QP-Track3-03：O(L) 字典查找與純 UTF-8 無 BOM 組態讀寫 (`config.ini`)**
-  - **測試情境**：驗證 `NormalizeWithDict` 效率與 `config.ini` 無 BOM 讀寫及深層回退夾逼。
-  - **操作步驟**：檢查 `NormalizeWithDict` 實作演算法；提供缺鍵、非法字串、與 `ContextRange=999`／`-5` 之 `config.ini` 啟動程式，並於變更選項後關閉視窗檢視 `config.ini` 位元組頭與換行符。
-  - **預期結果**：單字條目採 `Loop Parse` O(1) `Map` 查找（無巢狀 `StrReplace` 遍歷整本字典）；越界 `ContextRange` 自動夾逼回 `2..50` 並預設回退 `10`；寫回之 `config.ini` 採 `UTF-8-RAW` 無 BOM（無 `EF BB BF`）且換行為 `\r\n`；全面無 `IniRead`／`IniWrite`。
-  - **語意錨點推演**：`NormalizeWithDict` 內 `Loop Parse workStr` 處、`LoadConfig` 內 `ClampInt(keyVal, 2, 50, 10)` 處、`SaveConfig` 內 `FileAppend(iniOut, tmpPath, "UTF-8-RAW")` 處。
+* **`QP-Track3-NEW-03`：INI 首等號切分防截斷與未知區段／自訂鍵完整保留**
+  * **測試情境**：`[RegexPresets]` 內含有 `=` 之複雜正則表達式（例如含 lookahead／字元集等號）及使用者於 `config.ini` 新增未知 `[Custom]` 區段或未知鍵值。
+  * **操作／驗證步驟**：追蹤 `LoadConfig` 之 `EqPos := InStr(Trimmed, "=")` 解析邏輯與 `SaveConfig` 對 `SectionOrder`／`KeyOrder`／`RawSections` 之序列化迴圈。
+  * **預期結果**：僅以第一個 `=` 切分 `Key` 與 `Val`，正則表達式內部所有 `=` 號完整無截斷；未知區段與 Schema 外自訂鍵值於執行 `SaveConfig` 後依原順序完整寫回不遺失。
+  * **語意錨點推演**：位於 `LoadConfig` 內 `EqPos := InStr(Trimmed, "=")` 處與 `SaveConfig` 內 `for SecName in g_Config.SectionOrder` 迴圈處。
 
-* **QP-Track3-04：單次預處理索引與固定 1 字起算捕獲（修復短詞漏抓）**
-  - **測試情境**：驗證消滅 O(N²) 重複清洗，並針對 8 顆星 (`********`) 還原 1～2 字詞。
-  - **操作步驟**：以母板含 `她說********好嗎`、比對源含 `她說操好嗎`（1 字）或 `她說王八好嗎`（2 字）測試比對，並檢視比對索引建構位置。
-  - **預期結果**：`BuildCompareIndex` 僅於進入母板迴圈前執行一次空白清洗與有效行過濾（合法 2 字以上含中文短句不誤殺）；`SearchSingleBlock` 正則為 `(.{1,maxCap}?)`，成功捕獲 1 字 `操` 與 2 字 `王八`。
-  - **語意錨點推演**：`CompareTexts` 內 `indexBundle := BuildCompareIndex(...)` 處、`SearchSingleBlock` 內 `pattern := beforePat . "(.{1," . maxCap . "}?)" . afterPat` 處。
+* **`QP-Track3-NEW-04`：`[Theme]` 淡紫高對比配色與 Win32 `Tab3` 無白底反差驗證**
+  * **測試情境**：檢查 `MainGui`、`TabCtrl` 4 個分頁內控制項及 `ExportImportGui` 套用 `[Theme]` 預設色碼後之背景與文字層次一致性。
+  * **操作／驗證步驟**：檢視 `CreateGUI` 與 `CreateExportImportGUIWindow` 中 `BackColor`、`-Theme`、`BackgroundTrans`、`Background` 及字體色碼（`TextColor`／`AccentColor`／`WarnColor`／`MutedColor`／`StatusBgColor`／`StatusTextColor`）設定。
+  * **預期結果**：`MainGui` 與 `ExportImportGui` 底色正確套用 `BgColor`（`a1a0d1`）；`TabCtrl` 套用 `-Theme` 搭配子文字 `BackgroundTrans` 與核選／單選框明確指定 `BgColor` 底色，消除 Win32 視覺主題白塊反差；底部狀態列以 `StatusBgColor`（`1E1E38`）承載 `StatusTextColor`（`F4F3FF`）呈現清晰對比。
+  * **語意錨點推演**：位於 `CreateGUI` 內 `TabCtrl := MainGui.Add("Tab3", ... "-Theme"` 與底部狀態列宣告區，以及 `CreateExportImportGUIWindow` 內 `ExportImportGui.BackColor` 處。
 
-* **QP-Track3-05：獨立連續屏蔽區塊切分與遇鄰近屏蔽符強制截斷**
-  - **測試情境**：同段出現相距甚遠之兩處 `*` 及相近鄰接 `*`，驗證各區塊互不干擾且不跨 `*` 黏合上下文。
-  - **操作步驟**：輸入母板行 `甲乙丙**丁戊己，其餘百字略過，庚辛壬***癸子丑` 及鄰近 `前文**中段***後文`，觀察 `ExtractMaskBlocks` 與前後截斷邊界。
-  - **預期結果**：拆分為各自獨立之 `Block_k`；擷取 `BeforeClean`／`AfterClean` 時以 `leftBound`／`rightBound` 限制絕不跨越鄰近屏蔽區塊；使用者調整 `ContextRangeEdit`（如改為 `5` 或 `15`）時前後文長度真實跟隨變化。
-  - **語意錨點推演**：`CompareTexts` 內 `leftBound := (idx ＞ 1) ? ...` 與 `rightBound := (idx ＜ blkCount) ? ...` 處、`GetClampedContextRange` 處。
+* **`QP-Track3-NEW-05`：底部常駐四態燈號、缺漏點擊複製與非阻塞上緣吐司取代 `MsgBox`**
+  * **測試情境**：分別測試 Tab 1～4 執行空剪貼簿、無匹配、正則錯誤、正常完成、以及存在缺漏章節／集數時之回饋流程與「吐司提示」開關即時存檔。
+  * **操作／驗證步驟**：追蹤 `SetStatus` 四態分支（`ready`／`ok`／`warn`／`err`）、`CopyMissingReportOnClick`、`OnToastEnabledToggle`、`ShowToast`、`HideToastCallback` 與各業務入口之錯誤／完成分支。
+  * **預期結果**：Tab 1～4 完成與一般錯誤均不觸發 `MsgBox`；燈號依狀態切換 `94A3B8`／`4ADE80`／`FACC15`／`F87171` 並連動 `PlaySound`；有缺漏時亮黃燈暫存 `g_LastMissingReport` 且單擊燈號或狀態文字立即複製完整報告並彈出吐司；切換「吐司提示」即寫回 `Toast.Enabled`；`ShowToast` 建立 `+AlwaysOnTop -Caption +ToolWindow +E0x08000020` 非激活穿透視窗，定錨主視窗上方並以具名 `SetTimer` 自動銷毀。
+  * **語意錨點推演**：位於 `SetStatus`、`CopyMissingReportOnClick`、`ShowToast`、`HideToastCallback`、`OnToastEnabledToggle` 與 `FinalizeProcessing` 處。
 
-* **QP-Track3-06：母板 `OrigPosMap` 保護側翼還原與兩段式跨行檢索**
-  - **測試情境**：驗證母板帶空白及繁體引號對上簡體異體引號比對源時，及異站斷行拆成 2～3 行時之匹配與輸出正確性。
-  - **操作步驟**：(A) 母板輸入 `她 說「這 個 *** 嗎？」`，比對源（載入字典）輸入 `她说“这个坏蛋吗？”`；(B) 母板單行長句在比對源拆為相鄰兩行或三行。
-  - **預期結果**：情況 (A) 產生 `她 說「這 個 *** 嗎？」 <> 她 說「這 個 坏蛋 嗎？」`（完整保留母板空白與 `「」` 繁體側翼，詳細報表附註 `ℹ️ [含繁簡差異]`）；情況 (B) 第 1 段單行未命中時自動轉由 `CrossWindows` 命中並標註 `[跨行匹配: 第 X-Y 行]`。
-  - **語意錨點推演**：`CompareTexts` 內 `origBefore`／`origMask`／`origAfter` 透過 `posMap` 切取處、`SearchSingleBlock` 內 `CrossWindows` 迴圈處。
+* **`QP-Track3-NEW-06`：頁籤 1 中文「兩」字轉換、無空白標題相容與正文敘述句防護**
+  * **測試情境**：輸入混合 `第兩百零五章標題`、`第一章標題`、`　　第三話還沒說完，他就轉身離開。` 以及超過 60 字元且帶「第」字之無句號長敘述句。
+  * **操作／驗證步驟**：推演 `DetermineChapterPaddingDigits`、`ProcessChapterNumbers`（階段 1 與階段 2）與 `ConvertChineseToArabic` 對上述各行之分支路徑。
+  * **預期結果**：`第兩百零五章標題` 正確轉為 `第205章 標題`；`第一章標題` 相容補零與補空格為 `第001章 標題`（依最大章數決定位數）；含 `。` 或長度 `＞ 60` 字元之行命中 `IsBodyNarrativeLine(Trimmed)` 防護，完全跳過正則轉換並保留原始縮排與全文；不含 `"第"` 字元之行由 `InStr` 快速剪枝直接略過。
+  * **語意錨點推演**：位於 `IsBodyNarrativeLine`、`ConvertChineseToArabic` 內 `ChineseNumbers` 映射表、`DetermineChapterPaddingDigits` 及 `ProcessChapterNumbers` 雙階段迴圈處。
 
-* **QP-Track3-07：多變體屏蔽符、偽還原過濾與純淨 `<>` 一鍵複製**
-  - **測試情境**：驗證變體屏蔽符 `□■×※`、比對源同樣打碼之偽還原剔除，及純淨規則複製功能。
-  - **操作步驟**：勾選 `偵測變體屏蔽符(□■×※)`，比對源抓回內容含 `□` 或 `*`；執行比對後點擊 `複製純淨 <> 規則` 按鈕（及勾選 `完成後自動複製純淨規則` 重測）。
-  - **預期結果**：含屏蔽符之假還原於詳細報表標註 `⚠️ [比對源仍為屏蔽符]` 且不寫入 `g_LastCleanRules` 與替換報表；純淨複製剪貼簿內容完全不含 `=== 替換報表 ===`、時間戳記與 `總計:` 行，僅含純粹 `\r\n` 分隔之 `<>` 規則。
-  - **語意錨點推演**：`CompareTexts` 內 `ContainsMaskSymbol(hit.ReplacedText, maskTokens)` 處、`GenerateReplaceReport` 內 `g_LastCleanRules` 組裝處、`CopyCleanRules` 處。
+* **`QP-Track3-NEW-07`：`RemoveDuplicateChaptersRegex` 特殊獨立標題與等號分隔線去重**
+  * **測試情境**：輸入成對 `番外1` ／ `===============` ／ 空行 ／ `番外1`、成對 `序章` ／ 空行 ／ `序章`、含正文之 `番外 1：初遇` ／ `這是正文。` ／ `番外 1：初遇`，以及近似普通詞彙之正文行（如 `序幕拉開了`）。
+  * **操作／驗證步驟**：追蹤 `RemoveDuplicateChaptersRegex` 內分支 A（`ChapterRegex`）與分支 B（`SpecialRegex`）之條件匹配、`OnlyEmptyLinesBetween` 狀態轉移與 `SkipLines` 標記邏輯。
+  * **預期結果**：僅夾有空行或 `^=+$` 分隔線之重複 `番外1`／`序章` 等獨立標題，連同中間分隔線與空行一併刪除；中間夾有正文者 `OnlyEmptyLinesBetween` 轉為 `false` 予以保留；`序幕拉開了` 等未達尾端邊界條件之詞彙不誤命中分支 B。
+  * **語意錨點推演**：位於 `RemoveDuplicateChaptersRegex` 內 `SpecialRegex` 定義及 `while (j <= Lines.Length)` 迴圈處。
 
-* **QP-Track3-08：四級編碼自動偵測讀取與 Notepad++ 三級探測開啟**
-  - **測試情境**：驗證無 BOM `UTF-8`、`CP936` (GBK)、`CP950` (Big5) 自動無阻塞讀取，及匯出開啟流程。
-  - **操作步驟**：分別載入 UTF-8 BOM、純 UTF-8、GBK (`CP936`)、Big5 (`CP950`) 中文小說文本；執行 `匯出結果` 並檢查匯出檔案編碼、換行符與外部開啟邏輯。
-  - **預期結果**：GBK 與 Big5 檔自動依分數勝出並於狀態列及詳細報表正確標示編碼（無阻塞 `MsgBox`）；匯出結果寫入 `UTF-8-RAW` 無 BOM 且為 `\r\n`；開啟外部編輯器依序探測設定路徑、運行中 `notepad++.exe`／標準目錄、降級 `notepad.exe`，參數皆以雙引號包覆。
-  - **語意錨點推演**：`ReadTextFromPathOrEdit` 內 `CalcEncodingScore` 比較鏈處、`ResolveNotepadPlusPath` 處、`ExportResults` 內 `FileAppend(..., "UTF-8-RAW")` 處。
+* **`QP-Track3-NEW-08`：頁籤 3 動態正則範本系統與全形空格修剪**
+  * **測試情境**：切換下拉選單載入預設範本；輸入含 `=` 正則點擊 `[儲存/覆蓋]` 測試合法名與非法名（空名、含 `=`／`[`／`]`）；連續點擊 `[刪除]` 至範本數歸零；以含全形空格 `　` 之文本執行 `CheckChapterContent`。
+  * **操作／驗證步驟**：追蹤 `PopulateRegexPresetDropdown`、`OnRegexPresetChange`、`OnRegexPresetSave`、`OnRegexPresetDelete`、`EnsureDefaultRegexPresets(g_Config, false)` 與 `CheckChapterContent` 內 `Trim` 及空白剝除正則。
+  * **預期結果**：下拉切換即時更新 `ContentCheckRegexEdit` 並寫回 `LastRegexPreset`；非法名稱被狀態列紅燈與吐司攔截；合法名稱寫入 `[RegexPresets]` 並保留正則內 `=` 號；刪光最後一組時自動補回保底範本 `正則1（含標題）` 不使下拉選單為空；`CheckChapterContent` 正確修剪與剝除 `\x{3000}` 全形空白。
+  * **語意錨點推演**：位於 `OnRegexPresetChange`、`OnRegexPresetSave`、`OnRegexPresetDelete` 處，以及 `CheckChapterContent` 內 `Trim(Lines[A_Index], " `t`r`n　")` 與 `RegExReplace(ContentText, "[\s\x{3000}]", "")` 處。
 
----
-
-#### 維度二：關鍵防禦機制實體存活審查 (`TC-REG-*`)
-
-* **TC-REG-01：正則轉義防崩潰與 `[\\.。]` 誤配修復及換行存活性驗證**
-  - **測試情境**：驗證母板含 `[`、`]`、`\`、`.`、`?`、`*` 等特殊字符及多段落換行樣本處理時不閃退且維持換行結構。
-  - **操作步驟**：於上下文放入 `[註1]`、`a\b.c` 及多行分段文本執行比對，並檢視詳細報表、替換報表與匯出檔之換行結構。
-  - **預期結果**：`RegExEscapeWithPunctuation` 先轉義 14 個元字元並以 `MARK_BACKSLASH` 隔離 `\\`，`MARK_PERIOD` 展開為 `[.。]`（不含多餘 `\\`）；所有動態 `RegExMatch` 皆受 `try / catch` 保護不閃退；報表、匯出檔與 `config.ini` 之 `\r\n` 多行換行結構完整存活，無被壓扁為單行之現象。
-  - **語意錨點推演**：`RegExEscapeWithPunctuation` 內 `MARK_BACKSLASH` 與 `[.。]` 替換處、`SearchSingleBlock` 內 `try` 包覆 `RegExMatch` 處。
-
-* **TC-REG-02：既有互動、拖曳權限、單一真理源與 5 組熱鍵存活**
-  - **測試情境**：驗證 v1.9 所有原有工作流、熱鍵與拖曳權限（`.txt`／`.TXT`）無迴歸。
-  - **操作步驟**：測試單檔與雙檔 `.TXT` 拖曳並切換 Radio；測試 `交換↕`（路徑與手動文本框）、`清空所有`、`點擊複製結果` 開關、`調試模式` 匯出、及 `^Enter`／`^l`／`^e`／`^s`／`^d` 作用域。
-  - **預期結果**：無 UAC 提權代碼干擾 `DropFiles`；`OnFileDropped` 使用 `StrLower(outExt) == "txt"` 不分大小寫接收；`交換↕` 同步交換路徑與手動框；5 組熱鍵僅於 `WinActive(MainGui.Hwnd)` 生效；狀態全由控制項直接持有，無鏡像全域變數。
-  - **語意錨點推演**：`OnFileDropped` 內 `SplitPath` 處、`OnSwapFiles` 處、`#HotIf` 區塊處。
+* **`QP-Track3-NEW-09`：`MainGui` 與 `ExportImportGui` 動態縮放佈局與邊界釘選**
+  * **測試情境**：對 `MainGui`（特別是頁籤 3 內文檢查與頁籤 1／2／4 主按鈕）及 `ExportImportGui` 進行拖拉縮大、縮小至最小限制及最小化操作。
+  * **操作／驗證步驟**：追蹤 `OnMainGuiSize` 與 `OnExportGuiSize` 之 `MinMax == 1` 防護、寬高極小值夾逼（`Max`）與各控制項 `Move` 公式。
+  * **預期結果**：最小化（`MinMax == 1`）時不執行錯亂座標重算；非最小化縮放時 `TabCtrl` 與頁籤 3 下拉列／輸入框／檢查結果框隨動延展，底部狀態列穩定釘選於 `Height - 46` 且不與 `TabCtrl` 重疊；`ExportImportGui` 之 `ChapterListEdit` 隨動擴展且底部三按鈕與提示列等比釘選下緣不裁切。
+  * **語意錨點推演**：位於 `OnMainGuiSize` 與 `OnExportGuiSize` 函式主體處。
 
 ---
 
-#### 維度三：架構風險與極端情境識別 (`TC-RISK-*`)
+#### 維度二：關鍵防禦機制實體存活審查 (`QP-Track3-REG-xx`)
 
-* **TC-RISK-01：GUI 動態縮放、最小化保護與生命週期清理防洩漏**
-  - **測試情境**：驗證 `OnGuiResize` 在最小化／最大化／極小尺寸下的佈局穩定性與關閉時句柄／計時器／訊息掛鉤銷毀。
-  - **操作步驟**：檢視 `OnGuiResize` 在 `minMax == -1` 與極限寬高下的座標算式；檢視 `OnGuiClose` 與 `Handle_WM_LBUTTONUP` 防護。
-  - **預期結果**：`minMax == -1` 直接 `return` 不產生負寬高；四象限與按鈕進度列隨視窗縮放平順重排不重疊截斷；`OnGuiClose` 先取消 `OnMessage(0x202, ..., 0)`、呼叫 `CancelAllTooltips()`、寫回 `config.ini`、呼叫 `ReleaseCustomIcon()` (`DestroyIcon`) 後銷毀視窗退出，點擊複製於控件銷毀期受 `try / IsObject` 保護不拋例外。
-  - **語意錨點推演**：`OnGuiResize` 處、`OnGuiClose` 處、`Handle_WM_LBUTTONUP` 內 `try` 防護處。
+* **`QP-Track3-REG-01`：純 UTF-8 無 BOM 寫檔與禁止原生 INI API 防禦**
+  * **測試情境**：驗證全碼持久化寫檔行為是否全面符合無 BOM 鐵律。
+  * **操作／驗證步驟**：全域掃描檔案寫入、INI 讀寫相關呼叫點。
+  * **預期結果**：僅存 `SaveConfig` 採 `"UTF-8-RAW"` 透過 `.tmp` ＋ `FileMove(..., 1)` 寫檔；全碼零 `IniRead`、零 `IniWrite`、零帶 BOM 寫入參數（如 `"UTF-8"` 寫檔）。
+  * **語意錨點推演**：位於 `SaveConfig` 尾段 `try` 寫檔區塊處。
 
-* **TC-RISK-02：防連點重入鎖定與大文本極端邊界保護**
-  - **測試情境**：驗證比對執行中連點按鈕／熱鍵、空文本／缺失檔、及非 1 對 1 自訂字典之索引安全性。
-  - **操作步驟**：檢查 `StartComparison` 重入鎖與 `finally` 保護；檢查 `BuildNormWithPosMap` 及 `SliceCleanFromNormRange` 在自訂多字詞映射下的邊界夾逼；檢查 `ReadTextFromPathOrEdit` 遇缺失檔案與空框之處理。
-  - **預期結果**：`g_IsComparing` 防止重入，任何提早 `return` 或例外均經 `finally` 恢復 `StartBtn.Enabled := true`；自訂多字字典透過 `normToCleanMap` 正確回映 `CleanLine` 範圍不越界；空輸入與缺失檔跳出友善提示不當機。
-  - **語意錨點推演**：`StartComparison` 內 `try / finally` 處、`SliceCleanFromNormRange` 內 `Min(normToCleanMap.Length, ...)` 處。
+* **`QP-Track3-REG-02`：頁籤 1 不可變 6 階段執行順序與兩階段去重邊界防迴歸**
+  * **測試情境**：輸入含行首全形空白、中文數字、純重複＋`==` 分隔線、及含正文真實重複（4 集以上）之複合文本。
+  * **操作／驗證步驟**：逐階段追蹤 `ExecuteChapterFunction` 呼叫順序及 `ProcessChapterDuplicateTitles` 之合併計數邏輯。
+  * **預期結果**：嚴格維持 `PreprocessEmptyLines` ➔ `ProcessChapterNumbers` ➔ `RemoveDuplicateChaptersRegex` ➔ `ProcessChapterTitleSequences` ➔ `ConvertToUpDownFormat_Unified` ➔ `(\r\n){3,}` ➔ `CheckMissingChapters` 順序；純重複被直接刪除，真實重複依 `Config.Chapter` 加註 `（01）`～`（04+）` 且遇 `HasNumberInParens` 正確中斷隔離。
+  * **語意錨點推演**：位於 `ExecuteChapterFunction` 主流程及 `ProcessChapterDuplicateTitles` 內 `if (ConsecutiveGroup.Length ≥ 2)` 處。
+
+* **`QP-Track3-REG-03`：換行存活性與正文段落縮排完整保留驗證**
+  * **測試情境**：以包含多段落小說內文（行首帶半形空白或兩個全形空格 `　　` 縮排、段間空白行）之多章真實樣本，分別通過頁籤 1 完整流程與頁籤 4 序號重排。
+  * **操作／驗證步驟**：追蹤 `ProcessChapterNumbers`、`ProcessChapterTitleSequences`、`ParseChapterFormatForUpDown`、`ParseAudioFormatForUpDown`、`ReorderChapterNumbersMain` 與 `ExecuteChapterFunction` 階段 5 對非標題行與換行拼接符之處理。
+  * **預期結果**：所有非標題正文行（`IsUnparsed`）皆以 `RawLine` 原樣寫回，不呼叫 `Trim` 洗掉行首尾空白縮排；輸出使用 `CRLF`（`` `r`n ``）拼接且階段 5 僅將 3 個以上連續換行收斂為 2 個，多段落文本結構與換行數量保持完整存活、絕無壓扁單行現象。
+  * **語意錨點推演**：位於 `ProcessChapterTitleSequences`、`ParseChapterFormatForUpDown`、`ParseAudioFormatForUpDown` 及 `ReorderChapterNumbersMain` 之 `else` 分支 `RawLine` 保留處。
+
+* **`QP-Track3-REG-04`：上下集 `IsUnparsed` 必 `break` 與頁籤 2 音頻處理全管線防迴歸**
+  * **測試情境**：驗證勾選「轉換上下集」時跨越非連續章節（如 `327(01)`、`328(02)`、`329 不同標題`、`330(01)`）與音頻 `番外1`／`番外2`／重複集數格式化流程。
+  * **操作／驗證步驟**：追蹤 `ProcessUnifiedUpDownConversion` 之內層 `while` 迴圈條件與 `ExecuteAudioFunction` 呼叫鏈。
+  * **預期結果**：遇 `IsEmptyLine` 時 `continue`，遇 `IsUnparsed` 或無括號序號或不同標題時執行 `break` 不跨組混合，僅 2～3 集且從 `1` 嚴格遞增連續者轉為上／下或上／中／下；音頻集數自動補零、顯式序號與重複標題處理皆維持既有行為。
+  * **語意錨點推演**：位於 `ProcessUnifiedUpDownConversion` 內 `if (ParsedData[j].HasProp("IsUnparsed"))` 處與 `ExecuteAudioFunction` 函式處。
+
+* **`QP-Track3-REG-05`：頁籤 4 雙模式快照鎖定、寬鬆匯入與唯一 `YesNo` 防錯位門禁**
+  * **測試情境**：選取 `Added Url \d*` 提取含 `Added Url 0` 及無編號 `Added Url` 之文本，期間切換主視窗 Radio 至原格式後，從剪貼簿匯入含 `第一章`／`序章`／`番外` 之等量清單與不等量清單。
+  * **操作／驗證步驟**：追蹤 `ExportChapterListMain`、`ExtractChapterTitlesForExport`、`ImportChapterListFromClipboard`、`ParseModifiedChapterList` 與 `ReplaceChapterTitlesInOriginal`。
+  * **預期結果**：匯出當下鎖定 `CurrentChapterExportMode` 不受後續 Radio 切換影響；`Match.Count ≥ 1` 與 `≥ 2` 保護無編號 `Added Url` 不越界；`"url"` 匯入採寬鬆非空行接收不吞噬非數字標題；筆數不等時正常彈出 `YesNo` 確認門禁（選 `No` 取消且狀態列回復就緒）。
+  * **語意錨點推演**：位於 `ExportChapterListMain`、`ExtractChapterTitlesForExport`、`ImportChapterListFromClipboard` 及 `ParseModifiedChapterList` 處。
+
+* **`QP-Track3-REG-06`：內部正則單行邊界與安全防護審查**
+  * **測試情境**：全面檢查所有內建正規表示式是否具備跨行吞噬或災難回溯風險。
+  * **操作／驗證步驟**：檢核 `PreprocessEmptyLines`、`RemoveDuplicateChaptersRegex`、`ProcessChapterNumbers`、`ExtractChapterTitlesForExport`、`ParseModifiedChapterList` 與 `CheckChapterContent` 所用正則。
+  * **預期結果**：除 `ExecuteChapterFunction` 階段 5 明確收斂 `(\r\n){3,}` 與 `PreprocessEmptyLines` 使用 `m)^[ \t\x{3000}]+$` 清理純空白行外，其餘業務解析皆先以 `StrSplit(..., "`n", "`r")` 拆為單行再匹配且無 `s)` 旗標與空交替分支；使用者自訂正則於 `CheckChapterContent` 內受 `try/catch` 保護不因語法錯誤崩潰。
+  * **語意錨點推演**：位於 `RemoveDuplicateChaptersRegex`、`ExtractChapterTitlesForExport` 及 `CheckChapterContent` 內 `try` 匹配區塊處。
 
 ---
 
-#### 維度四：靜態資料流與殘缺自癒推演 (`TC-DEBT-*`)
+#### 維度三：架構風險與極端情境識別 (`QP-Track3-RISK-xx`)
 
-* **TC-DEBT-01：變數讀寫活性計數與 `#Warn` 命名零衝突核驗**
-  - **測試情境**：排查是否存在 Write-Only 殭屍變數，以及函式區域變數與全域符號撞名之 `#Warn` 風險。
-  - **操作步驟**：靜態掃描所有全域變數 (`g_*` 與控制項變數) 及所有函式內區域變數，統計讀寫引用並比對全域符號表。
-  - **預期結果**：所有 `g_*` 全域狀態與控制項皆有實際讀取與消費，無 Write-Only 殭屍變數；所有控制項直綁狀態免除鏡像變數；無任何區域變數與全域函式／變數撞名（`StartComparison` 已正確使用 `compareResults`）。
-  - **語意錨點推演**：頂層 `global` 宣告區、`StartComparison` 內 `compareResults := CompareTexts(...)` 處。
+* **`QP-Track3-RISK-01`：具名計時器、`g_IsClosing` 生命週期鎖與圖示 GDI 句柄釋放**
+  * **測試情境**：於 Toast 或 ToolTip 倒數顯示中立即關閉視窗，或重複開啟／關閉 `ExportImportGui` 多次。
+  * **操作／驗證步驟**：檢查 `CloseMainApp`、`CloseExportImportGui`、`LoadCustomIcon`、`ReleaseCustomIcon`、`ShowToast`、`HideToastCallback`、`ShowSafeToolTip` 與 `HideToolTip`。
+  * **預期結果**：所有延遲計時器皆使用頂層具名函式（零匿名閉包內 `try`）；`CloseMainApp` 先置 `g_IsClosing := true` 並以 `SetTimer(..., 0)` 歸零計時器後銷毀視窗及釋放 `DestroyIcon`；重複開啟 `ExportImportGui` 時先呼叫 `CloseExportImportGui()` 銷毀舊視窗與舊 `g_ExportIconH`，無 GDI 句柄累積洩漏。
+  * **語意錨點推演**：位於 `CloseMainApp`、`CloseExportImportGui`、`LoadCustomIcon`、`ReleaseCustomIcon` 及 `HideToastCallback`／`HideToolTip` 處。
 
-* **TC-DEBT-02：殘缺外部環境自癒啟動推演**
-  - **測試情境**：驗證首次啟動無 `config.ini`、無 `dicts\`、無 `t2s_dict.txt`、無 `MaskDiffTool.ico` 且本機未安裝 Notepad++ 之極端環境。
-  - **操作步驟**：推演 `CreateMainGUI()` 在全空目錄下（僅單一 `.ahk2` 腳本）的完整初始化與匯出開啟流程。
-  - **預期結果**：程式零報錯正常開窗；組態使用深層預設值並於比較／關閉時以 `UTF-8-RAW` 自動建出 `config.ini`；字典狀態顯示純原文降級；圖示使用預設圖示；開啟匯出檔平滑降級 `notepad.exe`。
-  - **語意錨點推演**：`LoadConfig`、`LoadExternalDicts`、`LoadCustomIcon`、`ResolveNotepadPlusPath` 處。
+* **`QP-Track3-RISK-02`：`CheckMissingItems` $O(N)$ `Map` 查詢與大文本效能風險**
+  * **測試情境**：處理數千章節以上之長篇小說時統計缺漏章節與執行數字轉換。
+  * **操作／驗證步驟**：檢查 `CheckMissingItems`（`chapter` 與 `episode` 分支）以及 `ProcessChapterNumbers`／`DetermineChapterPaddingDigits` 迴圈前置條件。
+  * **預期結果**：`CheckMissingItems` 採 `FoundSet := Map()` 以 $O(1)$ 查找取代內層陣列線性比對，總複雜度降至 $O(N)$；轉數字與判位數迴圈先以 `IsBodyNarrativeLine` 與 `InStr(..., "第")` 過濾非章節正文行，降低大文本下正則引擎呼叫次數。
+  * **語意錨點推演**：位於 `CheckMissingItems` 內 `FoundSet := Map()` 與 `Loop MaxItem` 處，以及 `ProcessChapterNumbers` 內 `InStr(Trimmed, Config.Chapter.PrefixText)` 處。
+
+* **`QP-Track3-RISK-03`：可選外部資源缺失降級與空／異常輸入防呆**
+  * **測試情境**：`IconPath` 指向不存在圖示、`SoundSuccessPath`／`SoundErrorPath` 指向不存在音檔或留空、系統無 Notepad++、剪貼簿為空或無標題文本。
+  * **操作／驗證步驟**：追蹤 `LoadCustomIcon`、`PlaySound`、`DetectNotepadPlusPlusPath` 及各 `Execute*`／`ExportChapterListMain`／`ImportChapterListFromClipboard`／`ReorderChapterNumbersMain` 入口守衛。
+  * **預期結果**：圖示缺失時靜默跳過回傳 `0` 不阻斷啟動；音檔缺失回退 `*64`／`*16`；Notepad++ 探測四級皆無時回退 `"notepad.exe"`；空輸入皆於入口即時攔截並更新狀態列紅燈與吐司，不寫污 `A_Clipboard`。
+  * **語意錨點推演**：位於 `LoadCustomIcon`、`PlaySound`、`DetectNotepadPlusPlusPath` 與各執行函式頂部 `if (... == "")` 守衛處。
+
+* **`QP-Track3-RISK-04`：權限邊界（標準 `User`）與工作目錄防漂移**
+  * **測試情境**：透過 Windows 捷徑或不同工作目錄啟動 `.ahk2` 腳本，檢查讀寫 `config.ini` 與資源路徑解析。
+  * **操作／驗證步驟**：檢查全碼權限請求與 `g_ConfigPath`、`ResolvePath` 之基準目錄設定。
+  * **預期結果**：全碼無 `A_IsAdmin` 與提權呼叫；`g_ConfigPath` 與 `ResolvePath` 明確以 `A_ScriptDir` 拼接相對路徑，不受啟動起始目錄（如 `System32`）影響而寫錯位置。
+  * **語意錨點推演**：位於全局變量區 `g_ConfigPath := A_ScriptDir . "\config.ini"` 與 `ResolvePath` 處。
+
+* **`QP-Track3-RISK-05`：高頻觸發吐司與雙螢幕／頂緣空間不足防裁切保護**
+  * **測試情境**：主視窗緊貼螢幕最頂端（`GY ＜ TH + 8`）或最右緣時連續觸發上緣吐司，以及點擊唯讀結果框複製。
+  * **操作／驗證步驟**：追蹤 `ShowToast` 之座標計算與夾逼邊界條件（`ToastY ＜ 8`、`ToastX ＜ 8`、`ToastX + TW ＞ A_ScreenWidth - 8`）及 `Handle_WM_LBUTTONUP`。
+  * **預期結果**：主視窗貼頂時 `ToastY` 自動下壓至 `8`，不溢出螢幕上緣不可見區；連續觸發前會先清除前一個 `g_ToastGui` 避免多吐司疊加殘留；`Handle_WM_LBUTTONUP` 僅於 `g_clickableEditsMap.Has(hWnd)` 且非空內容時觸發複製。
+  * **語意錨點推演**：位於 `ShowToast` 內 `MainGui.GetPos` 與邊界夾逼判斷處，以及 `Handle_WM_LBUTTONUP` 處。
+
+---
+
+#### 維度四：靜態資料流與殘缺自癒推演 (`QP-Track3-DEBT-xx`)
+
+* **`QP-Track3-DEBT-01`：Write-Only 遺留全域變數清理與控制項單一真理源去魅**
+  * **測試情境**：核對前版 4 項 Write-Only 遺留變數是否已徹底消除，並確認新控制項狀態未重複宣告鏡像全域變數。
+  * **操作／驗證步驟**：全碼搜尋 `ChapterSelectedOption`、`AudioSelectedOption`、`UpDownConvertEnabled`、`ChapterUpDownConvertEnabled`，並核對所有全域控制項狀態讀取點。
+  * **預期結果**：上述 4 項遺留全域變數與對應無效 Click 賦值已 100% 移除；`ChapterUpDownCheckbox`、`UpDownCheckbox`、`ChapterMgmtModeChapterRadio`、`ChapterMgmtModeUrlRadio`、`g_ToastEnabledCheckbox`、`RegexPresetDropdown` 直接以控制項原生 `.Value`／`.Text` 作為狀態真理源（其中 `g_ToastEnabledCheckbox` 與 `RegexPresetDropdown` 同步持久化至 `g_Config`）。
+  * **語意錨點推演**：位於全局變量宣告區、`CreateGUI` 事件綁定及 `ExecuteChapterFunction`／`ExecuteAudioFunction`／`ExportChapterListMain` 處。
+
+* **`QP-Track3-DEBT-02`：殘缺與非法 `config.ini` 深層預設回退推演**
+  * **測試情境**：手動破壞 `config.ini`（填入非法 3 位色碼 `ZZZZZZ`、負數 `DurationMs = -50`、超大 `DurationMs = 99999`、非整數 `ContentCheckMinLength = abc`、不存在的 `LastRegexPreset = ghost`、清空 `[RegexPresets]` 區段或刪除 `[Theme]` 區段）。
+  * **操作／驗證步驟**：逐項推演 `ValidateHexColor`、`ValidateIntRange` 與 `LoadConfig` 各區段驗證及 `NeedsRepair` 觸發邏輯。
+  * **預期結果**：非法值與缺漏鍵個別回退至預設 Schema 合法值並置 `NeedsRepair := true`；`[RegexPresets]` 清空時重建 2 組預設範本；`LastRegexPreset` 無對應項時回退至首項有效範本；修復後以 `SaveConfig` 原子寫回自癒後之完整純淨 INI。
+  * **語意錨點推演**：位於 `ValidateHexColor`、`ValidateIntRange` 及 `LoadConfig` 內各區段驗證區塊處。
+
+* **`QP-Track3-DEBT-03`：檔案內部函式與基礎設施方法活性閉環核驗**
+  * **測試情境**：清查頂層函式與 `TextUtils` 靜態方法之引用鏈與設計保留狀態。
+  * **操作／驗證步驟**：對照全碼函式定義與呼叫點（含組態基礎設施函式 `DetectNotepadPlusPlusPath` 與工具方法 `TextUtils.CountLines`）。
+  * **預期結果**：所有業務執行函式、GUI 回呼、INI 管理與狀態吐司皆具明確活躍呼叫鏈；`DetectNotepadPlusPlusPath` 依 PRD By-Design 保留為 `[Paths]` 基礎設施函式，`TextUtils.CountLines` 為工具類保留靜態方法，無孤立失控執行分支或未定義識別符。
+  * **語意錨點推演**：位於 `DetectNotepadPlusPlusPath` 與 `class TextUtils` 處。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
 #### 3.1 測試環境與涵蓋範圍總覽
-* **目標版本號**：`2.0.0`（`屏蔽字元比對工具 2.0.ahk2`）
-* **目標語系與編碼**：繁體中文／四級編碼自動讀取與 `UTF-8-RAW` 無 BOM 寫入
-* **By-Design 豁免清單**：`BD-01`（無字典平滑降級與未收錄異體）、`BD-02`（`< 2` 字元孤立星號跳過）、`BD-03`（母板側翼拼接保留比對源 `ReplacedText`）
-* **測試 Profile**：`Profile-DesktopScript`
+* 明文確認四項定錨（目標版本號 `3.0.0`、繁體中文 ／ `UTF-8-RAW` 無 BOM 寫入 ＋ `UTF-8` 相容讀取 ＋ `CRLF` 輸出、By-Design 豁免清單、`Profile-DesktopScript`）及測試涵蓋維度。
 
 #### 3.2 四大維度靜態檢驗表格
-*(QA 僅於本表對靜態項目填寫 `[PASS]` ／ `[PASS (By-Design)]` ／ `[PASS (Retired)]` ／ `[FAIL]`，流程異常填 `[🟡 未決待處置]`；動態實機依賴項目已移入 3.2.1)*
-
-| 測試編號 | 測試維度與項目 | 語意錨點 | QA 驗證結果 | 備註／異常說明 |
-| :--- | :--- | :--- | :--- | :--- |
-| **QP-Track3-01** | 頭部版本宣告、獨立工作列與零內建字表合規 | 腳本頂層宣告區／`CreateMainGUI` | | |
-| **QP-Track3-02** | 外部繁簡字典自動探索鏈、升冪覆蓋律與平滑降級 | `LoadExternalDicts`／`ParseDictFile` | | |
-| **QP-Track3-03** | O(L) 字典查找與純 UTF-8 無 BOM `config.ini` 讀寫 | `NormalizeWithDict`／`LoadConfig`／`SaveConfig` | | |
-| **QP-Track3-04** | 單次預處理索引與固定 1 字起算捕獲（短詞修復） | `BuildCompareIndex`／`SearchSingleBlock` | | |
-| **QP-Track3-05** | 獨立連續屏蔽區塊切分與遇鄰近屏蔽符強制截斷 | `CompareTexts` (`leftBound`／`rightBound`)／`GetClampedContextRange` | | |
-| **QP-Track3-06** | 母板 `OrigPosMap` 保護側翼還原與兩段式跨行檢索 | `CompareTexts` (`posMap`)／`SearchSingleBlock` (`CrossWindows`) | | |
-| **QP-Track3-07** | 多變體屏蔽符、偽還原過濾與純淨 `<>` 一鍵複製 | `ContainsMaskSymbol`／`GenerateReplaceReport`／`CopyCleanRules` | | |
-| **QP-Track3-08** | 四級編碼自動偵測讀取與 Notepad++ 三級探測開啟 | `ReadTextFromPathOrEdit`／`ResolveNotepadPlusPath`／`ExportResults` | | |
-| **TC-REG-01** | 正則轉義防崩潰與 `[.。]` 修復及換行存活性驗證 | `RegExEscapeWithPunctuation`／`SearchSingleBlock` | | |
-| **TC-REG-02** | 既有互動、拖曳權限、單一真理源與 5 組熱鍵存活 | `OnFileDropped`／`OnSwapFiles`／`#HotIf` | | |
-| **TC-RISK-01** | GUI 動態縮放、最小化保護與生命週期清理防洩漏 | `OnGuiResize`／`OnGuiClose`／`Handle_WM_LBUTTONUP` | | |
-| **TC-RISK-02** | 防連點重入鎖定與大文本／非 1 對 1 字典邊界保護 | `StartComparison`／`SliceCleanFromNormRange` | | |
-| **TC-DEBT-01** | 變數讀寫活性計數與 `#Warn` 命名零衝突核驗 | 全域宣告區／`StartComparison` (`compareResults`) | | |
-| **TC-DEBT-02** | 殘缺外部環境（無 INI／無字典／無圖示）自癒啟動推演 | `LoadConfig`／`LoadExternalDicts`／`LoadCustomIcon` | | |
+* 表格單元格內一律使用全形斜線 `／` 表示「或」，禁用未轉義半形 `|`，比較符號採用 `≤`、`≥`、全形 `＞`、`＜`。
+* 靜態項目終審狀態僅限填寫：`[PASS]` ／ `[PASS (By-Design)]` ／ `[PASS (Retired)]` ／ `[FAIL]`，流程異常標記 `[🟡 未決待處置]`；動態實機依賴項目統一移入下方 3.2.1 專區。
 
 #### 3.2.1 人類實機操作核對專區 (`MV-xx` — 供 6-B 追蹤，不阻塞 6-A)
 
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | 獨立工作列分組 (`MaskDiffTool.v2`)、自訂 `.ico` 顯示及視窗拖曳最大化／最小化還原縮放渲染 | `SetCurrentProcessExplicitAppUserModelID`／`LoadCustomIcon`／`OnGuiResize` 處 | 附上實機視窗（最大化與最小尺寸）及工作列並存截圖 | 待回填 |
-| **MV-02** | 從檔案總管／Q-Dir 雙檔拖曳 `.txt`／`.TXT`（含 GBK 檔與繁簡實測樣本）＋ 外部 `dicts\` 載入 ＋ 一鍵複製純淨 `<>` 規則貼入《小說內容分析工具》TAB 3 ＋ Notepad++ 開啟匯出檔驗證無 BOM | `OnFileDropped`／`LoadExternalDicts`／`ReadTextFromPathOrEdit`／`CopyCleanRules`／`OpenFileWithEditor` 處 | 貼回實機執行調試日誌／匯出檔編碼截圖（Notepad++ 右下角確認 UTF-8 無 BOM）及純淨規則驗證結果 | 待回填 |
+| **MV-01** | 工作列獨立分組（AUMID）、自訂 `.ico` 圖示顯示、`Tab3` 無白底反差與 `MainGui` 拖拉縮放渲染 | `SetCurrentProcessExplicitAppUserModelID`、`CreateGUI`（`-Theme`）與 `OnMainGuiSize` 處 | 附上實機主視窗、工作列圖示與拖大／縮至最小限界之並存截圖 | 待回填 |
+| **MV-02** | 底部狀態列四態燈號（灰／綠／黃／紅）、缺漏亮黃燈點擊複製完整報告與上緣非阻塞吐司懸浮自動銷毀 | `SetStatus`、`CopyMissingReportOnClick`、`ShowToast` 與 `HideToastCallback` 處 | 貼回觸發缺漏黃燈、點擊複製後貼上之報告內容與吐司顯示秒數實測記錄 | 待回填 |
+| **MV-03** | 頁籤 1 真實小說樣本實機驗證（含「兩」字、`第一章標題`、`＞ 60` 字或含 `。` 正文縮排保留、`番外1` ／ `==` 去重與 `CRLF` 換行數存活） | `ExecuteChapterFunction`、`ProcessChapterNumbers`、`RemoveDuplicateChaptersRegex` 與 `ProcessChapterTitleSequences` 處 | 貼回處理前後換行數／行首縮排對比與關鍵片段實測結果 | 待回填 |
+| **MV-04** | 頁籤 3 範本下拉切換、儲存含 `=` 正則與非法名稱阻斷、刪除歸零重建及 `config.ini` 位元組無 BOM 檢查 | `LoadConfig`、`SaveConfig`、`OnRegexPresetSave`、`OnRegexPresetDelete` 與 `CheckChapterContent` 處 | 附上檢視 `config.ini` 編碼（無 `EF BB BF` 前導字節）與保留正則內 `=` 號之實測截圖或輸出 | 待回填 |
+| **MV-05** | 頁籤 4 `Added Url \d*` ／原格式雙模式匯出、`ExportImportGui` 拖拉縮放及筆數不匹配 `YesNo` 彈窗確認門禁 | `ExportChapterListMain`、`ImportChapterListFromClipboard`、`ParseModifiedChapterList` 與 `OnExportGuiSize` 處 | 附上實機匯出視窗縮放、寬鬆匯入置換與選 `No` 取消後狀態回復之實測記錄 | 待回填 |
 
 *專區狀態集合：`待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素`*
 
 #### 3.3 發現之缺陷與異常清單
-*（若無則填無；若有須附 4 要素：語意錨點、最小復現推演、實際 vs 預期、置信度標記 `🔴`／`🟡`／`⚪`）*
+* 凡判定 `[FAIL]` 或發現實機異常，須附帶 4 要素：語意錨點（禁硬行號）、最小復現推演、實際行為 vs 預期行為、置信度標記（`🔴` 確定缺陷 ／ `🟡` 疑似需覆核 ／ `⚪` 待實機確認）。
 
-#### 3.3.1 清單外白箱代碼缺陷
-*（承接 Phase 0.1 至 0.5 排查結果；若無風險則明確聲明無新增白箱缺陷）*
+#### 3.3.1 清單外白箱代碼缺陷（承接 Phase 0.1 至 0.5）
+* 記錄 Phase 0.1～0.5 獨立排查所得之任何清單外隱患（須附 4 要素），無則明文宣告無清單外阻斷缺陷。
 
-#### 3.4 最終 PASS ／ FAIL 簽核結論與發布建議
-* 依 **6-A ／ 6-B 分階段簽核規則**：
-  - 當 `3.2` 全量靜態測試項目達成四態閉環（無 `[FAIL]` 且無 `[🟡 未決待處置]`）、Phase 0 無阻斷缺陷時，即簽發 **`【6-A 技術手冊封存核准】`**（解除 ENG 責任），並將 `3.2.1` 轉入 **`【6-B 維運與動態追蹤待辦】`**。
-  - 若仍存在 `[FAIL]` 或未決 `🟡`，退回 **`【靜態審查完成，暫緩最終簽核】`** 並條列定向修復項。
+#### 3.4 最終 PASS ／ FAIL 簽核結論與發布建議（6-A ／ 6-B 分階段簽核）
+* 若 3.2 全量靜態 TC 完成四態閉環、Phase 0 與 AST 結構閉環且無未決 `🟡` 項目 ➔ 簽發 **`【6-A 技術手冊封存核准】`**（解除 ENG 責任）；3.2.1 `MV-01` ～ `MV-05` 轉入 **`【6-B 維運與動態追蹤待辦】`**。
+* 若仍存在 `[FAIL]` 或未決 `🟡` 項目 ➔ 退回 **`【靜態審查完成，暫緩最終簽核】`**並明確列出待處置項數與修復要求。
 
 ---
 
-## 【參、 請交接給 QA 執行之 Data Input 摘要】
+## 【叁、 執行輸入區 (Data Input)】
 
-* **TARGET_VERSION**: `2.0.0`
-* **BASELINE_VERSION**: `1.9.0`
-* **TARGET_LANGUAGE**: `繁體中文文本 (UTF-8-RAW 無 BOM 寫入，四級自動編碼讀取)`
-* **PROFILE_TYPE**: `Profile-DesktopScript`
-* **PRD_ACCEPTANCE_SUMMARY**: `屏蔽字元比對工具 2.0.ahk2` 已通過 PM 第一階段初審。請 QA 依上方【貳】QATP 任務書逐項完成 Phase 0 白箱審計與 `3.2` 十四項靜態檢驗，並標註 `3.2.1` `MV-01`／`MV-02` 實機追辦事項後回傳 QA 報告。
+=== TARGET_VERSION: 3.0.0 ===
+=== BASELINE_VERSION: 2.4.5 ===
+=== TARGET_LANGUAGE: 繁體中文文本 (UTF-8-RAW 無 BOM 寫入，UTF-8 相容讀取，輸出換行 CRLF) ===
+=== PROFILE_TYPE: Profile-DesktopScript ===
+=== RETIREMENT_REQUESTED: YES ===
+=== PRD_ACCEPTANCE_SUMMARY: 1. 頭部前10行含 ; Version: 3.0.0 / #Requires AutoHotkey v2.0 / #SingleInstance Force / #Warn，頂部綁定 SetCurrentProcessExplicitAppUserModelID("TextTitleProcessor.v3")，全碼及 config.ini 寫檔採純 UTF-8-RAW 無 BOM（禁用原生 IniRead/IniWrite）；2. config.ini 讀取容錯 BOM、依第一個 = 切分保留正則內 = 號與未知鍵、深層回退預設與 .tmp + FileMove 原子寫回；3. 淡紫主題 BgColor=a1a0d1 與 Tab3 (-Theme) 無白底反差，MainGui 與 ExportImportGui 支援 +Resize/+MinSize 動態縮放與釘選；4. 底部常駐深色狀態列（四態燈號與缺漏點擊複製）＋ 非阻塞上緣吐司取代 MsgBox（僅保留 Tab 4 筆數不等 YesNo 確認），Toast.Enabled 即時存檔；5. 頁籤 1 支援「兩」字與無空白標題、>60字或含句號正文防護與保留 RawLine 縮排、RemoveDuplicateChaptersRegex 支援番外/序/後記等特殊標題＋ == 分隔線去重、CheckMissingItems O(N) Map 優化；6. 頁籤 3 範本下拉/儲存/刪除自動重建與 CheckChapterContent 全形空格修剪；7. 移除 4 項 Write-Only 遺留變數，使用具名計時器與 g_IsClosing / DestroyIcon 安全釋放。 ===
+=== TARGET_CODE_START ===
+（請使用者隨附或貼上已通過初審之 `文本標題處理工具 3.0.0.ahk2` 完整原始碼予 QA 執行審查）
+=== TARGET_CODE_END ===
+
+---
+
+*(註：交接檔審查 Hook 已常駐就緒，待本輪 QA 報告與後續定稿／交接檔產出後將自動切換執行階段 6 簽核。)*
