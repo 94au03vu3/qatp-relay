@@ -1,5 +1,5 @@
-; Version: 2.0.0
-; AHK v2 - 文本比對與屏蔽字還原工具 2.0.0
+; Version: 2.0.1
+; AHK v2 - 文本比對與屏蔽字還原工具 2.0.1
 #Requires AutoHotkey v2.0
 #Warn
 #SingleInstance Force
@@ -12,41 +12,27 @@ DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "WStr", "MaskDiffTool
 ; ===================== 全局變量（非控制項鏡像狀態） =====================
 global MainGui := ""
 global TopGroupBox := ""
-global TargetPathLabel := ""
 global TargetPathEdit := ""
 global BrowseTargetBtn := ""
-global ComparePathLabel := ""
 global ComparePathEdit := ""
 global BrowseCompareBtn := ""
 global SwapBtn := ""
 
 
-global SearchStringLabel := ""
 global SearchStringEdit := ""
-global ContextRangeLabel := ""
 global ContextRangeEdit := ""
 global TransSimpCheckbox := ""
 global VariantMasksCheckbox := ""
 
 
-global DualDropGroupBox := ""
-global DualDropLabel := ""
 global DualFileMappingRadio1 := ""
 global DualFileMappingRadio2 := ""
-
-
-global SingleDropGroupBox := ""
-global SingleDropLabel := ""
 global SingleFileRadio1 := ""
 global SingleFileRadio2 := ""
 
 
-global CopyOptGroupBox := ""
 global ClickCopyCheckbox := ""
 global AutoCopyCleanCheckbox := ""
-
-
-global AdvOptGroupBox := ""
 global DebugCheckbox := ""
 global DebugExportBtn := ""
 
@@ -86,6 +72,7 @@ global g_DictStats := { LoadedFiles: 0, EntryCount: 0, SourceDesc: "未載入字
 
 
 global g_IsComparing := false
+global g_IsClosing := false
 global g_DebugLog := ""
 global g_ClickableEditsMap := Map()
 global g_TipCounter := 0
@@ -99,8 +86,8 @@ OnMessage(0x202, Handle_WM_LBUTTONUP)
 
 
 Handle_WM_LBUTTONUP(wParam, lParam, uMsg, hWnd) {
-    global g_ClickableEditsMap, ClickCopyCheckbox
-    if (!IsSet(ClickCopyCheckbox) || !IsObject(ClickCopyCheckbox)) {
+    global g_ClickableEditsMap, ClickCopyCheckbox, g_IsClosing
+    if (g_IsClosing || !IsSet(ClickCopyCheckbox) || !IsObject(ClickCopyCheckbox)) {
         return
     }
     try {
@@ -158,7 +145,10 @@ OnOptionToggle(guiCtrlObj, *) {
 
 
 ShowTooltip(message, duration := 1500) {
-    global g_TipCounter, g_HideTooltipFuncs
+    global g_TipCounter, g_HideTooltipFuncs, g_IsClosing
+    if (g_IsClosing) {
+        return
+    }
     g_TipCounter++
     currentTipId := g_TipCounter
     if (currentTipId > 20) {
@@ -410,6 +400,32 @@ ParseDictFile(dictPath) {
     } catch {
         return false
     }
+
+
+    stats := CalcEncodingScore(content)
+    if (stats.FFFDCount > 0 || stats.C1Count > 0) {
+        bestEnc := "UTF-8"
+        bestContent := content
+        bestStats := stats
+        for encName in ["CP936", "CP950"] {
+            try {
+                candContent := FileRead(dictPath, encName)
+                candStats := CalcEncodingScore(candContent)
+                if ((candStats.FFFDCount < bestStats.FFFDCount && candStats.Score >= bestStats.Score)
+                    || (candStats.FFFDCount <= bestStats.FFFDCount && candStats.Score > bestStats.Score)) {
+                    bestEnc := encName
+                    bestContent := candContent
+                    bestStats := candStats
+                }
+            }
+        }
+        if (bestEnc != "UTF-8") {
+            content := bestContent
+            AddDebugLog("字典檔自動轉碼讀取 (" . bestEnc . "): " . dictPath)
+        }
+    }
+
+
     content := LTrim(content, Chr(0xFEFF))
     for rawLine in StrSplit(content, "`n", "`r") {
         trimmed := Trim(rawLine)
@@ -478,7 +494,6 @@ LoadExternalDicts() {
         for k, v in g_MultiDictMap {
             g_MultiDictList.Push({ Trad: k, Simp: v })
         }
-        ; 依詞條長度降冪排序
         mLen := g_MultiDictList.Length
         i := 2
         while (i <= mLen) {
@@ -542,7 +557,6 @@ BuildNormWithPosMap(cleanStr, useTransSimp) {
     }
 
 
-    ; 非嚴格 1 對 1 自訂字典：構建 Norm -> Clean 索引映射
     normStr := ""
     normToCleanMap := []
     pos := 1
@@ -553,7 +567,6 @@ BuildNormWithPosMap(cleanStr, useTransSimp) {
             for entry in g_MultiDictList {
                 tLen := StrLen(entry.Trad)
                 if (pos + tLen - 1 <= totalLen && SubStr(cleanStr, pos, tLen) == entry.Trad) {
-                    sLen := StrLen(entry.Simp)
                     Loop Parse entry.Simp {
                         normStr .= A_LoopField
                         normToCleanMap.Push({ Start: pos, End: pos + tLen - 1 })
@@ -671,7 +684,13 @@ OnBrowseCompareFile(*) {
 
 
 OnSwapFiles(*) {
-    global TargetPathEdit, ComparePathEdit, TargetTextEdit, CompareTextEdit
+    global TargetPathEdit, ComparePathEdit, TargetTextEdit, CompareTextEdit, g_IsComparing
+
+
+    if (g_IsComparing) {
+        ShowTooltip("比對執行中，請稍候...", 1200)
+        return
+    }
 
 
     tempPath := TargetPathEdit.Value
@@ -779,11 +798,15 @@ ReadTextFromPathOrEdit(pathEdit, textEdit, &outEncoding) {
     }
 
 
-    ; 1. 檢查 BOM 前綴
+    lastErr := ""
+
+
+    ; 1. 檢查 BOM 前綴（顯式以 CP0 讀取且強制指標歸零）
     b0 := -1, b1 := -1, b2 := -1
     try {
-        fObj := FileOpen(filePath, "r")
+        fObj := FileOpen(filePath, "r", "CP0")
         if (IsObject(fObj)) {
+            fObj.Pos := 0
             if (fObj.Length >= 1) {
                 b0 := fObj.ReadUChar()
             }
@@ -795,6 +818,15 @@ ReadTextFromPathOrEdit(pathEdit, textEdit, &outEncoding) {
             }
             fObj.Close()
         }
+    } catch as err {
+        lastErr := "BOM偵測: " . err.Message
+    }
+
+
+    if (b0 == 0xFE && b1 == 0xFF) {
+        SplitPath(filePath, &beFileName)
+        MsgBox("偵測到 UTF-16 BE 編碼，請轉換為 UTF-8 或 UTF-16 LE 後再讀。`n`n檔案：" . beFileName, "編碼不支援", "Icon!")
+        return ""
     }
 
 
@@ -807,18 +839,13 @@ ReadTextFromPathOrEdit(pathEdit, textEdit, &outEncoding) {
             outEncoding := "UTF-16-LE"
             return FileRead(filePath, "UTF-16")
         }
-        if (b0 == 0xFE && b1 == 0xFF) {
-            outEncoding := "UTF-16-BE"
-            return FileRead(filePath)
-        }
     } catch as err {
-        lastErr := err.Message
+        lastErr := (lastErr == "" ? "" : lastErr . " | ") . "BOM讀取: " . err.Message
     }
 
 
-    ; 2. 無 BOM：UTF-8-RAW -> CP936 -> CP950 評分鏈
+    ; 2. 無 BOM：UTF-8-RAW -> CP936 -> CP950 評分鏈（不清空已有 lastErr）
     candidates := []
-    lastErr := ""
 
 
     try {
@@ -830,7 +857,7 @@ ReadTextFromPathOrEdit(pathEdit, textEdit, &outEncoding) {
         }
         candidates.Push({ Enc: "UTF-8", Text: utf8Content, Stats: utf8Stats })
     } catch as err {
-        lastErr := "UTF-8-RAW: " . err.Message
+        lastErr := (lastErr == "" ? "" : lastErr . " | ") . "UTF-8-RAW: " . err.Message
     }
 
 
@@ -840,7 +867,7 @@ ReadTextFromPathOrEdit(pathEdit, textEdit, &outEncoding) {
             candStats := CalcEncodingScore(candText)
             candidates.Push({ Enc: encName, Text: candText, Stats: candStats })
         } catch as err {
-            lastErr := encName . ": " . err.Message
+            lastErr := (lastErr == "" ? "" : lastErr . " | ") . encName . ": " . err.Message
         }
     }
 
@@ -854,7 +881,6 @@ ReadTextFromPathOrEdit(pathEdit, textEdit, &outEncoding) {
         }
 
 
-        ; 僅當最高分候選編碼仍存在嚴重亂碼時提示警告
         if (bestCand.Stats.Score < 0 || bestCand.Stats.FFFDCount > 3 || bestCand.Stats.C1Count > 5) {
             SplitPath(filePath, &warnFileName)
             ans := MsgBox(
@@ -1048,7 +1074,6 @@ BuildMaskTokens(searchRaw, useVariants) {
     }
 
 
-    ; 依字串長度降冪排序
     n := tokens.Length
     i := 2
     while (i <= n) {
@@ -1129,7 +1154,6 @@ RegExEscapeWithPunctuation(str) {
     rightSingleQuote := Chr(8217)
 
 
-    ; 第 1 步：全面轉義 14 個 PCRE 元字元（先轉 \ 再轉其餘元字元）
     str := StrReplace(str, "\", "\\")
     str := StrReplace(str, "[", "\[")
     str := StrReplace(str, "]", "\]")
@@ -1146,7 +1170,6 @@ RegExEscapeWithPunctuation(str) {
     str := StrReplace(str, "}", "\}")
 
 
-    ; 使用 PUA 暫存碼保護已轉義之字面反斜線，避免與 \. \? \( \) 混淆
     MARK_QUESTION := Chr(0xE000)
     MARK_EXCLAIM := Chr(0xE001)
     MARK_COMMA := Chr(0xE002)
@@ -1163,7 +1186,6 @@ RegExEscapeWithPunctuation(str) {
     str := StrReplace(str, "\\", MARK_BACKSLASH)
 
 
-    ; 第 2 步：將等效標點替換為 PUA 暫存碼
     str := StrReplace(str, "\?", MARK_QUESTION)
     str := StrReplace(str, "？", MARK_QUESTION)
 
@@ -1208,7 +1230,6 @@ RegExEscapeWithPunctuation(str) {
     str := StrReplace(str, "）", MARK_RPAREN)
 
 
-    ; 第 3 步：將 PUA 暫存碼展開為純淨字符類（絕不再做二次中括號轉義）
     str := StrReplace(str, MARK_QUESTION, "[?？]")
     str := StrReplace(str, MARK_EXCLAIM, "[!！]")
     str := StrReplace(str, MARK_COMMA, "[,，]")
@@ -1251,7 +1272,6 @@ BuildCompareIndex(compareLines, useTransSimp) {
 
 
     idxCount := singleIndex.Length
-    ; 建立相鄰 2 行與 3 行有效行之跨行視窗
     if (idxCount >= 2) {
         i := 1
         while (i <= idxCount - 1) {
@@ -1476,11 +1496,11 @@ SearchSingleBlock(beforeClean, afterClean, maskLen, ctxRange, useTransSimp, inde
 
 
 CompareTexts(targetText, compareText, searchRaw, ctxRange, useTransSimp, useVariants) {
-    global StatusText, ProgressBar, g_LastCompareStats
+    global MainGui, StatusText, ProgressBar, g_LastCompareStats, g_DictStats, g_IsClosing
 
 
     maskTokens := BuildMaskTokens(searchRaw, useVariants)
-    AddDebugLog("========== 開始比對 v2.0.0 ==========")
+    AddDebugLog("========== 開始比對 v2.0.1 ==========")
     AddDebugLog("搜尋 Token: [" . StrJoin(maskTokens, ", ") . "]")
     AddDebugLog("前後字元數: " . ctxRange . " | 繁簡互通: " . (useTransSimp ? "開" : "關") . " | 變體符: " . (useVariants ? "開" : "關"))
 
@@ -1490,8 +1510,10 @@ CompareTexts(targetText, compareText, searchRaw, ctxRange, useTransSimp, useVari
     AddDebugLog("目標總行數: " . targetLines.Length . " | 比對總行數: " . compareLines.Length)
 
 
-    StatusText.Text := "正在建立比對索引..."
-    ProgressBar.Value := 5
+    if (!g_IsClosing && IsSet(MainGui) && IsObject(MainGui)) {
+        StatusText.Text := "正在建立比對索引..."
+        ProgressBar.Value := 5
+    }
     indexBundle := BuildCompareIndex(compareLines, useTransSimp)
     AddDebugLog("有效單行索引數: " . indexBundle.SingleIndex.Length . " | 跨行視窗數: " . indexBundle.CrossWindows.Length)
 
@@ -1499,6 +1521,7 @@ CompareTexts(targetText, compareText, searchRaw, ctxRange, useTransSimp, useVari
     results := []
     totalLines := targetLines.Length
     matchedMaskLines := 0
+    updateInterval := Max(10, totalLines // 90)
 
 
     Loop totalLines {
@@ -1506,11 +1529,17 @@ CompareTexts(targetText, compareText, searchRaw, ctxRange, useTransSimp, useVari
         targetLine := targetLines[lineNum]
 
 
-        updateInterval := Max(10, totalLines // 90)
         if (Mod(lineNum, updateInterval) == 0 || lineNum == totalLines) {
+            if (g_IsClosing || !IsSet(MainGui) || !IsObject(MainGui)) {
+                return results
+            }
             prog := 10 + Round((lineNum / totalLines) * 85)
             ProgressBar.Value := prog
             StatusText.Text := "比對進度: " . prog . "% (第 " . lineNum . " / " . totalLines . " 行)"
+            Sleep(-1)
+            if (g_IsClosing || !IsSet(MainGui) || !IsObject(MainGui)) {
+                return results
+            }
         }
 
 
@@ -1586,7 +1615,6 @@ CompareTexts(targetText, compareText, searchRaw, ctxRange, useTransSimp, useVari
             }
 
 
-            ; 偽還原過濾檢查
             if (ContainsMaskSymbol(hit.ReplacedText, maskTokens)) {
                 AddDebugLog("區塊 #" . idx . " 觸發偽還原過濾: [" . hit.ReplacedText . "]")
                 lineNotes.Push("⚠️ [比對源仍為屏蔽符] (" . hit.ReplacedText . ")")
@@ -1594,7 +1622,6 @@ CompareTexts(targetText, compareText, searchRaw, ctxRange, useTransSimp, useVari
             }
 
 
-            ; 利用 OrigPosMap 切出母板原始空白與繁體標點側翼
             origMaskStart := posMap[blk.StartClean]
             origMaskEnd := posMap[blk.EndClean]
             origMask := SubStr(targetLine, origMaskStart, origMaskEnd - origMaskStart + 1)
@@ -1676,8 +1703,10 @@ CompareTexts(targetText, compareText, searchRaw, ctxRange, useTransSimp, useVari
     g_LastCompareStats["ResultCount"] := results.Length
 
 
-    ProgressBar.Value := 100
-    StatusText.Text := "比對完成！包含屏蔽字行數: " . matchedMaskLines . " | " . g_DictStats.SourceDesc
+    if (!g_IsClosing && IsSet(MainGui) && IsObject(MainGui)) {
+        ProgressBar.Value := 100
+        StatusText.Text := "比對完成！包含屏蔽字行數: " . matchedMaskLines . " | " . g_DictStats.SourceDesc
+    }
     AddDebugLog("========== 比對完成 ==========")
 
 
@@ -1898,12 +1927,15 @@ OnContextRangeBlur(guiCtrl, *) {
 
 
 StartComparison(*) {
-    global g_IsComparing, StartBtn, SearchStringEdit, TargetPathEdit, ComparePathEdit
+    global MainGui, g_IsComparing, g_IsClosing, StartBtn, SearchStringEdit, TargetPathEdit, ComparePathEdit
     global TargetTextEdit, CompareTextEdit, TransSimpCheckbox, VariantMasksCheckbox, AutoCopyCleanCheckbox
     global ResultDetailEdit, ResultReplaceEdit, ProgressBar, StatusText
     global g_LastCompareStats, g_LastCleanRules, g_DictStats
 
 
+    if (g_IsClosing) {
+        return
+    }
     if (g_IsComparing) {
         ShowTooltip("正在執行比對中，請稍候...", 1200)
         return
@@ -1919,7 +1951,6 @@ StartComparison(*) {
         SaveConfig()
 
 
-        ; 主執行緒快照輸入
         snapSearchRaw := Trim(SearchStringEdit.Value)
         if (snapSearchRaw == "") {
             MsgBox("請輸入搜尋字串！", "錯誤", "Icon!")
@@ -1945,6 +1976,11 @@ StartComparison(*) {
         }
 
 
+        if (g_IsClosing || !IsSet(MainGui) || !IsObject(MainGui)) {
+            return
+        }
+
+
         ResultDetailEdit.Value := ""
         ResultReplaceEdit.Value := ""
         g_LastCompareStats := Map()
@@ -1956,12 +1992,24 @@ StartComparison(*) {
 
         startTick := A_TickCount
         compareResults := CompareTexts(snapTargetText, snapCompareText, snapSearchRaw, snapContextRange, snapUseTransSimp, snapUseVariants)
+
+
+        if (g_IsClosing || !IsSet(MainGui) || !IsObject(MainGui)) {
+            return
+        }
+
+
         elapsedSec := (A_TickCount - startTick) / 1000
         g_LastCompareStats["ElapsedTime"] := elapsedSec
 
 
         detailReport := GenerateDetailReport(compareResults)
         replaceReport := GenerateReplaceReport(compareResults)
+
+
+        if (g_IsClosing || !IsSet(MainGui) || !IsObject(MainGui)) {
+            return
+        }
 
 
         ResultDetailEdit.Value := detailReport
@@ -1976,8 +2024,10 @@ StartComparison(*) {
         }
     } finally {
         g_IsComparing := false
-        if (IsSet(StartBtn) && IsObject(StartBtn)) {
-            StartBtn.Enabled := true
+        if (!g_IsClosing && IsSet(StartBtn) && IsObject(StartBtn)) {
+            try {
+                StartBtn.Enabled := true
+            }
         }
     }
 }
@@ -1986,7 +2036,13 @@ StartComparison(*) {
 ClearAll(*) {
     global TargetPathEdit, ComparePathEdit, TargetTextEdit, CompareTextEdit
     global ResultDetailEdit, ResultReplaceEdit, StatusText, ProgressBar
-    global g_LastCompareStats, g_LastCleanRules, g_DictStats
+    global g_LastCompareStats, g_LastCleanRules, g_DictStats, g_IsComparing
+
+
+    if (g_IsComparing) {
+        ShowTooltip("比對執行中，請稍候...", 1200)
+        return
+    }
 
 
     TargetPathEdit.Value := ""
@@ -2034,17 +2090,18 @@ OnGuiResize(thisGui, minMax, width, height) {
     global ProgressBar, StatusText
     global TargetGroupBox, TargetTextEdit, CompareGroupBox, CompareTextEdit
     global DetailGroupBox, ResultDetailEdit, ReplaceGroupBox, ResultReplaceEdit
+    global g_IsClosing
 
 
-    if (minMax == -1) {
+    if (minMax == -1 || g_IsClosing) {
         return
     }
 
 
     TopGroupBox.Move(10, 10, width - 20, 195)
-    TargetPathEdit.Move(105, 31, width - 285)
+    TargetPathEdit.Move(105, 31, width - 295)
     BrowseTargetBtn.Move(width - 180, 30)
-    ComparePathEdit.Move(105, 60, width - 285)
+    ComparePathEdit.Move(105, 60, width - 295)
     BrowseCompareBtn.Move(width - 180, 59)
     SwapBtn.Move(width - 95, 30)
 
@@ -2079,27 +2136,33 @@ OnGuiResize(thisGui, minMax, width, height) {
 
 
 OnGuiClose(*) {
-    global MainGui
+    global MainGui, g_IsClosing
+    if (g_IsClosing) {
+        return
+    }
+    g_IsClosing := true
     OnMessage(0x202, Handle_WM_LBUTTONUP, 0)
     CancelAllTooltips()
     SaveConfig()
     ReleaseCustomIcon()
     if (IsSet(MainGui) && IsObject(MainGui)) {
-        MainGui.Destroy()
+        guiToDestroy := MainGui
+        MainGui := ""
+        guiToDestroy.Destroy()
     }
     ExitApp()
 }
 
 
 CreateMainGUI() {
-    global MainGui, TopGroupBox, TargetPathLabel, TargetPathEdit, BrowseTargetBtn
-    global ComparePathLabel, ComparePathEdit, BrowseCompareBtn, SwapBtn
-    global SearchStringLabel, SearchStringEdit, ContextRangeLabel, ContextRangeEdit
+    global MainGui, TopGroupBox, TargetPathEdit, BrowseTargetBtn
+    global ComparePathEdit, BrowseCompareBtn, SwapBtn
+    global SearchStringEdit, ContextRangeEdit
     global TransSimpCheckbox, VariantMasksCheckbox
-    global DualDropGroupBox, DualDropLabel, DualFileMappingRadio1, DualFileMappingRadio2
-    global SingleDropGroupBox, SingleDropLabel, SingleFileRadio1, SingleFileRadio2
-    global CopyOptGroupBox, ClickCopyCheckbox, AutoCopyCleanCheckbox
-    global AdvOptGroupBox, DebugCheckbox, DebugExportBtn
+    global DualFileMappingRadio1, DualFileMappingRadio2
+    global SingleFileRadio1, SingleFileRadio2
+    global ClickCopyCheckbox, AutoCopyCleanCheckbox
+    global DebugCheckbox, DebugExportBtn
     global StartBtn, ClearBtn, ExportBtn, CopyCleanBtn, ProgressBar, StatusText
     global TargetGroupBox, TargetTextEdit, CompareGroupBox, CompareTextEdit
     global DetailGroupBox, ResultDetailEdit, ReplaceGroupBox, ResultReplaceEdit
@@ -2107,10 +2170,9 @@ CreateMainGUI() {
 
 
     cfg := LoadConfig()
-    LoadExternalDicts()
 
 
-    MainGui := Gui("+Resize +MinSize1050x750", "文本比對與屏蔽字還原工具 2.0.0")
+    MainGui := Gui("+Resize +MinSize1050x750", "文本比對與屏蔽字還原工具 2.0.1")
     MainGui.SetFont("s10", "Microsoft YaHei UI")
     MainGui.OnEvent("DropFiles", OnFileDropped)
     MainGui.OnEvent("Size", OnGuiResize)
@@ -2120,13 +2182,13 @@ CreateMainGUI() {
     TopGroupBox := MainGui.Add("GroupBox", "x10 y10 w1030 h195", "比對設定與拖曳選項")
 
 
-    TargetPathLabel := MainGui.Add("Text", "x20 y34 w80 h20", "目標路徑：")
+    MainGui.Add("Text", "x20 y34 w80 h20", "目標路徑：")
     TargetPathEdit := MainGui.Add("Edit", "x105 y31 w755 h24")
     BrowseTargetBtn := MainGui.Add("Button", "x870 y30 w75 h25", "瀏覽")
     BrowseTargetBtn.OnEvent("Click", OnBrowseTargetFile)
 
 
-    ComparePathLabel := MainGui.Add("Text", "x20 y63 w80 h20", "比對路徑：")
+    MainGui.Add("Text", "x20 y63 w80 h20", "比對路徑：")
     ComparePathEdit := MainGui.Add("Edit", "x105 y60 w755 h24")
     BrowseCompareBtn := MainGui.Add("Button", "x870 y59 w75 h25", "瀏覽")
     BrowseCompareBtn.OnEvent("Click", OnBrowseCompareFile)
@@ -2136,11 +2198,11 @@ CreateMainGUI() {
     SwapBtn.OnEvent("Click", OnSwapFiles)
 
 
-    SearchStringLabel := MainGui.Add("Text", "x20 y94 w80 h20", "搜尋字串：")
+    MainGui.Add("Text", "x20 y94 w80 h20", "搜尋字串：")
     SearchStringEdit := MainGui.Add("Edit", "x105 y91 w110 h24", cfg["General.SearchString"])
 
 
-    ContextRangeLabel := MainGui.Add("Text", "x230 y94 w95 h20", "前後字元數：")
+    MainGui.Add("Text", "x230 y94 w95 h20", "前後字元數：")
     ContextRangeEdit := MainGui.Add("Edit", "x325 y91 w55 h24 Number", String(cfg["General.ContextRange"]))
     ContextRangeEdit.OnEvent("LoseFocus", OnContextRangeBlur)
 
@@ -2155,8 +2217,8 @@ CreateMainGUI() {
     VariantMasksCheckbox.OnEvent("Click", OnOptionToggle)
 
 
-    DualDropGroupBox := MainGui.Add("GroupBox", "x20 y124 w365 h70", "【拖曳設定】")
-    DualDropLabel := MainGui.Add("Text", "x30 y144 w180 h18", "雙檔拖曳時的對應方式:")
+    MainGui.Add("GroupBox", "x20 y124 w365 h70", "【拖曳設定】")
+    MainGui.Add("Text", "x30 y144 w180 h18", "雙檔拖曳時的對應方式:")
     DualFileMappingRadio1 := MainGui.Add("Radio", "x30 y166 w170 h18 Group", "第1個→目標，第2個→比對")
     DualFileMappingRadio2 := MainGui.Add("Radio", "x205 y166 w175 h18", "第1個→比對，第2個→目標")
     if (cfg["General.DualDropMode"] == 2) {
@@ -2166,8 +2228,8 @@ CreateMainGUI() {
     }
 
 
-    SingleDropGroupBox := MainGui.Add("GroupBox", "x395 y124 w165 h70", "【單檔拖曳】")
-    SingleDropLabel := MainGui.Add("Text", "x405 y144 w145 h18", "單個檔案優先填入位置:")
+    MainGui.Add("GroupBox", "x395 y124 w165 h70", "【單檔拖曳】")
+    MainGui.Add("Text", "x405 y144 w145 h18", "單個檔案優先填入位置:")
     SingleFileRadio1 := MainGui.Add("Radio", "x405 y166 w70 h18 Group", "目標")
     SingleFileRadio2 := MainGui.Add("Radio", "x480 y166 w70 h18", "比對")
     if (cfg["General.SingleDropTarget"] == 2) {
@@ -2177,7 +2239,7 @@ CreateMainGUI() {
     }
 
 
-    CopyOptGroupBox := MainGui.Add("GroupBox", "x570 y124 w225 h70", "【複製與輸出】")
+    MainGui.Add("GroupBox", "x570 y124 w225 h70", "【複製與輸出】")
     ClickCopyCheckbox := MainGui.Add("Checkbox", "x580 y144 w160 h20", "點擊複製結果")
     ClickCopyCheckbox.Value := cfg["Options.ClickCopy"]
     ClickCopyCheckbox.OnEvent("Click", OnClickCopyToggle)
@@ -2188,7 +2250,7 @@ CreateMainGUI() {
     AutoCopyCleanCheckbox.OnEvent("Click", OnAutoCopyToggle)
 
 
-    AdvOptGroupBox := MainGui.Add("GroupBox", "x805 y124 w225 h70", "【進階設定】")
+    MainGui.Add("GroupBox", "x805 y124 w225 h70", "【進階設定】")
     DebugCheckbox := MainGui.Add("Checkbox", "x815 y144 w100 h20", "調試模式")
     DebugCheckbox.Value := cfg["Options.DebugMode"]
     DebugCheckbox.OnEvent("Click", OnDebugToggle)
@@ -2196,6 +2258,9 @@ CreateMainGUI() {
 
     DebugExportBtn := MainGui.Add("Button", "x815 y167 w200 h23", "匯出調試日誌 (Ctrl+D)")
     DebugExportBtn.OnEvent("Click", ExportDebugLog)
+
+
+    LoadExternalDicts()
 
 
     StartBtn := MainGui.Add("Button", "x10 y213 w95 h26", "開始比對")
