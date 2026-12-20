@@ -85,171 +85,185 @@
    
 ---
 
-## 貳、QA 測試驗證任務書
+## 貳、QA 測試驗證任務書 (QATP)
 
 > **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`4.3.9` ｜ **2. 目標語系**：`JavaScript (Userscript / DOM)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> **1. 目標版本號**：`3.0.6` ｜ **2. 目標語系**：`zh-TW (繁體中文) ／ JavaScript (Tampermonkey Userscript)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
 
-> **預判標籤總則與安全港閉環**：  
-> ① 預判 `[FAIL]`（阻斷簽核）之允許集合，嚴格限縮於 P0 工安級、P1 架構安全級與法定契約項（功能虛報、數據造假、版本號未宣告／未遞增）。  
-> ② **非失真安全港**：輔助性讓步延遲（如 `200ms` 輪詢與 `150ms` 讓步）未列入主矩陣者（惟欠缺必要讓步導致死循環者不入港）、反向驗證清單合理標記 `[N/A]` 且非最後門禁依據者、以及非實質命名微瑕或排版微瑕，一律不得預判 `[FAIL]`，僅列 P3 觀察項。
-
-### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
-
-執行維度表格前，必須獨立完成以下五大靜態排查；凡發現風險，附 4 要素記錄於【3.3.1】：
-* **0.1 【URL 解析與白名單繞過風險排查】**：檢驗 `resolveAffixContent` 之 `new URL(trimmed)` 與 `hostname` 判斷（`docs.google.com`、`googleusercontent.com`、`.googleusercontent.com`）、`getSafeDocLinkUrl` 大小寫混合協議（如 `JaVaScRiPt:`）攔截，及 `getGoogleDocRawUrl` ID 捕獲邊界。
-* **0.2 【字串與正則邊界吞噬排查】**：檢驗 `sanitizeConfig` 與 `applyNoiseRegexes` 是否在建置與執行期雙重剔除 `s` (dotAll) 旗標（含空 flags 自動補 `'g'`）；檢驗 `DEFAULT_CONFIG.noiseSettings.customNoiseRegexes` 三條規則是否具非空錨點與單行邊界；檢驗 `m1_btn_2` 備援前瞻 `(?=\r?\n[ \t]*(?:---[ \t]*\r?\n|#\s+[^#\n]|===|<<<)|$)` 是否正確避開二級標題 `## 一、`～`## 四、`。
-* **0.3 【資源競爭、併發互斥與跨 Frame 洩漏排查】**：檢驗 `isDolaPreviewRunning` 與 `isGrokPreviewRunning` 之 `try ... finally` 釋放路徑；檢驗 `extractDolaIframeFiberViaBridge`、`extractGrokDrawerFiberViaBridge`、`extractGrokCodeFiberViaBridge` 之 `requestId` 隔離、`1500ms` 超時回收與事件監聽卸載；檢驗 `Adapters.Grok.getMarkdownAsync` 與 `Adapters.ChatGPT.getMarkdownAsync` 於 `finally` 對活 DOM 屬性之清理。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查頂層 IIFE 內 `isAppInitialized`、`globalConfig = null`、`cachedGearCount`、`lastGearPollTimestamp` 與 `Storage.get()` 冷啟動無 TDZ 風險；確認 `GM_registerMenuCommand` 與 `init()` 雙降級 Toast 沖刷互斥修復無異常；JS 正則字面量 `\n` 屬合法轉義，禁止無證據誤判。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查 `Storage.get()` 與 `getQaQueue()` 於 `GM_getValue` 缺失或拋錯時之雙層降級防線（是否明確輸出 `console.warn` 黃字提醒切換 DevTools Console Context 至擴充套件沙盒並降級 `localStorage`），對照本機救援 SOP 之沙盒／頁面上下文一致性。
+> **QATP 預判標籤總則與安全港閉環（對齊前綴【邊界 3】）**：  
+> ① 預判 `[FAIL]`（阻斷簽核）嚴格限縮於三類：P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告／未遞增）。  
+> ② **非失真安全港**：輔助性讓步延遲（如 `waitAndVerifyWrite` 內為配合 Lexical 提交之 30ms 緩衝或下載釋放 100ms 排程）未列入主矩陣者（惟欠缺必要讓步導致死循環者不適用）、無涉跨軌項目之 `[N/A]` 豁免（惟不可作為 Zero-Meltdown／救援入口存活／資料完整性最後門禁之逃避藉口），以及純命名微瑕／排版差異，一律列為 P3 工單衛生觀察項，嚴禁預判為 `[FAIL]`。
 
 ---
 
-### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
+### 0. Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-1. **Dola 開門受限 `2500ms` 早退與軌 2 虛擬滾動非阻斷警示【By-Design】**：
-   * *對稱面說明*：目標環境（Dola 卡片可正常程式點擊或使用者手動展開抽屜）下可自動／手動完成提取；若瀏覽器或前端嚴格攔截非手勢點擊致 `aside` 於 `2500ms` 後仍未展開，`ensureDolaPreviewOpen` 提前回傳 `false` 並提示手動點開重試（避免空等 10 秒）；退至軌 2 DOM 降級且偵測 `scrollHeight ＞ clientHeight` 時僅發出警示而不阻斷輸出。
-   * *不可豁免鐵律自查*：無衝突（不造成載入崩潰或靜默資料損壞）。
-2. **Grok 與 ChatGPT `FULL_THREAD` 同步 DOM 降級路徑【By-Design】**：
-   * *對稱面說明*：單輪回覆（`SINGLE`／`SINGLE_CLEAN`）與 `F4` 單輪採集走非同步 `getMarkdownAsync` 啟用 `pre` Fiber 橋接；全對話歷史（`FULL_THREAD`）維持同步遍歷各輪調用 `domToMarkdown`，由 `cleanNode` 外部短標題去重與 `parseCodeBlock` 處理，不對歷史輪次逐一注入橋接。
-   * *不可豁免鐵律自查*：無衝突。
-3. **雲端前後綴主機白名單限制【By-Design】**：
-   * *對稱面說明*：對 `docs.google.com` 與 `googleusercontent.com`（含子網域）正常非同步拉取前後綴；非白名單網域 URL 依 `@connect` 安全邊界主動靜態省略並彈出警示 Toast，保留切片正文複製。
-   * *不可豁免鐵律自查*：無衝突。
-4. **MiMo 單軌不分裂與零矩形本體容錯、Claude 多檔預留與 Qwen／Z.AI／Grok 無卡片平滑降級【By-Design】**：
-   * *對稱面說明*：Grok／Z.AI／Qwen／Claude 在右側無預覽或無卡片時點擊綠鍵，均提示並平滑降級複製最後乾淨對話；MiMo 維持藍紫單軌且禁檢 `.markdown-blocks` 本體 `getClientRects()`／`offsetParent`；非目標站點選擇器過濾空結果屬預期行為。
-   * *不可豁免鐵律自查*：無衝突。
+QA 必須在展開測試案例前獨立完成以下五大底層排查，所有位置描述一律採語意錨點（嚴禁硬編碼行號），發現風險附 4 要素登錄於【3.3.1】：
+* **0.1【外部連結與 URL／檔案導出安全排查】**：審查 `isSafeHttpUrl`、`SAFE_HTTP_URL_RE` 與 `renderListB` 內 `window.open(..., '_blank', 'noopener,noreferrer')` 及 `downloadJsonFile` 記憶體釋放，確認無 `javascript:` 偽協定逃逸或 `window.opener` 洩漏。
+* **0.2【字串與正則邊界吞噬排查】**：逐一審查 `HEX_6_RE`、`HEX_3_RE`、`SAFE_HTTP_URL_RE`、`getGoogleSheetsCsvUrl`、`getGoogleDriveRawUrl`、`getGoogleDocRawUrl`、`sanitizeJsonString`、`parseCSV`；確認無 `s`（dotAll）與 `.*?` 跨行吞噬共構，無空交替分支，JS 字面量 `\n` 屬合法轉義序列。
+* **0.3【系統資源競爭、洩漏與觀察器生命週期排查】**：審查 `writeToTargetInput` 內瞬態單節點 `MutationObserver` 是否於 `try ... finally` 保證 `disconnect()`；審查 `aisResizeObserver` 是否僅觀測單一 `clipEl`／`footerAnchor` 且於切換 `sidebar`／`floating`／非 AI Studio／降級懸浮／`/library` 切換時調用 `disconnectAisResizeObserver()`；審查 `isInserting` 互斥鎖與 `makeDraggable`／`dockUp` `100ms` 點擊攔截清理排程。
+* **0.4【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查頂層 `window.top !== window.self` 哨兵、`GM_registerMenuCommand` 掛載時機（早於 `GM_getValue` 與 `sanitizeConfig`）及初始化 `try ... catch` 防護，確認組態損壞時救援選單與預設組態仍可無條件存活。
+* **0.5【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查架構內 `resetUiPosition` 選單指令、URL `#gas-reset-pos` 自癒旗標，以及配套雙層環境脫困流程（Tampermonkey 沙盒 `GM_*` 環境 vs 瀏覽器預設 Console 降級提示與 Context 切換指引），確認不存在跨環境未定義 API 靜默失敗。
+
+---
+
+### 1. 架構妥協與驗收豁免須知 (By-Design Exceptions)
+
+> **不可豁免鐵律與合法對稱面（對齊前綴【邊界 1】）**：  
+> ① 載入崩潰（Zero-Meltdown 違規）於任何環境皆不得列為 By-Design 豁免，救援入口存活為無條件底線。  
+> ② 目標情境之資料實質損壞（靜默丟失、重複貼上、輸出污染）恒為 P0 缺陷。  
+> ③ **合法對稱面**：對非目標支援網域或無輸入框路由之主動忽略或次級駐留屬預期設計；非目標軌道（如 Python／AHK 桌面項目）於本 Web 前端專案之過濾與詞彙差異一律視為 By-Design。
+
+1. **繼承 V3.0.5 既定邊界（限制 1 至 29）**：包含保留 `@connect *`、維持 `1500ms` 輪詢取代全域長期 `MutationObserver`、Tab 3 停用態白名單攔截、P0 選單切換軌道不重繪、雙旗艦預設 `sidebar`、降級懸浮不污染 `sitePositions`、AI Studio `/library` 次級智慧駐留、ChatGPT／MiMo／Dola 純懸浮架構、`GM_addValueChangeListener` 軟降級與入口可寫性守門。*(不可豁免鐵律自查：無衝突)*
+2. **限制三十：`grok.com` 原生採純懸浮架構【By Design】**：`getEffectivePosition` 內緊鄰 `currentHost.includes('grok.com')` 處預設回傳 `'floating'`，不提供專用側欄或對話框外殼錨點，以避開 `aside#app-sidebar` `overflow: hidden` 與對話頁右抽屜 `aside#right-pane`；若使用者手動切換為 `footer`／`sidebar`，將於 4 次水合閘門後平滑降級自由懸浮。*(不可豁免鐵律自查：無衝突)*
+3. **限制三十一：AI Studio `footer` 窄屏自動退回上方定位【By Design】**：`syncAiStudioFooterDock` 內緊鄰 `metrics.availW >= 210` 判斷處，當視窗寬度縮窄使左側可用淨寬低於 `210px` 時，為避免 `div.layout-main` `overflow-x: hidden` 裁切左緣而自動搬移卡片至輸入框上方流式定位，屬空間保護特性。*(不可豁免鐵律自查：無衝突)*
+4. **限制三十二：`sessionActiveTrack` 僅存於分頁記憶體【By Design】**：`createInjectorCardDOM` 內 `setTrackState` 僅更新記憶體變數 `sessionActiveTrack` 而不寫入 Storage，故 F5 重整或新分頁一律回歸 `config.defaultTrack`（欲永久指定起始軌道或分組軌道須於 `🏷️ 膠囊配置` 設定）。*(不可豁免鐵律自查：無衝突)*
 
 ---
 
 ### 2. 四大維度測試案例清單 (Test Cases)
 
-*(位置記述一律採上下文語意錨點，嚴禁使用具體行號。)*
+#### 維度一：新功能驗收 (TC-NEW-xx)
 
-#### 🌟 維度一：新功能驗收 (TC-NEW-xx)
+* **TC-NEW-01：Perplexity Lexical 非同步單次寫入、等長置換與 `defaultPrevented` 感知**
+  - **測試情境**：於 Perplexity 新版無 `#ask-input` 編輯器進行空框插入及「選取等長同字串（如選取 `"123456"` 再插入 `"123456"`）」置換。
+  - **操作步驟**：1. 檢驗 `getTargetInput` 內緊鄰 `host.includes('perplexity.ai')` 處是否以 `div[data-lexical-editor="true"][contenteditable="true"]` 與 `div[role="textbox"][contenteditable="true"]` 取代舊 ID 強依賴；2. 追蹤 `writeToTargetInput` 內緊鄰 `if (isLexical)` 之階段 1 派發與 `waitAndVerifyWrite` 讓出邏輯。
+  - **預期結果**：派發 `ClipboardEvent('paste')` 後經 Microtask ＋ `requestAnimationFrame`（＋ 30ms 保底）驗收；當 `curText !== beforeText`、`mutationObserved` 或 `hadReplacingSelection && evDefaultPrevented && 選區收合` 任一成立時立即回傳 `true`，絕不落入階段 2／3／4，徹底根治 3 重貼上與等長置換假性失敗。
+  - **AST 語意錨點**：`getTargetInput` 內緊鄰 `host.includes('perplexity.ai')` 處；`writeToTargetInput` 內緊鄰 `isWriteSucceeded` 與 `waitAndVerifyWrite` 處。
 
-* **TC-NEW-01：Dola 新版對話適配器 (`Adapters.Dola`)**
-  * **操作步驟**：檢查 `Adapters.Dola` 之 `getAiNodes`、`getUserNodes` 與 `cleanNode` 選擇器及過濾條件。
-  * **預期結果**：`getAiNodes` 鎖定 `[data-testid="receive_message"]` 且未改選內層 `[data-testid="message_text_content"]`；`getUserNodes` 鎖定 `[data-testid="send_message"]`；`cleanNode` 移除思考區、展開鈕、卡片與動作列；舊版下線選擇器（`flow-product-card`、`card-preview`、`super-task-code-copy-button`、`dbd-button`）已全數清除。
-  * **語意錨點**：`Adapters.Dola` 物件內 `getAiNodes`、`getUserNodes` 與 `cleanNode`。
-* **TC-NEW-02：Dola 同源 `iframe` 穿透與雙軌提取 (`extractDolaIframeFiberViaBridge` ／ `getDolaDomFallbackText`)**
-  * **操作步驟**：推演 `getDolaDrawerFrame`、`isDolaElementVisible`、`isDolaPreviewActive`、`extractDolaIframeFiberViaBridge` 與 `getDolaDomFallbackText` 之執行路徑。
-  * **預期結果**：跨 frame 樣式檢查採用 `win.getComputedStyle`；注入 `idoc` 包覆 `try/catch`；Fiber 橋接讀取 `.box-editor-kit-container` 鏈結上之 `props.markdown`／`memoizedState`；DOM 降級能處理 `.markdown-source-line` 源碼模式、無段落標籤純 `div` 預覽採 `.innerText` 防壓扁、剝離 `\u200B`，並於 `scrollHeight ＞ clientHeight` 標記 `isPotentiallyTruncated`。
-  * **語意錨點**：`getDolaDrawerFrame` 至 `getDolaDomFallbackText` 函式群。
-* **TC-NEW-03：Dola 自動開卡與 `2500ms` 開門早退防線 (`ensureDolaPreviewOpen`)**
-  * **操作步驟**：分別推演「抽屜已開 (S1)」、「框體已展開水合中 (S2)」、「點擊卡片左側 `[class*="title-"]`／`[class*="body-"]` 開門成功 (S4 連續 2 輪穩定 `400ms` ＋ `150ms` 讓步)」與「自動點擊後逾 `2500ms` 抽屜仍未展開」四情境。
-  * **預期結果**：S1／S2 不重複點卡；S3 絕不誤觸右側動作鈕；開門失敗於 `2500ms` 提前回傳 `false` 並彈出 4000ms 紅字提示，不空等滿 10 秒。
-  * **語意錨點**：`ensureDolaPreviewOpen` 內 `didAutoClick` 與 `2500` 判斷處。
-* **TC-NEW-04：Grok 第 14 站全域設定、Metadata 與 UI 擴充對齊**
-  * **操作步驟**：檢查頭部 `@version`／`@match`、`ALL_SITE_DEFS`、`DEFAULT_CONFIG`、`sanitizeConfig`、`openManager`、`renderPaneReorder`、`renderPaneUI`、`handleCaptureAction` 與 `handleSummaryAction`。
-  * **預期結果**：版本為 `4.3.9`、`@match` 含 `grok.com` 與 `*.grok.com`；`siteTabOrder` 含 14 站；`profile_1.prefixes.grok` 為 `'11th'`；`siteActions.grok` 預設 `'PREVIEW'`；UI 滿額上限為 `'14'`，所有回退排序陣列含 `'grok'`。
-  * **語意錨點**：`ALL_SITE_DEFS` 尾端、`DEFAULT_CONFIG.profiles` 及 `renderPaneUI` 內 `targetInput.max` 處。
-* **TC-NEW-05：Grok 對話提取、`pre` Fiber 與 `"文字"` 標籤正規化 (`Adapters.Grok`)**
-  * **操作步驟**：檢查 `Adapters.Grok`、`extractGrokCodeFiberViaBridge`、`normalizeCodeLanguageTag` 與 `parseCodeBlock`。
-  * **預期結果**：AI 取 `[data-testid="assistant-message"]` 內 `[data-response-markdown="true"]`，User 取 `[data-testid="user-message"][data-message-bubble]`；`cleanNode` 移除思考切換鈕與卡片並將 `pre.previousElementSibling` 短語言標籤寫入 `data-language` 後移除；`"文字"` 精準轉為 `'text'`；`getMarkdownAsync` 透過 `1500ms` 自毀橋接讀取 `pre` Fiber `code`／`language` 並於 `finally` 清場。
-  * **語意錨點**：`extractGrokCodeFiberViaBridge`、`normalizeCodeLanguageTag` 與 `Adapters.Grok` 處。
-* **TC-NEW-06：Grok 6 站雙軌抽屜直取與無預覽平滑降級**
-  * **操作步驟**：檢驗 `createUIElement`、`isGrokPreviewActive`、`ensureGrokPreviewOpen`、`extractGrokDrawerFiberViaBridge`、`getGrokDeliverableText`、`handleGrokPreviewAction` 與 `extractSiteTextByAction`。
-  * **預期結果**：`isGrok` 納入藍綠雙軌分裂；開卡排除含 `下載`／`download` 鈕後點擊寬度 `＞ 60` 按鈕；抽屜 Fiber 讀取 `[data-slot="file-view-shell"]` 往上 `depth ＞= 2 && depth ＜= 20` 之 `memoizedProps.text`；無卡片時綠鍵提示並降級 `handleCopyAction('SINGLE_CLEAN')`；`F4` (`PREVIEW`) 正確裝配 `11th` 前綴。
-  * **語意錨點**：`isGrokPreviewActive` 至 `handleGrokPreviewAction` 及 `createUIElement` 內 `isGrok` 分支。
-* **TC-NEW-07：發包組切片按鈕改造 (`m1_btn_2` 與 `m1_btn_3`) 與 `configSchemaVersion` 遷移**
-  * **操作步驟**：輸入四段式 Hotfix 工單（含 `## 一、`～`## 四、`）與含協定討論之文本至 `m1_btn_2`，以及 Backlog 備忘錄至 `m1_btn_3`；另以含舊版設定與純自訂設定之 Mock JSON 測試 `sanitizeConfig`。
-  * **預期結果**：`m1_btn_2` 主正則行錨定僅截取獨立成行定界符區塊；備援正則前瞻 `#\s+[^#\n]` 完整保留四段工單不截斷；`m1_btn_3` 行錨定正確截取；`configSchemaVersion` 為 `1` 後不再覆寫使用者自訂按鈕，舊預設特徵則精準遷移。
-  * **語意錨點**：`DEFAULT_CONFIG.aiStudioSettings.modules.module_1` 與 `sanitizeConfig` 內 `isLegacySchema` 處。
-* **TC-NEW-08：`OBS-01` (`init()` 雙降級警告互斥修復)**
-  * **操作步驟**：推演 `pendingStorageCorruptToast === true && pendingQueueCorruptToast === true` 以及單一為 `true` 時之 `init()` 執行流。
-  * **預期結果**：雙損毀時顯示合併紅色警告 Toast（4000ms）且無互斥漏報；單一損毀維持各自對應警告。
-  * **語意錨點**：`init` 函式內 `pendingStorageCorruptToast && pendingQueueCorruptToast` 判斷處。
-* **TC-NEW-09：`OBS-02` (`s` dotAll 旗標雙重封殺與 `[NEWLINE_BUDGET]` 換行存活性驗證)**
-  * **操作步驟**：輸入含 `s` 旗標之測試正則（如 `/abc[^\n]*/gis`）至 `sanitizeConfig` 與 `applyNoiseRegexes`，並以 5 行標準多段落 Markdown 樣本（含 4 個換行單位，尾端換行不計入，`CRLF` 計 1 單位，孤立 `CR` 拒收／先正規化）通過 `sanitizeMarkdownArtifacts`。
-  * **預期結果**：`sanitizeConfig` 剝除尾端 `s` 旗標寫回；`applyNoiseRegexes` 執行期強制剝除 `s` 並輸出 `console.warn`；5 行純淨樣本輸出落入 `[L_min, L_max] = [4, 4]`（含單行雜訊命中時落入 `[3, 4]`），0 全文壓扁。
-  * **語意錨點**：`sanitizeConfig` 之 `customNoiseRegexes` 逐行映射處及 `applyNoiseRegexes` 處。
-* **TC-NEW-10：`OBS-03` 雲端主機白名單對齊與 `P3-2` TTL 逾時燈號零遞迴重置**
-  * **操作步驟**：傳入非白名單連結（如第三方 HTTPS URL）至 `resolveAffixContent`，以及使 `getQaQueue()` 觸發 `ttlHours` 逾時條件。
-  * **預期結果**：非白名單 URL 於 `new URL` 校驗即攔截，0 網路請求並提示警示、省略前後綴回傳 `{ content: '', isDegraded: true, isNonWhitelist: true }`；TTL 逾時重置時同步歸零 `cachedGearCount` 並直接呼叫 `renderGearButtonsState(0)`，無遞迴與無 `0ms` 定時器。
-  * **語意錨點**：`resolveAffixContent` 內 `isAllowedHost` 判斷處及 `getQaQueue` 內 `renderGearButtonsState(0)` 處。
+* **TC-NEW-02：`performInsert` 互斥防重入鎖與失焦喚醒補設選區**
+  - **測試情境**：從外掛按鈕點擊插入（導致編輯器暫時失焦）及 `20～40ms` 非同步視窗內連點插入鈕。
+  - **操作步驟**：1. 檢查 `performInsert` 內緊鄰 `if (isInserting) return;` 與 `finally { isInserting = false; }`；2. 檢查 `writeToTargetInput` 內緊鄰 `if (!selInsideTarget && initSel)` 之選區補設邏輯。
+  - **預期結果**：連點期間第二次點擊立即被 `isInserting` 擋下且異常時保證解鎖；編輯器失焦狀態下選區安全落於末 `p` 節點或目標容器內部，確保寫入成功並正確執行 `autoCollapseOnInsert` 自動收納。
+  - **AST 語意錨點**：`performInsert` 內緊鄰 `isInserting = true` 處；`writeToTargetInput` 內緊鄰 `selInsideTarget` 處。
 
-#### 🔄 維度二：關鍵防禦機制實體存活審查 (TC-REG-xx)
+* **TC-NEW-03：`grok.com` 第 10 大分站純懸浮適配與隱形 `textarea` 隔離**
+  - **測試情境**：於 `grok.com` 首頁與 `/c/...` 對話頁掛載腳本並執行插入。
+  - **操作步驟**：1. 核對頭部 `@match` 含 `grok.com/*` 與 `*.grok.com/*`；2. 檢查 `getEffectivePosition` 內緊鄰 `currentHost.includes('grok.com')`；3. 檢查 `getTargetInput` 內緊鄰 `host.includes('grok.com')` 處 4 層選擇器。
+  - **預期結果**：預設套用 `'floating'`；4 層選擇器嚴格限定 `[contenteditable="true"]` 並經 `isVisibleInput` 過濾，完全隔離 `body` 下方 `height: 0` 之隱藏 `textarea`；寫入由通用防線一 `execCommand('insertText')` 同步提交並由 `waitAndVerifyWrite` 立即命中回傳 `true`。
+  - **AST 語意錨點**：`getEffectivePosition` 內緊鄰 `currentHost.includes('grok.com')` 處；`getTargetInput` 內緊鄰 `host.includes('grok.com')` 處。
 
-* **TC-REG-01**：`Storage.get()` 冷啟動 TDZ 解耦（`isAppInitialized = false`、`globalConfig = null` 與 `init()` 沖刷）實體存活。
-  * **語意錨點**：`isAppInitialized` 宣告處、`Storage.get` `catch` 區塊與 `init` 沖刷邏輯。
-* **TC-REG-02**：雙層隔離 `applyLocalOnlyOverrides` 與雲端／本機匯入熱鍵保全（含 `''` 空字串讓渡 AHK）實體存活。
-  * **語意錨點**：`syncFromJsonDoc` 與 `renderPaneCloud` 內 `preservedHotkeys` 寫回處。
-* **TC-REG-03**：Dola (`isDolaPreviewRunning`) 與 Grok (`isGrokPreviewRunning`) 併發互斥鎖及 `try ... finally` 釋放實體存活。
-  * **語意錨點**：`handleDolaPreviewAction` 與 `handleGrokPreviewAction` 入口與 `finally` 區塊。
-* **TC-REG-04**：全域零 `innerHTML`／`outerHTML`／`insertAdjacentHTML` 與零 `unsafeWindow` 安全邊界存活。
-  * **語意錨點**：全檔 DOM 建構與 `injectStyles`、`extractDolaIframeFiberViaBridge`、`extractGrokDrawerFiberViaBridge`、`extractGrokCodeFiberViaBridge`。
-* **TC-REG-05**：動態 Toast 外觀行內 `!important` 提權（`.ai-copy-toast-node` 無背景色／字級 `!important`；`showToast` 與 `toggleToastPositioningMode` 行內 `setProperty(..., 'important')`）實體存活。
-  * **語意錨點**：`injectStyles` 內 `.ai-copy-toast-node` 與 `showToast` 函式體。
-* **TC-REG-06**：`updateGearIndicator` `900ms` 輪詢節流、`document.hidden` 跳過與 `btn.dataset.qaGearSig` DOM 寫入去重實體存活。
-  * **語意錨點**：`updateGearIndicator` 與 `renderGearButtonsState` 處。
-* **TC-REG-07**：既有 12 站適配器（含 ChatGPT Fiber／外部短標題門禁、MiMo `.markdown-blocks` 零矩形寬容與 80ms 差量驗真）及 4 站既有雙軌抽屜直取實體存活。
-  * **語意錨點**：`Adapters.ChatGPT`、`Adapters.Mimo`、`getClaudeDeliverableText`、`getZaiDeliverableText`、`getQwenDeliverableText`、`getMiniMaxDeliverableText`。
+* **TC-NEW-04：AI Studio `footer` 左側動態外掛、窄屏退回與 `/library` 防重複駐留**
+  - **測試情境**：AI Studio 設為 `footer` 模式時，測試寬屏停靠、側欄收折擴寬、縮窄 `< 210` 退回上方及切換至 `/library` 路由。
+  - **操作步驟**：1. 檢查 `measureAiStudioFooterLayout` 內 `overflowX` 祖先掃描與可見 `ms-navbar, nav` 右緣界線；2. 檢查 `syncAiStudioFooterDock` 內 `availW >= 210` 與窄屏搬移既有 `card` 分支；3. 檢查 `injectUI` 內緊鄰 `if (existing.classList.contains('sidebar-injector'))` 分支。
+  - **預期結果**：標準寬屏 `availW = 212` 時 `dockW = Math.min(220, Math.floor(212 - 7)) = 205px` 且未跨門檻僅增量更新寬度；退回上方時直接搬移既有 `card` 保留下拉選取項；於 `/library` 路由連續執行 `1500ms` 輪詢時因偵測 `.sidebar-injector` 立即 `return`，絕不重複建立卡片。
+  - **AST 語意錨點**：`measureAiStudioFooterLayout` 內緊鄰 `overflowX` 檢查處；`syncAiStudioFooterDock` 內緊鄰 `metrics.availW >= 210` 處；`injectUI` 內緊鄰 `existing.classList.contains('sidebar-injector')` 處。
 
-#### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
+* **TC-NEW-05：`🏷️ 膠囊配置` 分頁記憶體軌道 `sessionActiveTrack` 與分組預設軌道**
+  - **測試情境**：檢驗大 UI 頁籤排序、分頁軌道記憶體生命週期與點擊分類自動切軌。
+  - **操作步驟**：1. 檢查 `openManager` 內 `tabNames` 陣列順序與預設聚焦索引；2. 追蹤 `createInjectorCardDOM` 內 `setTrackState` 與膠囊 `btn.onclick` 決策邏輯。
+  - **預期結果**：`🏷️ 膠囊配置` 位於 `☁️ 雲端長篇` 與 `🎨 介面設定` 之間（預設開啟仍聚焦 `🎨 介面設定`）；`setTrackState` 僅寫入 `sessionActiveTrack` 不寫入 Storage；點擊分類時依序判定 `categoryDefaultTracks[cat]` ➔ 若筆數為 0 且對向有資料則切對向軌 ➔ 呼叫 `refreshSelectDropdowns()`。
+  - **AST 語意錨點**：`openManager` 內緊鄰 `const tabNames = [` 處；`createInjectorCardDOM` 內緊鄰 `setTrackState` 與 `categoryDefaultTracks` 處。
 
-* **TC-RISK-01**：Dola `iframe` 沙盒或跨源阻擋／未水合極端情境——確認 `getDolaDrawerFrame` 捕獲跨域存取異常回傳 `null`，`extractDolaIframeFiberViaBridge` 注入 `idoc` 受 `try/catch` 保護且 `1500ms` 超時後移除腳本並自動清除監聽，不阻斷軌 2 DOM 降級。
-  * **語意錨點**：`getDolaDrawerFrame` 與 `extractDolaIframeFiberViaBridge` 之 `try/catch` 與 `setTimeout` 處。
-* **TC-RISK-02**：Dola `ensureDolaPreviewOpen` 卡片點擊攔截 vs 慢速水合競態——確認僅於 `didAutoClick === true && elapsed ＞ 2500` 且 `aside` 不可視／寬度 `＜ 150` 時早退；一旦 `aside` 已展開則給予完整 `10000ms` 等待 `iframe` 與 Fiber 水合。
-  * **語意錨點**：`ensureDolaPreviewOpen` 之 `while` 迴圈早退條件。
-* **TC-RISK-03**：Dola 預覽模式缺乏段落標籤之純 `div` 排版與虛擬滾動截斷風險——確認 `hasStructuredTags` 為 `false` 時改取 `.innerText` 避免黏連壓扁，清除 `\u200B`，並沿捲動父層檢測 `scrollHeight ＞ clientHeight` 傳遞警示。
-  * **語意錨點**：`getDolaDomFallbackText` 情境 B 內 `hasStructuredTags` 與父層迴圈處。
-* **TC-RISK-04**：Grok 對話區 `pre` 無對應卡片、`previousElementSibling` 為一般段落／標題及 Fiber 失敗競態——確認 `Grok.cleanNode` 阻擋區塊標籤與標點結尾，避免誤刪正常段落；`getMarkdownAsync` 於 `finally` 清除活 DOM 臨時屬性並平滑降級 `domToMarkdown`。
-  * **語意錨點**：`Adapters.Grok.getMarkdownAsync` `finally` 與 `Adapters.Grok.cleanNode` 標題過濾處。
-* **TC-RISK-05**：Grok 開卡按鈕誤觸下載鈕風險——確認 `ensureGrokPreviewOpen` 優先匹配 `button[aria-label^="開啟 "]`／`button[aria-label^="Open "]` 並嚴格排除 `下載`／`download` 與小尺寸按鈕（`rect.width ＞ 60`）。
-  * **語意錨點**：`ensureGrokPreviewOpen` 之 `openBtn` 尋標區。
-* **TC-RISK-06**：SPA 高頻流式生成期間 `MutationObserver`（`200ms` 防抖）與 `setInterval(mountUI, 1000)` 共振效能風險——確認 `mountDebounceTimer` 正確清除重置，且 `mountUI` 未重複重建已掛載且 `isConnected` 之容器。
-  * **語意錨點**：`mountUI` 連線判斷與 `init` 內 `MutationObserver` 處。
+* **TC-NEW-06：頂部共用調色盤、9 色票、Hex 校驗、YIQ 對比度與 `BACKLOG-01` 基準字級隔離**
+  - **測試情境**：測試 9 顆預設色票、3／6 碼 Hex 貼上（含 `#FFFFFF`）、文字對比色計算與純內容匯出字級。
+  - **操作步驟**：1. 檢查 `renderPaneCapsule` 內共用 color `input`、`presetSwatches` 9 顆陣列、逐分類 `commitHexInput` 與 `[↙ 套用共用色]`；2. 檢查 `getContrastTextColor` 亮度公式；3. 檢查 `buildCleanPayload` 字級欄位。
+  - **預期結果**：3 碼 `#fff` 展開為 `#ffffff` 且 `Y = 255 ＞ 155` 自動切換 `#202124` 深色字；無效 Hex 顯示 Error Toast 並回退原值；`buildCleanPayload` 內 `fontSize`、`siteModalFontSize`、`miniBtnFontSize` 全數輸出頂層全域基準值（`17`／`20`／`11` 或全域自訂基準），不受單站微調污染。
+  - **AST 語意錨點**：`renderPaneCapsule` 內緊鄰 `presetSwatches` 與 `commitHexInput` 處；`getContrastTextColor` 處；`buildCleanPayload` 內緊鄰 `siteModalFontSize` 處。
 
-#### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (TC-DEBT-xx)
+#### 維度二：關鍵防禦機制實體存活審查 (TC-REG-xx)
 
-* **TC-DEBT-01（變數讀寫活性雙向核驗）**：逐一核驗 `configSchemaVersion`、`hasWarnedQueueGmFallback`、`isDolaPreviewRunning`、`isGrokPreviewRunning`、`isAppInitialized`、`pendingStorageCorruptToast`、`pendingQueueCorruptToast`、`cachedGearCount`、`lastGearPollTimestamp` 與 `lastWheelTimestamp` 之讀取與寫入路徑，確認無讀取計數為 0 之 Write-Only 殭屍變數。
-  * **語意錨點**：全域變數宣告區及 `sanitizeConfig`、`getQaQueue`、`handleDolaPreviewAction`、`handleGrokPreviewAction`、`init`。
-* **TC-DEBT-02（全新安裝零狀態啟動推演）**：`GM_getValue` 與 `localStorage` 皆回傳 `null` 時，`Storage.get()` 產出含 `configSchemaVersion: 1`、`14` 站完整 `siteTabOrder`、`grok: '11th'`／`'PREVIEW'` 及新版 `m1_btn_2`／`m1_btn_3` 之合法 `DEFAULT_CONFIG`，0 拋錯。
-  * **語意錨點**：`DEFAULT_CONFIG`、`Storage.get` 與 `sanitizeConfig` 頂部。
-* **TC-DEBT-03（老版 `v4.3.8` 升級遷移與自訂保護推演）**：
-  * 情境 A：傳入 `v4.3.8` 配置（無 `configSchemaVersion`、`13` 站、舊 `m1_btn_2` `'📑 截取純 PRD'`、舊 `m1_btn_3` 無行錨定、舊版含 `\s*` 或含 `s` 旗標之清洗正則）➔ 應自動補齊 `'grok'`／`'11th'`／`'PREVIEW'`、升級 `m1_btn_2` 為 `'🔧 截取 FIX 工單'`、升級 `m1_btn_3` 行錨定、剔除 `s` 旗標，並將 `configSchemaVersion` 寫定為 `1`。
-  * 情境 B：傳入 `v4.3.8` 配置但用戶已自行修改 `m1_btn_2` 為自訂名稱與自訂正則，以及傳入 `configSchemaVersion: 1` 後之自訂 `m1_btn_3` ➔ `sanitizeConfig` 應完整保留用戶自訂內容不被覆蓋。
-  * **語意錨點**：`sanitizeConfig` 內 `isLegacySchema`、`m1_btn_2` 與 `m1_btn_3` 遷移分支。
-* **TC-DEBT-04（雙重損毀 JSON 降級推演）**：同時注入損毀字串至 `CONFIG_KEY` 與 `QA_QUEUE_KEY` ➔ 冷啟動不觸發 TDZ，`init()` 後顯示合併紅色警告 Toast，且主設定與暫存池皆安全降級不阻塞介面與救援選單掛載。
-  * **語意錨點**：`Storage.get`、`getQaQueue` 與 `init`。
-* **TC-DEBT-05（`QP-Track1-DualLayer-Rescue` 雙層執行環境能力驗證）**：分別推演「頁面預設 Context（無 `GM_*`，降級讀寫 `localStorage` ＋ 輸出黃字警告）」與「擴充套件沙盒 Context（`GM_getValue`／`GM_setValue` 優先讀寫）」之救援一致性與異常處理。
-  * **語意錨點**：`Storage.get`、`Storage.set`、`getQaQueue` 與 `setQaQueue`。
+* **TC-REG-01：Trusted Types 零 `innerHTML` 與原生 DOM 原型調用**
+  - **測試情境**：在 AI Studio `ttEnforced === true` 環境下開啟 6 頁籤管理面板、膠囊配置與外掛容器。
+  - **操作步驟**：全域檢索關鍵字 `innerHTML`、`insertAdjacentHTML` 及掛載呼叫點 `nativeAppend`／`nativeInsertBefore`／`safeRemove`。
+  - **預期結果**：全文零 `innerHTML` 與行內事件字串；新增 `🏷️ 膠囊配置` 頁籤與 `#gas-ais-footer-dock` 均使用 `createElement`、`textContent` 及原生原型方法掛載。
+  - **AST 語意錨點**：`styleEl` 掛載處、`renderPaneCapsule` 全函式、全域 `nativeAppend`／`nativeInsertBefore` 呼叫點。
+
+* **TC-REG-02：跨分頁並發定點合併與遠端水合編輯鎖**
+  - **測試情境**：一分頁修改 `defaultTrack`／`categoryColors`／`categoryDefaultTracks` 時，另一開啟管理面板之分頁同步狀態。
+  - **操作步驟**：檢查 `renderPaneCapsule` 與 `renderPaneInterface` 是否走 `persistConfigPatch`，並檢查 `onRemoteConfigHydrated` 內對 `paneCapsule` 與 `editingIdxA`／`editingIdxB` 之保護。
+  - **預期結果**：未覆寫其他分頁新增之 `templates`／`cloudTemplates`；遠端水合時僅於面板內該頁籤未處聚焦輸入中時刷新 `renderPaneCapsule()`，且不覆寫已手動切換之 `sessionActiveTrack`。
+  - **AST 語意錨點**：`mutateAndPersistConfig` 處、`onRemoteConfigHydrated` 內緊鄰 `paneCapsule.contains` 處。
+
+* **TC-REG-03：動態外觀級聯防呆權重檢查**
+  - **測試情境**：全域 CSS 是否存在壓制行內動態配色或外掛動態寬度之 `!important`。
+  - **操作步驟**：檢查 `styleEl.textContent` 內 `.gas-cat-btn`、`.gas-cat-btn.active` 及 `#gas-ais-footer-dock` 規則宣告，與 `updateCategoryBarOnly` 行內樣式指派。
+  - **預期結果**：`.gas-cat-btn` 與 `.gas-cat-btn.active` 之 `background`、`border`、`border-color`、`color` 均無 `!important`；`#gas-ais-footer-dock` 無寫死寬度 `!important`；行內樣式擁有最高優先權。
+  - **AST 語意錨點**：`styleEl.textContent` 內緊鄰 `/* 分類膠囊按鈕` 與 `#gas-ais-footer-dock` 處；`updateCategoryBarOnly` 內緊鄰 `btn.style.backgroundColor` 處。
+
+* **TC-REG-04：P0 下拉選單單向保護與網址白名單防禦**
+  - **測試情境**：切換軌道時選單穩定性，以及 Tab 2／3／6 外部連結安全校驗。
+  - **操作步驟**：檢查 `setTrackState` 是否調用 `refreshSelectDropdowns`，並核對 `isSafeHttpUrl` 於 `updateSyncLink`、`updateCloudDirectLink`、`updateDocLinkHref`、`updateSlotBtn`、`renderListB` 之套用與 `'noopener,noreferrer'` 參數。
+  - **預期結果**：切換軌道絕不重建下拉選單；所有外部開啟皆經 `SAFE_HTTP_URL_RE` 白名單驗證並帶 `'noopener,noreferrer'`。
+  - **AST 語意錨點**：`createInjectorCardDOM` 內緊鄰 `const setTrackState =` 處；`renderListB` 內緊鄰 `handleSafeOpen` 處。
+
+#### 維度三：架構風險與極端情境識別 (TC-RISK-xx)
+
+* **TC-RISK-01：瞬態觀察器 (`MutationObserver`／`ResizeObserver`) 洩漏風險推演**
+  - **測試情境**：富文本寫入發生異常拋錯時，以及使用者在 AI Studio 切換 `footer` ➔ `sidebar`／`floating`／`/library` 時觀察器是否殘留。
+  - **操作步驟**：檢查 `writeToTargetInput` `try ... finally` 結構及 `injectUI` 所有切離分支對 `disconnectAisResizeObserver()` 之調用覆蓋率。
+  - **預期結果**：任何寫入成功、降級或異常路徑必執行 `observer.disconnect()`；所有切離 AI Studio `footer` 之分支（包含 `floating`、`sidebar`、`/library`、`fallbackToFloating`、`mountDockedWrapper` 及離開 AI Studio 網域）均調用 `disconnectAisResizeObserver()`，無記憶體或節點洩漏。
+  - **AST 語意錨點**：`writeToTargetInput` 內緊鄰 `observer.disconnect()` 處；`injectUI` 內所有 `disconnectAisResizeObserver()` 呼叫點。
+
+* **TC-RISK-02：SPA 水合閘門與降級懸浮聯動**
+  - **測試情境**：在 Grok 或 AI Studio 初載尚未出現目標錨點時（前 4 次輪詢）之穩定性，以及 `/library` 路由 1500ms 重複進入。
+  - **操作步驟**：檢查 `handleMountMissing` 計數閘門、`fallbackToFloating` 設定 `runtimeFallbackFloatingHost` 與 `/library` 次級駐留分支。
+  - **預期結果**：前 4 次靜默等待不誤降級；達上限後進入 `runtimeFallbackFloatingHost` 並支援 `🗕` 收納；`/library` 已有 `.sidebar-injector` 時直接 `return` 零重複。
+  - **AST 語意錨點**：`injectUI` 內緊鄰 `handleMountMissing` 與 `existing.classList.contains('sidebar-injector')` 處。
+
+* **TC-RISK-03：換行保留預算 `[NEWLINE_BUDGET]` 靜態追蹤**
+  - **測試情境**：輸入 4 行測試樣本（包含 2 個 `\n` ＋ 1 個 `\r\n`，共 3 個換行單位，無尾端換行）至標準 `textarea` 與 `contenteditable`（Lexical／ProseMirror）。
+  - **操作步驟**：追蹤 `writeToTargetInput` 在 `isTextField`（保留原字串）與 `isEditable`（`replace(/\r\n/g, '\n')` 轉為 3 個 `\n` 交由瀏覽器原生剪貼簿／`execCommand` 轉段落或換行）之字元處理路徑。
+  - **預期結果**：輸出換行單位數穩定落於期望區間 `[3, 3]`，絕無正則吞噬或強制單行壓扁，且在 `grok.com`／Perplexity 不產生孤立 `\r` 殘留。
+  - **AST 語意錨點**：`writeToTargetInput` 內緊鄰 `editableText` 定義處與 `nativeSetter.call` 處。
+
+* **TC-RISK-04：高頻連點、無效 Hex 輸入與 Storage 例外防護**
+  - **測試情境**：連續快速點擊「插入」、於 `🏷️ 膠囊配置` 貼上非法 Hex（如 `zzz`、`#12`）、以及 `GM_setValue` 配額滿拋錯。
+  - **操作步驟**：檢查 `isInserting` 防重入、`commitHexInput` 回退邏輯與 `mutateAndPersistConfig` `try ... catch`。
+  - **預期結果**：不產生多重插入、非法 Hex 不寫入 Storage 且 UI 值自動回復原狀、儲存例外時彈出錯誤 Toast 不導致腳本後續操作崩潰。
+  - **AST 語意錨點**：`performInsert` 處；`renderPaneCapsule` 內緊鄰 `commitHexInput` 處；`mutateAndPersistConfig` 內緊鄰 `GM_setValue` 處。
+
+#### 維度四：靜態資料庫殘缺自癒推演 (TC-DEBT-xx)
+
+* **TC-DEBT-01：`sanitizeConfig` 殘缺／損壞輸入自癒推演**
+  - **測試情境**：注入 `{ defaultTrack: 'invalid', categoryDefaultTracks: ['bad'], categoryColors: { A: 'not-hex', B: '#FFF' }, templates: [null, 123] }` 或 `null` 至 `sanitizeConfig`。
+  - **操作步驟**：逐行追蹤 `sanitizeConfig` 對新舊欄位之清洗與型別強制歸位邏輯。
+  - **預期結果**：`defaultTrack` 回退 `'local'`，`categoryDefaultTracks` 歸 `{}`，`categoryColors` 剔除 `'not-hex'` 並將 `'#FFF'` 正規化為 `'#ffffff'`，非純物件元素被過濾，全程零 `TypeError`。
+  - **AST 語意錨點**：`sanitizeConfig` 內緊鄰 `cleanedTracks` 與 `cleanedColors` 處。
+
+* **TC-DEBT-02：變數讀寫計數雙向核驗（無 Write-Only 殭屍變數）**
+  - **測試情境**：檢查新增狀態變數與組態欄位之讀寫閉環。
+  - **操作步驟**：核對 `isInserting`、`aisResizeObserver`、`aisObservedEl`、`sessionActiveTrack`、`hasManualTrackSwitch`、`config.defaultTrack`、`config.categoryDefaultTracks` 之所有寫入與讀取點。
+  - **預期結果**：全部新增記憶體變數與組態鍵皆具完整讀寫閉環；`config.activeTrack` 依設計保留於 `DEFAULT_CONFIG`／`sanitizeConfig` 作為向下相容安全墊且不再作為執行期分頁污染來源，其餘無任何 Write-Only 殭屍變數。
+  - **AST 語意錨點**：頂部狀態宣告區、`createInjectorCardDOM`、`performInsert`、`syncAiStudioFooterDock`。
+
+* **TC-DEBT-03：`syncFromJsonDoc` 與 `openBackupWizard` 雙向往返閉環**
+  - **測試情境**：以舊版 `V3.0.5` JSON（無 `defaultTrack`／`categoryDefaultTracks`）與新版 `V3.0.6` 全量備份 JSON（含 10 大分站字典）測試雙向匯入匯出。
+  - **操作步驟**：追蹤 `openBackupWizard` 產出與 `syncFromJsonDoc` 還原路徑，檢查 10 大分站字典（含 `grok.com`）、字級防傳染策略與 `sessionActiveTrack` 刷新。
+  - **預期結果**：舊版 JSON 匯入安全保留或回退預設；新版全量 JSON 精準還原 10 大分站字典、`defaultTrack`、`categoryDefaultTracks`、`categoryColors` 與 `jsonSyncUrl`，且未攜帶分站字典時不污染既有各站獨立字級。
+  - **AST 語意錨點**：`openBackupWizard` 內緊鄰 `generateWizardPayload` 處；`syncFromJsonDoc` 內緊鄰 `siteDictKeys` 處。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
 #### 3.1 測試環境與涵蓋範圍總覽
-需明確確認四項規格定錨（目標版本 `4.3.9`、目標語系 `JavaScript (Userscript / DOM)`、By-Design 豁免清單、Profile `Profile-WebScript`）。
+* 報告頂部須顯式複核四項定錨：`目標版本號: 3.0.6`、`目標語系: zh-TW ／ JS`、`By-Design 豁免清單: 第 1 小節 (限制 1～32)`、`Profile: Profile-WebScript`。
 
 #### 3.2 四大維度逐項檢驗表格
-| 案例編號 | 測試名稱 | 靜態推演摘要 (含語意錨點) | 終審標籤 |
-| :--- | :--- | :--- | :--- |
-| **TC-NEW-01 ~ 10** | *(逐項展開填寫)* | *(不可空白)* | `[PASS]` ／ `[PASS (By-Design)]` ／ `[PASS (Retired)]` ／ `[FAIL]` ／ `[🟡 未決待處置]` |
-| **TC-REG-01 ~ 07** | *(逐項展開填寫)* | *(不可空白)* | *(同上)* |
-| **TC-RISK-01 ~ 06** | *(逐項展開填寫)* | *(不可空白)* | *(同上)* |
-| **TC-DEBT-01 ~ 05** | *(逐項展開填寫)* | *(不可空白)* | *(同上)* |
+* 靜態白箱推演項目須全數展開並即時標註四態終審標籤（`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`）或流程標記 `[🟡 未決待處置]`；動態實機操作項目統一移入下方 3.2.1 專區追蹤，嚴禁混雜於靜態 PASS／FAIL 中誤報實測結果。
 
-#### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
-*(註：本專區之 `MV-01` 與 `MV-02`、`MV-04` 已有隨附分支實機影片／截圖初步覆核佐證，正式驗收仍應核對或補足剩餘待測場景並登錄狀態。)*
+#### 3.2.1 人類實機操作核對專區 (Manual Live Verification Area)
 
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | 新版 Dola 自動開卡、`iframe` Fiber 100% 無損擷取與 `2500ms` 早退 | `ensureDolaPreviewOpen`、`extractDolaIframeFiberViaBridge`、`handleDolaPreviewAction` | 貼回自動開卡＋擷取結果（分支錄影已驗證 `5433` 字全文與 Notepad++ 無 `\u200B`），並補測無卡片或開門失敗 `2500ms` 早退警示 | 部分已驗證／待補早退實測 |
-| **MV-02** | Grok 雙軌無抽屜降級、有卡片自動開卡、`aside#right-pane` Fiber 直取與 `"文字"` ➔ `'text'` 去重 | `Adapters.Grok`、`ensureGrokPreviewOpen`、`extractGrokDrawerFiberViaBridge`、`handleGrokPreviewAction` | 分支錄影已驗證 14 站 UI (`11th`/`PREVIEW`) 與無卡片降級 `SINGLE_CLEAN`；須另補測具檔案卡片帳號之開卡、`memoizedProps.text` 擷取與 `"文字"` 代碼塊轉換 | 部分已驗證／待補卡片與代碼實測 |
-| **MV-03** | `m1_btn_2` (`🔧 截取 FIX 工單`) 與 `m1_btn_3` 行錨定實機截取 | `DEFAULT_CONFIG.aiStudioSettings.modules.module_1`、`executeMatchSlice` | 貼回包含 `## 一、`～`## 四、` 之模擬 Hotfix 工單截取結果與含協議討論干擾文本之防誤截實測（截圖已確認 UI 名稱變更） | 待回填 |
-| **MV-04** | Toast 動態背景色／字級行內提權與雙損毀設定告警 | `showToast`、`toggleToastPositioningMode`、`init` 雙降級警告分支 | 實機變更顏色與字級確認無重整即時生效，並確認設定＋佇列雙損毀時紅色警示可見 | 待回填 |
-| **MV-05** | `QP-Track1-DualLayer-Rescue` 雙層執行環境脫困 | `Storage.get` 與 `getQaQueue` 降級 `console.warn` 分支 | 分別於頁面預設 Context（觀察黃字警告＋`localStorage` 讀取）與擴充套件沙盒 Context（`GM_*` 讀取）實測救援指令 | 待回填 |
+| **MV-01** | 雙分頁並發防覆寫、遠端水合與儲存失敗提示 | `mutateAndPersistConfig` 與 `GM_addValueChangeListener` | 分頁 A 新增短語、分頁 B 調色／拖曳後重整確認資料零遺失；回填實測截圖或確認紀錄 | 待回填 |
+| **MV-02** | MiniMax／Dola／Grok 未水合點擊防呆 | `getTargetInput` 與 `writeToTargetInput` 入口守門 | 頁面未掛載可寫框時點擊插入，確認無 `TypeError` 且 `grok.com` 不誤寫入隱藏 `textarea` | 待回填 |
+| **MV-03** | 備份精靈全量遷移與 `BACKLOG-01` 基準字級隔離 | `buildCleanPayload`、`openBackupWizard` 與 `syncFromJsonDoc` | 驗證純內容匯出字級為全域基準，無痕環境整機還原 10 大分站字典（含 `grok.com`）與膠囊預設軌道 | 待回填 |
+| **MV-04** | Perplexity Lexical 單次插入、等長置換與換行存活性 `[NEWLINE_BUDGET]` | `writeToTargetInput` 階段 1 與 `waitAndVerifyWrite`、`fallbackCopy` | 貼回空框插入 4 行（2 LF ＋ 1 CRLF）與選取等長同字置換截圖／日誌，確認僅貼入 1 次且保留 4 行；確認連點不重複貼上 | 待回填 |
+| **MV-05** | `grok.com` 與 5 大懸浮新站單次寫入與 `chat-submit` 點亮 | `getTargetInput` `grok.com` 分支與 `getEffectivePosition` | 貼回 `grok.com` 首頁與 `/c/...` 對話頁純懸浮位置、多行插入後 80ms 內送出鈕亮起實機紀錄 | 待回填 |
+| **MV-06** | 三檔字體（預設／放大／最大）動態切換渲染 | `createInjectorCardDOM` 與 `openManager` CSS 變數 | 實測切換主卡片小 UI、膠囊與管理面板大 UI 三檔字體，確認 6 頁籤無截斷或重疊 | 待回填 |
+| **MV-07 (QP-Track1-DualLayer-Rescue)** | URL `#gas-reset-pos`、救援選單與雙層 Context 脫困驗證 | `GM_registerMenuCommand`、`resetUiPosition` 與 `#gas-reset-pos` 分支 | 實測於預設頁面 Context（引導切換沙盒／URL Hash 通道）與 Tampermonkey 擴充套件沙盒 Context 執行歸位脫困，貼回操作紀錄 | 待回填 |
+| **MV-08** | 遠端水合不覆蓋聚焦中輸入框與 `noopener` 新分頁跳轉 | `onRemoteConfigHydrated` 與 `renderListB` `handleSafeOpen` | 遠端異動 `jsonSyncUrl` 時聚焦中欄位保留輸入、非聚焦欄位更新；雲端直達無 `opener` 洩漏 | 待回填 |
+| **MV-09** | AI Studio 左側動態外掛、`/library` 次級駐留與 `🏷️ 膠囊配置` 實測 | `syncAiStudioFooterDock`、`injectUI`、`:not(.sidebar-injector)`、`renderPaneCapsule` | 確認 AI Studio `footer` 寬屏左掛／收折擴寬／縮窄退回／`/library` 停留 10 秒無重複卡片；確認分組預設軌道、F5 回復預設、9 色票／`#FFFFFF` 貼上對比字色即時生效 | 待回填 |
 
-#### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-凡判定 `[FAIL]` 或發現 P3 觀察項者，須附帶 4 要素：(1) 語意錨點（零行號）、(2) 最小復現邏輯推演、(3) 實際行為 vs 預期行為、(4) 置信度標記（🔴 確認缺陷 ／ 🟡 疑似風險 ／ ⚪ 需實機驗證／人審回報）。
+#### 3.3 發現之缺陷與異常清單 (Defects & Observations)
+* 凡判定 `[FAIL]` 或發現異常者，須逐項附帶缺陷復現 4 要素：1. 具體代碼位置（語意錨點、零行號）；2. 最小復現邏輯推演；3. 實際行為 vs 預期行為；4. 置信度標記與證據鏈（🔴 確認缺陷 ／ 🟡 疑似風險 ／ ⚪ 需實機驗證／人審回報）。
 
-#### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-承接 Phase 0（0.1 至 0.5）獨立排查結果，在此回報任何清單外風險（無風險則明確聲明「Phase 0 五大靜態排查全數通過，無清單外缺陷」）。
+#### 3.3.1 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
+* 承接 Phase 0（0.1 至 0.5 項）獨立排查結果，於此專區回報。
 
 #### 3.4 最終 PASS ／ FAIL 簽核結論與發布建議
-依四態閉環結果出具簽核決議：
-* **6-A 技術手冊封存**：若 3.2 表格內全量靜態案例皆達成四態閉環（無 `[FAIL]` 與無未決 `[🟡 未決待處置]`），且 Phase 0／變數活性核驗無誤，即簽發【6-A 技術手冊封存核准】，解除 ENG 交付責任並移入階段 5／6。
-* **6-B 維運追蹤管理**：3.2.1 `MV-01`～`MV-05` 中尚待實機驗證項目獨立轉入【6-B 維運與動態追蹤待辦】，不得反向阻礙 6-A 封存。
-* **雙門禁 Fallback 回退**：若 3.2 存在任何 `[FAIL]` 或未決 `[🟡 未決待處置]`，嚴禁啟動 6-A，退回雙門禁暫緩簽核並開立缺陷修復單。
+* **6-A 技術手冊封存（解耦交付責任）**：當 3.2 表格內全量靜態案例均為四態閉環標籤（`[PASS]` ／ `[PASS (By-Design)]` ／ `[PASS (Retired)]`）、Phase 0 無未決致命風險且無未處置之 🟡 流程標記時，即簽發【6-A 技術手冊封存核准】，宣告靜態架構達標並解除 ENG 交付責任。
+* **6-B 維運追蹤管理（解耦動態實機）**：3.2.1 專區內尚待現場補驗之 `MV-01 ~ MV-09` 列入【6-B 維運與動態追蹤待辦】（其中已由分支實機錄影驗證之 `MV-04`、`MV-05`、`MV-09` 部份情境可於核對無誤後直接標註已回填-通過，並補充 `/library` 10 秒無重複駐留複驗），不得反向阻礙 6-A 封存。
+* **雙門禁 Fallback**：若 3.2 仍存在 `[FAIL]` 或未處置之 `[🟡 未決待處置]`，嚴禁啟動 6-A 封存，強制退回雙門禁暫緩簽核並移交主 PM 仲裁。
