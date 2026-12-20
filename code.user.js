@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google AI Studio - 快速字串插入工具
 // @namespace    http://tampermonkey.net/
-// @version      3.0.6
+// @version      3.0.6.1
 // @description  整合本機短語與雲端長篇對照，支援 Google AI Studio、Perplexity、Grok、ChatGPT、MiniMax Agent/Code、Xiaomi MiMo、Dola AI、Kimi、Mistral、HuggingFace、智譜清言、通義千問、DeepSeek、Z.AI 多平台自適應、跨分頁並發防覆寫與即時水合、動態流動折行膠囊、膠囊配置與調色盤、雙向雲端同步與整機遷移。
 // @author       Gwei & AI Studio UI Master
 // @match        https://aistudio.google.com/*
@@ -3323,6 +3323,7 @@
                             return;
                         }
                         if (existing.classList.contains('sidebar-injector')) {
+                            disconnectAisResizeObserver();
                             return;
                         }
                         disconnectAisResizeObserver();
@@ -4093,7 +4094,7 @@
             modalHeader.className = 'gas-modal-header';
             
             const headerTitle = document.createElement('span');
-            headerTitle.textContent = '⚙️ 快速字串插入工具管理器 (V3.0.6)';
+            headerTitle.textContent = '⚙️ 快速字串插入工具管理器 (V3.0.6.1)';
             nativeAppend.call(modalHeader, headerTitle);
 
 
@@ -4621,6 +4622,7 @@
 
             const syncLink = document.createElement('a');
             syncLink.target = '_blank';
+            syncLink.rel = 'noopener noreferrer';
             syncLink.style.cssText = 'color:#8ab4f8; font-size:12px; text-decoration:none; font-weight:normal; cursor:pointer;';
             syncLink.textContent = '🔗 試算表編輯 ↗';
             const updateSyncLink = () => {
@@ -4801,6 +4803,7 @@
             const cloudDirectLink = document.createElement('a');
             cloudDirectLink.className = 'gas-floating-link-btn disabled';
             cloudDirectLink.target = '_blank';
+            cloudDirectLink.rel = 'noopener noreferrer';
             cloudDirectLink.href = '#';
             cloudDirectLink.textContent = '🔗 雲端直達 ↗';
             cloudDirectLink.title = '請先輸入或載入有效連結';
@@ -4992,7 +4995,7 @@
                     sharedPaletteHex = sharedPicker.value;
                     sharedHexInput.value = sharedPaletteHex;
                 };
-                sharedHexInput.onchange = () => {
+                const commitSharedHexInput = () => {
                     const norm = normalizeHexColor(sharedHexInput.value);
                     if (!norm) {
                         showToast('無效的 Hex 色碼格式（例：#1a73e8）', 'error');
@@ -5003,6 +5006,13 @@
                     sharedHexInput.value = norm;
                     sharedPicker.value = norm;
                 };
+                sharedHexInput.onchange = commitSharedHexInput;
+                sharedHexInput.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter') {
+                        ev.preventDefault();
+                        commitSharedHexInput();
+                    }
+                });
 
 
                 const copySharedBtn = document.createElement('button');
@@ -5635,6 +5645,7 @@
                 const jsonSyncLink = document.createElement('a');
                 jsonSyncLink.className = 'gas-floating-link-btn disabled';
                 jsonSyncLink.target = '_blank';
+                jsonSyncLink.rel = 'noopener noreferrer';
                 jsonSyncLink.href = '#';
                 jsonSyncLink.textContent = '🔗 雲端 Doc ↗';
 
@@ -5765,6 +5776,7 @@
                     const openBtn = document.createElement('a');
                     openBtn.className = 'gas-floating-link-btn disabled';
                     openBtn.target = '_blank';
+                    openBtn.rel = 'noopener noreferrer';
                     openBtn.href = '#';
                     openBtn.textContent = '🔗 開啟 ↗';
 
