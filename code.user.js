@@ -1,1251 +1,6262 @@
 // ==UserScript==
-// @name         Google AI Studio - 快速字串插入工具
-// @namespace    http://tampermonkey.net/
-// @version      3.0.6.1
-// @description  整合本機短語與雲端長篇對照，支援 Google AI Studio、Perplexity、Grok、ChatGPT、MiniMax Agent/Code、Xiaomi MiMo、Dola AI、Kimi、Mistral、HuggingFace、智譜清言、通義千問、DeepSeek、Z.AI 多平台自適應、跨分頁並發防覆寫與即時水合、動態流動折行膠囊、膠囊配置與調色盤、雙向雲端同步與整機遷移。
-// @author       Gwei & AI Studio UI Master
-// @match        https://aistudio.google.com/*
-// @match        https://console.mistral.ai/*
-// @match        https://huggingface.co/chat/*
-// @match        https://www.kimi.ai/*
-// @match        https://kimi.moonshot.cn/*
-// @match        https://www.kimi.com/*
-// @match        https://bigmodel.cn/*
-// @match        https://chat.qwen.ai/*
-// @match        https://chat.deepseek.com/*
-// @match        https://chat.z.ai/*
-// @match        https://www.perplexity.ai/*
-// @match        https://agent.minimax.io/*
-// @match        https://code.minimax.io/*
+// @name         AI 雙模式乾淨複製器
+// @namespace    https://github.com/
+// @version      4.3.10
+// @description  精準過濾 AI 思考過程與工具欄雜訊，一鍵複製 Markdown。支援 ChatGPT、Claude、DeepSeek、通義千問、Kimi、Google AI Studio、智譜 AI、Mistral AI Playground、Perplexity AI、Z.AI、MiniMax Agent、Dola、小米 MiMo、Grok 及 Muse 旗艦 15 合 1（含 Claude、Qwen、Z.AI、MiniMax、Dola、Grok、Muse 7 站雙軌抽屜直取）。v4.3.10 新增第 15 站 Muse.ai 雙軌適配（單輪 Fiber Set 去重與右側抽屜 writeText 攔截）、m1_btn_5 併入 rust 防跨塊吞噬、m2_btn_1/m2_btn_2 升級與 configSchemaVersion: 2 遷移護欄，並完整保留既有 14 站、雙降級告警、s 旗標封殺與雲端白名單基線。
+// @author       Frontend Integration Engineering Team
 // @match        https://chatgpt.com/*
-// @match        https://mimo.mi.com/*
+// @match        https://chat.openai.com/*
+// @match        https://claude.ai/*
+// @match        https://chat.deepseek.com/*
+// @match        https://chat.qwen.ai/*
+// @match        https://tongyi.aliyun.com/*
+// @match        https://kimi.ai/*
+// @match        https://*.kimi.ai/*
+// @match        https://kimi.moonshot.cn/*
+// @match        https://*.moonshot.cn/*
+// @match        https://www.kimi.com/chat/*
+// @match        https://aistudio.google.com/*
+// @match        https://chatglm.cn/*
+// @match        https://*.bigmodel.cn/*
+// @match        https://console.mistral.ai/*
+// @match        https://www.perplexity.ai/*
+// @match        https://perplexity.ai/*
+// @match        https://chat.z.ai/*
+// @match        https://agent.minimax.io/*
+// @match        https://*.minimax.io/*
 // @match        https://www.dola.com/*
-// @match        https://dola.com/*
+// @match        https://*.dola.com/*
+// @match        https://mimo.mi.com/studio/*
+// @match        https://aistudio.xiaomimimo.com/*
 // @match        https://grok.com/*
 // @match        https://*.grok.com/*
-// @icon         https://www.google.com/s2/favicons?domain=aistudio.google.com
-// @license      MIT
+// @match        https://muse.ai/*
+// @match        https://*.muse.ai/*
+// @grant        GM_setClipboard
 // @grant        GM_setValue
 // @grant        GM_getValue
-// @grant        GM_addValueChangeListener
+// @grant        GM_addStyle
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
-// @grant        GM_setClipboard
+// @icon         https://pic.imgdd.cc/i/034KFA32qXGmXFBp3GGyNP.png
 // @connect      docs.google.com
 // @connect      googleusercontent.com
-// @connect      *
+// @noframes
 // @run-at       document-idle
-// @downloadURL  https://update.greasyfork.org/scripts/585024/Google%20AI%20Studio%20-%20%E5%BF%AB%E9%80%9F%E5%AD%97%E4%B8%B2%E6%8F%92%E5%85%A5%E5%B7%A5%E5%85%B7.user.js
-// @updateURL    https://update.greasyfork.org/scripts/585024/Google%20AI%20Studio%20-%20%E5%BF%AB%E9%80%9F%E5%AD%97%E4%B8%B2%E6%8F%92%E5%85%A5%E5%B7%A5%E5%85%B7.meta.js
+// @license      MIT
+// @downloadURL https://update.greasyfork.org/scripts/591228/AI%20%E9%9B%99%E6%A8%A1%E5%BC%8F%E4%B9%BE%E6%B7%A8%E8%A4%87%E8%A3%BD%E5%99%A8.user.js
+// @updateURL https://update.greasyfork.org/scripts/591228/AI%20%E9%9B%99%E6%A8%A1%E5%BC%8F%E4%B9%BE%E6%B7%A8%E8%A4%87%E8%A3%BD%E5%99%A8.meta.js
 // ==/UserScript==
 
 
-(function() {
+(function () {
     'use strict';
 
 
-    // ⚠️ 防嵌套注入哨兵 (Top Window Defense)：嚴禁在宿主網站 iframe 內重複注入
-    if (window.top !== window.self) {
-        return;
-    }
+    // ==========================================
+    // 0. 全局常數與預設資料結構 (Global Config v4.3.10)
+    // ==========================================
+    const CONFIG_KEY = 'ai_copy_global_config_v3';
+    const QA_QUEUE_KEY = 'ai_copy_qa_queue_v1';
+    const UI_CONTAINER_ID = 'ai-universal-copy-container';
+    const FLOATING_ORB_ID = 'ai-copy-floating-orb';
+    const MODAL_OVERLAY_ID = 'ai-copy-modal-overlay';
 
 
-    // 全域站點識別常量
-    const currentHost = window.location.hostname;
-
-
-    // 卡片寬度常數定義 (雙端收斂)
-    const MIN_CARD_WIDTH = 240;
-    const MAX_CARD_WIDTH = 450;
-
-
-    // 網址安全協定白名單校驗器 [BOUNDARY: SINGLE_LINE]
-    const SAFE_HTTP_URL_RE = /^https?:\/\//i;
-    const isSafeHttpUrl = (url) => typeof url === 'string' && SAFE_HTTP_URL_RE.test(url.trim());
-
-
-    // Hex 色碼校驗與正規化正則 [BOUNDARY: SINGLE_LINE]
-    const HEX_6_RE = /^(?:#)?([0-9a-fA-F]{6})$/;
-    const HEX_3_RE = /^(?:#)?([0-9a-fA-F]{3})$/;
-
-
-    const normalizeHexColor = (raw) => {
-        if (typeof raw !== 'string') return null;
-        const trimmed = raw.trim();
-        const m6 = trimmed.match(HEX_6_RE);
-        if (m6) {
-            return `#${m6[1].toLowerCase()}`;
-        }
-        const m3 = trimmed.match(HEX_3_RE);
-        if (m3) {
-            const c = m3[1].toLowerCase();
-            return `#${c[0]}${c[0]}${c[1]}${c[1]}${c[2]}${c[2]}`;
-        }
-        return null;
+    const ALL_SITE_DEFS = {
+        aistudio:   { id: 'aistudio',   label: 'Gemini' },
+        deepseek:   { id: 'deepseek',   label: 'DeepSeek' },
+        qwen:       { id: 'qwen',       label: '千問' },
+        kimi:       { id: 'kimi',       label: 'Kimi' },
+        chatgpt:    { id: 'chatgpt',    label: 'ChatGPT' },
+        claude:     { id: 'claude',     label: 'Claude' },
+        perplexity: { id: 'perplexity', label: 'Perplexity' },
+        zhipu:      { id: 'zhipu',      label: '智譜' },
+        zai:        { id: 'zai',        label: 'Z.AI' },
+        mistral:    { id: 'mistral',    label: 'Mistral' },
+        minimax:    { id: 'minimax',    label: 'MiniMax' },
+        dola:       { id: 'dola',       label: 'Dola' },
+        mimo:       { id: 'mimo',       label: 'MiMo' },
+        grok:       { id: 'grok',       label: 'Grok' },
+        muse:       { id: 'muse',       label: 'Muse' }
     };
 
 
-    const getContrastTextColor = (hex) => {
-        const norm = normalizeHexColor(hex);
-        if (!norm) return '#ffffff';
-        const r = parseInt(norm.slice(1, 3), 16);
-        const g = parseInt(norm.slice(3, 5), 16);
-        const b = parseInt(norm.slice(5, 7), 16);
-        const y = (r * 299 + g * 587 + b * 114) / 1000;
-        return y > 155 ? '#202124' : '#ffffff';
-    };
-
-
-    // 純物件型別過濾器 (排除 null、原始值與陣列)
-    const isPlainObject = (item) => !!(item && typeof item === 'object' && !Array.isArray(item));
-
-
-    // SPA 異步水合延遲防早產降級計數器 (以 Hostname 為鍵)
-    const mountRetryMap = {};
-
-
-    // 執行期降級自由懸浮旗標 (僅記於記憶體，不污染 sitePositions 持久字典)
-    let runtimeFallbackFloatingHost = null;
-
-
-    // 遠端水合通知管理面板之回呼掛鉤
-    let onRemoteConfigHydrated = null;
-
-
-    // 插入執行中互斥防重入鎖
-    let isInserting = false;
-
-
-    // AI Studio footer 左側動態外掛單節點觀察器
-    let aisResizeObserver = null;
-    let aisObservedEl = null;
-
-
-    // 備份原生 DOM 方法，防範 Zone.js 攔截與 Firefox Xray 沙盒相容性問題 (嚴禁破壞)
-    const nativeAppend = Node.prototype.appendChild;
-    const nativeInsertBefore = Node.prototype.insertBefore;
-    const nativeRemoveChild = Node.prototype.removeChild;
-
-
-    const safeRemove = (el) => {
-        if (el && el.parentNode) {
-            try {
-                nativeRemoveChild.call(el.parentNode, el);
-            } catch (e) {
-                el.remove();
+    const DEFAULT_CONFIG = {
+        configSchemaVersion: 2,
+        activeProfileId: 'profile_1',
+        uiPosition: null,   // 主卡片螢幕座標 { left, top }
+        orbPosition: null,  // 小光球螢幕座標 { left, top }
+        toastPosition: null,// Toast 獨立本機座標 { left, top }
+        isCollapsed: false, // 是否處於小光球收納狀態
+        siteTabOrder: ['aistudio', 'deepseek', 'qwen', 'kimi', 'chatgpt', 'claude', 'perplexity', 'zhipu', 'zai', 'mistral', 'minimax', 'dola', 'mimo', 'grok', 'muse'],
+        jsonSyncUrl: 'https://docs.google.com/document/d/1csaLbqi49GJhWLutrhkMdTwy4eOuXgmK29zS6arHCTI/edit?usp=sharing',
+        exportScope: {
+            content: true,
+            coords: false,
+            layout: false
+        },
+        toastSettings: {
+            fontSize: 18,
+            background: 'linear-gradient(135deg, rgba(88, 28, 135, 0.95), rgba(124, 58, 237, 0.92))'
+        },
+        qaQueueSettings: {
+            captureHotkey: 'F4',
+            summaryHotkey: 'F7',
+            ttlHours: 2,
+            targetCount: 6,               // 滿額站點數閾值 (0 為停用)
+            keepQueueOnAutoSummary: true, // 滿額自動總結後是否保留佇列 (滾動更新模式)
+            siteActions: {
+                aistudio: 'SINGLE',
+                deepseek: 'SINGLE',
+                qwen: 'SINGLE',
+                kimi: 'SINGLE',
+                chatgpt: 'SINGLE',
+                claude: 'SINGLE',
+                perplexity: 'SINGLE',
+                zhipu: 'SINGLE',
+                zai: 'PREVIEW',
+                mistral: 'SINGLE',
+                minimax: 'PREVIEW',
+                dola: 'PREVIEW',
+                mimo: 'SINGLE',
+                grok: 'PREVIEW',
+                muse: 'PREVIEW'
+            }
+        },
+        noiseSettings: {
+            pipelineOrder: 'string_first',
+            customNoiseStrings:
+                '# 每行一條免轉義純字串，精確消除 (支援 # 註解)\n' +
+                '\n' +
+                '\n' +
+                '\n' +
+                '\n',
+            customNoiseRegexes:
+                '# 每行一條正則表達式 (/pattern/flags)\n' +
+                '/[^\\n]*尖峰時段使用量較高[，,][^\\n]*(?:升級即可使用|思考|快速|請稍後再試)[^\\n]*\\n?/gi\n' +
+                '/[^\\n]*(?:當前使用人數較多|当前使用人数较多|高峰時段使用量較高|高峰期使用量較高)[，,][^\\n]*\\n?/gi\n' +
+                '/(?:試算表|表格)[^\\S\\r\\n]*(?:複製|复制|下载|下載)/gi\n'
+        },
+        uiSettings: {
+            showCleanSingle: true,
+            showFullThread: true,
+            purplePosition: 'bottom'
+        },
+        aiStudioSettings: {
+            primaryEngine: 'native_menu',
+            sliceLayout: 'staircase',
+            purplePosition: 'inherit',
+            wheelSwitchScope: 'capsule_only', // 'capsule_only' | 'control_group' | 'entire_toolbar'
+            activeModuleId: 'module_1',
+            fallbackAction: 'warn_block',     // 'warn_block' | 'lenient_full' | 'custom_string'
+            fallbackCustomText: '[ERROR: 錨點切片未命中]',
+            modules: {
+                module_1: {
+                    id: 'module_1',
+                    name: '專案發包組',
+                    badgeText: '發包',
+                    badgeColor: '#1E88E5',
+                    buttons: [
+                        {
+                            id: 'm1_btn_1',
+                            name: '✂️ 截取 QATP',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/(?:##?\\s*【?貳[、\\s]+QA\\s*測試驗證任務書[\\s\\S]*)$/i',
+                            fallbackPattern: '/(?:##?\\s*.*(?:QA|測試驗證任務書)[\\s\\S]*)$/i',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: 'https://docs.google.com/document/d/1TDprIAm5WMbVc0k6Nv-DmS89RVOnx1BRYM13EcqjNSQ/edit?usp=sharing',
+                            suffix: '',
+                            autoDivider: true
+                        },
+                        {
+                            id: 'm1_btn_2',
+                            name: '🔧 截取 FIX 工單',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/^[ \\t]*<<< HOTFIX_START >>>[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n[ \\t]*<<< HOTFIX_END >>>[ \\t]*$/im',
+                            fallbackPattern: '/(?:^|\\n)[ \\t]*(?:>+[ \\t]*)?(#{1,4}\\s*.*?(?:Hotfix|FIX)\\s*(?:修改)?工單[\\s\\S]*?)(?=\\r?\\n[ \\t]*(?:---[ \\t]*\\r?\\n|#\\s+[^#\\n]|===|<<<)|$)/i',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: '',
+                            suffix: '',
+                            autoDivider: false
+                        },
+                        {
+                            id: 'm1_btn_3',
+                            name: '📝 截取迭代需求',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/^[ \\t]*<<< BACKLOG_START >>>[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n[ \\t]*<<< BACKLOG_END >>>[ \\t]*$/im',
+                            fallbackPattern: '/(?:^|\\n)[ \\t]*(?:>+[ \\t]*)?(#{1,4}\\s*.*?(?:PM\\s*迭代|未來需求|Backlog\\s*Notes)[\\s\\S]*?)(?=\\r?\\n[ \\t]*(?:---[ \\t]*\\r?\\n|#{1,2}\\s+[^#\\n]|===|<<<)|$)/i',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: '',
+                            suffix: '\n\n',
+                            autoDivider: false
+                        },
+                        {
+                            id: 'm1_btn_4',
+                            name: '📦 截取開工全包',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/(=== 複製起始線[\\s\\S]*?=== 複製結束線 ===)/i',
+                            fallbackPattern: '/(=== 複製起始線[\\s\\S]*?=== 複製結束線)/i',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: '',
+                            suffix: '',
+                            autoDivider: false
+                        },
+                        {
+                            id: 'm1_btn_5',
+                            name: '💻 截取生產代碼',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/^[ \\t]*```(?:rust|javascript|js|typescript|ts|python|py|ini|autohotkey|ahk2)(?![A-Za-z0-9_-])[^\\S\\r\\n]*[^\\r\\n]*\\r?\\n([\\s\\S]*?)\\r?\\n[ \\t]*```[ \\t]*$/im',
+                            fallbackPattern: '/^[ \\t]*```[^\\S\\r\\n]*[^\\r\\n]*\\r?\\n([\\s\\S]*?)\\r?\\n[ \\t]*```[ \\t]*$/im',
+                            replaceValue: '',
+                            isCodeBlockTarget: true,
+                            prefix: '',
+                            suffix: '',
+                            autoDivider: false
+                        }
+                    ]
+                },
+                module_2: {
+                    id: 'module_2',
+                    name: '代碼測試組',
+                    badgeText: '代碼',
+                    badgeColor: '#43A047',
+                    buttons: [
+                        {
+                            id: 'm2_btn_1',
+                            name: '📋 截取前哨 BN',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/(?:^|\\n)[ \\t]*(=== 前哨\\s*BN\\s*交付(?:\\s*\\x28PROBE BN\\x29)?\\s*===[\\s\\S]*)$/i',
+                            fallbackPattern: '/(?:^|\\n)[ \\t]*(\\x5B前哨進度[：:]\\s*前哨階段\\s*3\\s*BN\\s*交付\\x5D[\\s\\S]*)$/i',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: '',
+                            suffix: '',
+                            autoDivider: false
+                        },
+                        {
+                            id: 'm2_btn_2',
+                            name: '📦 獲取副代碼',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/^[ \\t]*```(?:toml|yaml|yml|ini|json|dockerfile|makefile)(?![A-Za-z0-9_-])[^\\S\\r\\n]*[^\\r\\n]*\\r?\\n([\\s\\S]*?)\\r?\\n[ \\t]*```[ \\t]*$/im',
+                            fallbackPattern: '/^[ \\t]*```[^\\S\\r\\n]*[^\\r\\n]*\\r?\\n([\\s\\S]*?)\\r?\\n[ \\t]*```[ \\t]*$/im',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: '',
+                            suffix: '',
+                            autoDivider: false
+                        },
+                        { id: 'm2_btn_3', name: '🔍 截取審查報告', mode: 'match', enabled: true, pattern: '/(?:##?\\s*【?[第一].*報告[\\s\\S]*?)(?:\\n##?|=== 以下為|$)/i', fallbackPattern: '', replaceValue: '', isCodeBlockTarget: false, prefix: '', suffix: '', autoDivider: false },
+                        { id: 'm2_btn_4', name: '🧹 挖除思考過程', mode: 'replace', enabled: true, pattern: '/<think>[\\s\\S]*?<\\/think>\\r?\\n?/gi', fallbackPattern: '', replaceValue: '', isCodeBlockTarget: false, prefix: '', suffix: '', autoDivider: false },
+                        { id: 'm2_btn_5', name: '💻 截取純 JS/TS', mode: 'match', enabled: true, pattern: '/(?:\\/\\/\\s*==UserScript==[\\s\\S]*?\\n\\s*\\(\\)\\s*;\\s*)/i', fallbackPattern: '', replaceValue: '', isCodeBlockTarget: false, prefix: '', suffix: '', autoDivider: false }
+                    ]
+                },
+                module_3: {
+                    id: 'module_3',
+                    name: '日常備用組',
+                    badgeText: '日常',
+                    badgeColor: '#FB8C00',
+                    buttons: [
+                        {
+                            id: 'm3_btn_1',
+                            name: '📌 建議買進價格',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/(?:^|\\n)\\s*📌\\s*(?:\\*\\*)?標的確認[\\s\\S]*$/',
+                            fallbackPattern: '',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: '',
+                            suffix: '',
+                            autoDivider: false
+                        },
+                        {
+                            id: 'm3_btn_2',
+                            name: '🎯 建議買進價格',
+                            mode: 'match',
+                            enabled: true,
+                            pattern: '/((?:#{1,4}|[*+-])?\\s*🎯\\s*\\*{0,2}第[一1]階[\\s\\S]*)$/',
+                            fallbackPattern: '',
+                            replaceValue: '',
+                            isCodeBlockTarget: false,
+                            prefix: '',
+                            suffix: '',
+                            autoDivider: false
+                        },
+                        { id: 'm3_btn_3', name: '📌 自訂按鈕 3', mode: 'match', enabled: false, pattern: '', fallbackPattern: '', replaceValue: '', isCodeBlockTarget: false, prefix: '', suffix: '', autoDivider: false },
+                        { id: 'm3_btn_4', name: '📌 自訂按鈕 4', mode: 'match', enabled: false, pattern: '', fallbackPattern: '', replaceValue: '', isCodeBlockTarget: false, prefix: '', suffix: '', autoDivider: false },
+                        { id: 'm3_btn_5', name: '📌 自訂按鈕 5', mode: 'match', enabled: false, pattern: '', fallbackPattern: '', replaceValue: '', isCodeBlockTarget: false, prefix: '', suffix: '', autoDivider: false }
+                    ]
+                }
+            }
+        },
+        profiles: {
+            profile_1: {
+                id: 'profile_1',
+                name: '模式 1 (標準 QA)',
+                enabled: true,
+                enablePrefix: true,
+                enableSuffix: true,
+                prefixes: {
+                    aistudio: '1st',
+                    deepseek: '2nd',
+                    qwen: '3rd',
+                    kimi: '4th',
+                    chatgpt: '5th',
+                    claude: '5th',
+                    perplexity: '5th',
+                    zhipu: '6th',
+                    zai: '6th',
+                    mistral: '7th',
+                    minimax: '8th',
+                    dola: '9th',
+                    mimo: '10th',
+                    grok: '11th',
+                    muse: '12th'
+                },
+                suffixes: {
+                    aistudio: '\n\n',
+                    deepseek: '\n\n',
+                    qwen: '\n\n',
+                    kimi: '\n\n',
+                    chatgpt: '\n\n',
+                    claude: '\n\n',
+                    perplexity: '\n\n',
+                    zhipu: '\n\n',
+                    zai: '\n\n',
+                    mistral: '\n\n',
+                    minimax: '\n\n',
+                    dola: '\n\n',
+                    mimo: '\n\n',
+                    grok: '\n\n',
+                    muse: '\n\n'
+                }
+            },
+            profile_2: {
+                id: 'profile_2',
+                name: '模式 2 (特化標籤)',
+                enabled: true,
+                enablePrefix: true,
+                enableSuffix: true,
+                prefixes: {
+                    aistudio: 'gemini 3.7回覆',
+                    deepseek: '',
+                    qwen: '',
+                    kimi: '',
+                    chatgpt: '',
+                    claude: '',
+                    perplexity: '',
+                    zhipu: '',
+                    zai: '',
+                    mistral: '',
+                    minimax: '',
+                    dola: '',
+                    mimo: '',
+                    grok: '',
+                    muse: ''
+                },
+                suffixes: {
+                    aistudio: '\n\n',
+                    deepseek: '\n\n',
+                    qwen: '\n\n',
+                    kimi: '\n\n',
+                    chatgpt: '\n\n',
+                    claude: '\n\n',
+                    perplexity: '\n\n',
+                    zhipu: '\n\n',
+                    zai: '\n\n',
+                    mistral: '\n\n',
+                    minimax: '\n\n',
+                    dola: '\n\n',
+                    mimo: '\n\n',
+                    grok: '\n\n',
+                    muse: '\n\n'
+                }
+            },
+            profile_3: {
+                id: 'profile_3',
+                name: '模式 3 (自訂預備)',
+                enabled: false,
+                enablePrefix: true,
+                enableSuffix: true,
+                prefixes: {
+                    aistudio: '',
+                    deepseek: '',
+                    qwen: '',
+                    kimi: '',
+                    chatgpt: '',
+                    claude: '',
+                    perplexity: '',
+                    zhipu: '',
+                    zai: '',
+                    mistral: '',
+                    minimax: '',
+                    dola: '',
+                    mimo: '',
+                    grok: '',
+                    muse: ''
+                },
+                suffixes: {
+                    aistudio: '\n\n',
+                    deepseek: '\n\n',
+                    qwen: '\n\n',
+                    kimi: '\n\n',
+                    chatgpt: '\n\n',
+                    claude: '\n\n',
+                    perplexity: '\n\n',
+                    zhipu: '\n\n',
+                    zai: '\n\n',
+                    mistral: '\n\n',
+                    minimax: '\n\n',
+                    dola: '\n\n',
+                    mimo: '\n\n',
+                    grok: '\n\n',
+                    muse: '\n\n'
+                }
             }
         }
     };
 
 
-    // 目標輸入框後備選擇器通用可見性過濾器 (優先幾何矩形判斷，支援 position: fixed)
-    const isVisibleInput = (el) => {
-        if (!el || el.disabled) return false;
-        if (typeof el.getClientRects === 'function') {
-            const rects = el.getClientRects();
-            if (rects && rects.length > 0 && rects[0].width > 0 && rects[0].height > 0) {
+    let hasWarnedStorageCorrupt = false;
+    let hasWarnedQueueCorrupt = false;
+    let hasWarnedQueueGmFallback = false;
+    let pendingStorageCorruptToast = false;
+    let pendingQueueCorruptToast = false;
+    let isToastPositioningMode = false;
+    let isAppInitialized = false;
+    let lastGearPollTimestamp = 0;
+    let cachedGearCount = 0;
+    let globalConfig = null;
+
+
+    // 【雙層覆寫隔離演算法 (applyLocalOnlyOverrides)】
+    function applyLocalOnlyOverrides(targetConfig, sourceConfig) {
+        if (!targetConfig || !sourceConfig) return;
+        targetConfig.uiPosition = sourceConfig.uiPosition ?? null;
+        targetConfig.orbPosition = sourceConfig.orbPosition ?? null;
+        targetConfig.toastPosition = sourceConfig.toastPosition ?? null;
+        targetConfig.isCollapsed = Boolean(sourceConfig.isCollapsed);
+        if (sourceConfig.aiStudioSettings && targetConfig.aiStudioSettings) {
+            targetConfig.aiStudioSettings.sliceLayout = sourceConfig.aiStudioSettings.sliceLayout;
+            targetConfig.aiStudioSettings.purplePosition = sourceConfig.aiStudioSettings.purplePosition;
+            targetConfig.aiStudioSettings.activeModuleId = sourceConfig.aiStudioSettings.activeModuleId;
+        }
+    }
+
+
+    // 【遷移合約與結構深層補齊】
+    function sanitizeConfig(data) {
+        if (!data || typeof data !== 'object') return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+
+
+        const rawSchemaVersion = (typeof data.configSchemaVersion === 'number' && !isNaN(data.configSchemaVersion)) ? data.configSchemaVersion : 0;
+        const isLegacySchema = rawSchemaVersion < 1;
+        const isPreV2Schema = rawSchemaVersion < 2;
+
+
+        if (!data.profiles || typeof data.profiles !== 'object') data.profiles = JSON.parse(JSON.stringify(DEFAULT_CONFIG.profiles));
+        if (!data.activeProfileId || !data.profiles[data.activeProfileId]) data.activeProfileId = 'profile_1';
+
+
+        // 1. 補齊 15 站點排序矩陣
+        const defaultSites = ['aistudio', 'deepseek', 'qwen', 'kimi', 'chatgpt', 'claude', 'perplexity', 'zhipu', 'zai', 'mistral', 'minimax', 'dola', 'mimo', 'grok', 'muse'];
+        if (!Array.isArray(data.siteTabOrder)) {
+            data.siteTabOrder = [...defaultSites];
+        } else {
+            defaultSites.forEach(s => {
+                if (!data.siteTabOrder.includes(s)) data.siteTabOrder.push(s);
+            });
+        }
+
+
+        // 2. 補齊雲端同步設定、Toast 座標與收納狀態
+        if (typeof data.jsonSyncUrl !== 'string') data.jsonSyncUrl = DEFAULT_CONFIG.jsonSyncUrl;
+        if (typeof data.isCollapsed !== 'boolean') data.isCollapsed = false;
+        if (typeof data.uiPosition !== 'object') data.uiPosition = null;
+        if (typeof data.orbPosition !== 'object') data.orbPosition = null;
+        if (typeof data.toastPosition !== 'object') data.toastPosition = null;
+
+
+        // 補齊 exportScope
+        if (!data.exportScope || typeof data.exportScope !== 'object') {
+            data.exportScope = JSON.parse(JSON.stringify(DEFAULT_CONFIG.exportScope));
+        } else {
+            if (typeof data.exportScope.content !== 'boolean') data.exportScope.content = true;
+            if (typeof data.exportScope.coords !== 'boolean') data.exportScope.coords = false;
+            if (typeof data.exportScope.layout !== 'boolean') data.exportScope.layout = false;
+        }
+
+
+        // 補齊 toastSettings (幽靈欄位 anchor 徹底拔除)
+        if (!data.toastSettings || typeof data.toastSettings !== 'object') {
+            data.toastSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.toastSettings));
+        } else {
+            const ts = data.toastSettings;
+            delete ts.anchor;
+            if (typeof ts.fontSize !== 'number' || ts.fontSize <= 0) ts.fontSize = 18;
+            if (typeof ts.background !== 'string' || !ts.background.trim()) {
+                ts.background = DEFAULT_CONFIG.toastSettings.background;
+            }
+        }
+
+
+        // 補齊 qaQueueSettings 暫存池、滿額自動總結與熱鍵設定 (4 態白名單)
+        if (!data.qaQueueSettings || typeof data.qaQueueSettings !== 'object') {
+            data.qaQueueSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.qaQueueSettings));
+        } else {
+            const qs = data.qaQueueSettings;
+            if (typeof qs.captureHotkey !== 'string') qs.captureHotkey = 'F4';
+            if (typeof qs.summaryHotkey !== 'string') qs.summaryHotkey = 'F7';
+            if (typeof qs.ttlHours !== 'number' || isNaN(qs.ttlHours) || qs.ttlHours < 0) qs.ttlHours = 2;
+            if (typeof qs.targetCount !== 'number' || isNaN(qs.targetCount) || qs.targetCount < 0) qs.targetCount = 6;
+            if (typeof qs.keepQueueOnAutoSummary !== 'boolean') qs.keepQueueOnAutoSummary = true;
+
+
+            const validActions = ['SINGLE', 'SINGLE_CLEAN', 'PREVIEW', 'PREVIEW_CLEAN'];
+            if (!qs.siteActions || typeof qs.siteActions !== 'object') {
+                qs.siteActions = JSON.parse(JSON.stringify(DEFAULT_CONFIG.qaQueueSettings.siteActions));
+            } else {
+                defaultSites.forEach(s => {
+                    if (!validActions.includes(qs.siteActions[s])) {
+                        qs.siteActions[s] = (s === 'minimax' || s === 'zai' || s === 'dola' || s === 'grok' || s === 'muse') ? 'PREVIEW' : 'SINGLE';
+                    }
+                });
+            }
+        }
+
+
+        // 3. 補齊雙軌雜訊清洗引擎與 s 旗標遷移自動剝離防線
+        if (!data.noiseSettings || typeof data.noiseSettings !== 'object') {
+            data.noiseSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.noiseSettings));
+        } else {
+            if (!['string_first', 'regex_first'].includes(data.noiseSettings.pipelineOrder)) {
+                data.noiseSettings.pipelineOrder = DEFAULT_CONFIG.noiseSettings.pipelineOrder;
+            }
+
+
+            const badRegexPattern = /\/\S*?\.\*\?\[(?:\\n|\n)\]\?\/\S*s\S*|\/\.\*\?\[(?:\\n|\n)\]\?\/gis/;
+            if (typeof data.noiseSettings.customNoiseRegexes !== 'string' || !data.noiseSettings.customNoiseRegexes.trim() || badRegexPattern.test(data.noiseSettings.customNoiseRegexes)) {
+                data.noiseSettings.customNoiseRegexes = DEFAULT_CONFIG.noiseSettings.customNoiseRegexes;
+            } else {
+                if (!data.noiseSettings.customNoiseRegexes.includes('請稍後再試')) {
+                    data.noiseSettings.customNoiseRegexes = data.noiseSettings.customNoiseRegexes.replace(
+                        /(?:思考\|快速)/g,
+                        '思考|快速|請稍後再試'
+                    );
+                }
+                const oldTableNoiseRegex = '/(?:試算表|表格)\\s*(?:複製|复制|下载|下載)/gi';
+                const newTableNoiseRegex = '/(?:試算表|表格)[^\\S\\r\\n]*(?:複製|复制|下载|下載)/gi';
+                if (data.noiseSettings.customNoiseRegexes.includes(oldTableNoiseRegex)) {
+                    data.noiseSettings.customNoiseRegexes = data.noiseSettings.customNoiseRegexes.replaceAll(oldTableNoiseRegex, newTableNoiseRegex);
+                } else {
+                    data.noiseSettings.customNoiseRegexes = data.noiseSettings.customNoiseRegexes.replace(
+                        /(\/\(\?:試算表\|表格\))\\s\*\(\?:複製/g,
+                        '$1[^\\S\\r\\n]*(?:複製'
+                    );
+                }
+
+
+                // OBS-02: 遷移期掃描剝除使用者既有規則尾端之 s (dotAll) 旗標
+                data.noiseSettings.customNoiseRegexes = data.noiseSettings.customNoiseRegexes
+                    .split('\n')
+                    .map(line => {
+                        const trimmed = line.trim();
+                        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) return line;
+                        if (trimmed.startsWith('/') && trimmed.length > 1) {
+                            const lastSlashIndex = findRegexClosingSlash(trimmed);
+                            if (lastSlashIndex > 0) {
+                                const patternPart = trimmed.substring(0, lastSlashIndex + 1);
+                                const flagsPart = trimmed.substring(lastSlashIndex + 1);
+                                if (/s/i.test(flagsPart)) {
+                                    const cleanedFlags = flagsPart.replace(/s/gi, '') || 'g';
+                                    return `${patternPart}${cleanedFlags}`;
+                                }
+                            }
+                        }
+                        return line;
+                    })
+                    .join('\n');
+            }
+
+
+            if (typeof data.noiseSettings.customNoiseStrings === 'string') {
+                if (data.noiseSettings.customNoiseStrings.includes('K2.6')) {
+                    data.noiseSettings.customNoiseStrings = data.noiseSettings.customNoiseStrings
+                        .split('\n')
+                        .filter(l => !l.includes('K2.6'))
+                        .join('\n');
+                }
+            } else {
+                data.noiseSettings.customNoiseStrings = DEFAULT_CONFIG.noiseSettings.customNoiseStrings;
+            }
+
+
+            const nonCommentStrings = (data.noiseSettings.customNoiseStrings || '')
+                .split('\n')
+                .map(l => l.trim())
+                .filter(l => l && !l.startsWith('#') && !l.startsWith('//'));
+            if (nonCommentStrings.length === 0) {
+                data.noiseSettings.customNoiseStrings = DEFAULT_CONFIG.noiseSettings.customNoiseStrings;
+            }
+        }
+
+
+        // 4. 補齊 uiSettings
+        if (!data.uiSettings || typeof data.uiSettings !== 'object') {
+            data.uiSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.uiSettings));
+        } else {
+            if (typeof data.uiSettings.showCleanSingle !== 'boolean') data.uiSettings.showCleanSingle = true;
+            if (typeof data.uiSettings.showFullThread !== 'boolean') data.uiSettings.showFullThread = true;
+            if (!['right', 'bottom'].includes(data.uiSettings.purplePosition)) data.uiSettings.purplePosition = 'bottom';
+        }
+
+
+        // 5. 補齊 aiStudioSettings 與 3 模組按鈕 (含 configSchemaVersion v1 / v2 一次性遷移護欄)
+        if (!data.aiStudioSettings || typeof data.aiStudioSettings !== 'object') {
+            data.aiStudioSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.aiStudioSettings));
+        } else {
+            const as = data.aiStudioSettings;
+            if (!['native_menu', 'pencil_edit', 'dom_parser'].includes(as.primaryEngine)) as.primaryEngine = 'native_menu';
+            if (!['grid_3_2', 'staircase', 'single_row'].includes(as.sliceLayout)) as.sliceLayout = 'staircase';
+            if (!['right', 'bottom', 'inherit'].includes(as.purplePosition)) as.purplePosition = 'inherit';
+            if (!['capsule_only', 'control_group', 'entire_toolbar'].includes(as.wheelSwitchScope)) as.wheelSwitchScope = 'capsule_only';
+            if (!['module_1', 'module_2', 'module_3'].includes(as.activeModuleId)) as.activeModuleId = 'module_1';
+            if (!['warn_block', 'lenient_full', 'custom_string'].includes(as.fallbackAction)) as.fallbackAction = 'warn_block';
+            if (typeof as.fallbackCustomText !== 'string') as.fallbackCustomText = '[ERROR: 錨點切片未命中]';
+
+
+            if (!as.modules || typeof as.modules !== 'object') {
+                as.modules = JSON.parse(JSON.stringify(DEFAULT_CONFIG.aiStudioSettings.modules));
+            } else {
+                ['module_1', 'module_2', 'module_3'].forEach(mKey => {
+                    const defMod = DEFAULT_CONFIG.aiStudioSettings.modules[mKey];
+                    if (!as.modules[mKey]) {
+                        as.modules[mKey] = JSON.parse(JSON.stringify(defMod));
+                    } else {
+                        const m = as.modules[mKey];
+                        if (typeof m.name !== 'string') m.name = defMod.name;
+                        if (typeof m.badgeText !== 'string') m.badgeText = defMod.badgeText;
+                        if (typeof m.badgeColor !== 'string') m.badgeColor = defMod.badgeColor;
+                        if (!Array.isArray(m.buttons)) {
+                            m.buttons = JSON.parse(JSON.stringify(defMod.buttons));
+                        } else {
+                            defMod.buttons.forEach((defBtn, bIdx) => {
+                                if (!m.buttons[bIdx]) {
+                                    m.buttons[bIdx] = JSON.parse(JSON.stringify(defBtn));
+                                } else {
+                                    const b = m.buttons[bIdx];
+                                    if (typeof b.name !== 'string') b.name = defBtn.name;
+                                    if (!['match', 'replace'].includes(b.mode)) b.mode = defBtn.mode || 'match';
+                                    if (typeof b.enabled !== 'boolean') b.enabled = defBtn.enabled;
+
+
+                                    // v1 遷移相容：m1_btn_2 與 m1_btn_3
+                                    if (mKey === 'module_1' && (b.id === 'm1_btn_2' || (!b.id && bIdx === 1))) {
+                                        const isOldPrdBtn = b.name === '📑 截取純 PRD' ||
+                                            (typeof b.pattern === 'string' && (b.pattern.includes('#\\s*📑') || b.pattern.trim() === '')) ||
+                                            typeof b.pattern !== 'string';
+                                        if (isLegacySchema && isOldPrdBtn) {
+                                            b.id = defBtn.id;
+                                            b.name = defBtn.name;
+                                            b.mode = defBtn.mode;
+                                            b.pattern = defBtn.pattern;
+                                            b.fallbackPattern = defBtn.fallbackPattern;
+                                            b.prefix = defBtn.prefix;
+                                            b.suffix = defBtn.suffix;
+                                            b.autoDivider = defBtn.autoDivider;
+                                        }
+                                    }
+
+
+                                    if (mKey === 'module_1' && (b.id === 'm1_btn_3' || (!b.id && bIdx === 2))) {
+                                        const isOldBacklogPattern = typeof b.pattern === 'string' &&
+                                            b.pattern.includes('<<< BACKLOG_START >>>') &&
+                                            !b.pattern.startsWith('/^[ \\t]*<<< BACKLOG_START >>>');
+                                        if (isLegacySchema && isOldBacklogPattern) {
+                                            b.id = defBtn.id;
+                                            b.name = defBtn.name;
+                                            b.pattern = defBtn.pattern;
+                                            b.fallbackPattern = defBtn.fallbackPattern;
+                                            b.suffix = '\n\n';
+                                        }
+                                    }
+
+
+                                    // v2 一次性遷移護欄：已拆除舊 *? 無條件重置鎖，僅在 rawSchemaVersion < 2 且符合舊預設特徵時遷移
+                                    if (mKey === 'module_1' && (b.id === 'm1_btn_5' || (!b.id && bIdx === 4))) {
+                                        const isOldM1Btn5 = typeof b.pattern !== 'string' ||
+                                            !b.pattern.trim() ||
+                                            b.pattern.includes('(?:javascript|js|typescript|ts|python|py|ini|autohotkey|ahk2)?') ||
+                                            b.pattern === '/```(?:javascript|js|typescript|ts|python|py|ini|autohotkey|ahk2)?[^\\S\\r\\n]*[^\\r\\n]*\\r?\\n([\\s\\S]*)\\r?\\n```/i' ||
+                                            b.pattern.endsWith('/ig');
+                                        if (isPreV2Schema && isOldM1Btn5) {
+                                            b.id = defBtn.id;
+                                            b.name = defBtn.name;
+                                            b.mode = defBtn.mode;
+                                            b.pattern = defBtn.pattern;
+                                            b.fallbackPattern = defBtn.fallbackPattern;
+                                            b.isCodeBlockTarget = defBtn.isCodeBlockTarget;
+                                        }
+                                    }
+
+
+                                    if (mKey === 'module_2' && (b.id === 'm2_btn_1' || (!b.id && bIdx === 0))) {
+                                        const isOldM2Btn1 = b.name === '📜 截取交接檔' ||
+                                            (typeof b.pattern === 'string' && (b.pattern.includes('交接[\\s\\S]*') || b.pattern.trim() === '')) ||
+                                            typeof b.pattern !== 'string';
+                                        if (isPreV2Schema && isOldM2Btn1) {
+                                            b.id = defBtn.id;
+                                            b.name = defBtn.name;
+                                            b.mode = defBtn.mode;
+                                            b.pattern = defBtn.pattern;
+                                            b.fallbackPattern = defBtn.fallbackPattern;
+                                            b.isCodeBlockTarget = defBtn.isCodeBlockTarget;
+                                        }
+                                    }
+
+
+                                    if (mKey === 'module_2' && (b.id === 'm2_btn_2' || (!b.id && bIdx === 1))) {
+                                        const isOldM2Btn2 = b.name === '🧪 截取測試例句' ||
+                                            (typeof b.pattern === 'string' && (b.pattern.includes('字典全檔') || b.pattern.trim() === '')) ||
+                                            typeof b.pattern !== 'string';
+                                        if (isPreV2Schema && isOldM2Btn2) {
+                                            b.id = defBtn.id;
+                                            b.name = defBtn.name;
+                                            b.mode = defBtn.mode;
+                                            b.pattern = defBtn.pattern;
+                                            b.fallbackPattern = defBtn.fallbackPattern;
+                                            b.isCodeBlockTarget = defBtn.isCodeBlockTarget;
+                                        }
+                                    }
+
+
+                                    if (typeof b.pattern !== 'string') b.pattern = defBtn.pattern;
+                                    if (typeof b.fallbackPattern !== 'string') b.fallbackPattern = defBtn.fallbackPattern || '';
+                                    if (typeof b.replaceValue !== 'string') b.replaceValue = '';
+                                    if (typeof b.isCodeBlockTarget !== 'boolean') b.isCodeBlockTarget = false;
+                                    if (typeof b.prefix !== 'string') b.prefix = defBtn.prefix || '';
+                                    if (typeof b.suffix !== 'string') b.suffix = defBtn.suffix || '';
+                                    if (typeof b.autoDivider !== 'boolean') b.autoDivider = (defBtn.autoDivider === true);
+
+
+                                    if (b.id === 'm1_btn_1') {
+                                        if (typeof b.prefix !== 'string' || b.prefix.trim() === '') {
+                                            b.prefix = 'https://docs.google.com/document/d/1TDprIAm5WMbVc0k6Nv-DmS89RVOnx1BRYM13EcqjNSQ/edit?usp=sharing';
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+            }
+            delete as.anchorButtons;
+        }
+
+
+        // 6. 補齊 profiles 各站點前綴與後綴
+        Object.keys(DEFAULT_CONFIG.profiles).forEach(key => {
+            if (!data.profiles[key]) {
+                data.profiles[key] = JSON.parse(JSON.stringify(DEFAULT_CONFIG.profiles[key]));
+            } else {
+                const p = data.profiles[key];
+                if (typeof p.enabled !== 'boolean') {
+                    p.enabled = DEFAULT_CONFIG.profiles[key]?.enabled ?? true;
+                }
+                if (typeof p.enablePrefix !== 'boolean') p.enablePrefix = true;
+                if (typeof p.enableSuffix !== 'boolean') p.enableSuffix = true;
+                if (!p.prefixes || typeof p.prefixes !== 'object') p.prefixes = {};
+                if (!p.suffixes || typeof p.suffixes !== 'object') p.suffixes = {};
+
+
+                defaultSites.forEach(siteKey => {
+                    if (typeof p.prefixes[siteKey] === 'undefined') {
+                        p.prefixes[siteKey] = DEFAULT_CONFIG.profiles[key].prefixes[siteKey] ?? '';
+                    }
+                    if (typeof p.suffixes[siteKey] === 'undefined') {
+                        p.suffixes[siteKey] = '\n\n';
+                    }
+                });
+            }
+        });
+
+
+        data.configSchemaVersion = 2;
+        return data;
+    }
+
+
+    const Storage = {
+        get() {
+            let data = null;
+            try {
+                let rawVal = null;
+                let readFromLocal = false;
+                if (typeof GM_getValue !== 'undefined') {
+                    try {
+                        rawVal = GM_getValue(CONFIG_KEY, null);
+                    } catch (gmErr) {
+                        console.warn('⚠️ [AI Copy] GM_getValue 讀取設定失敗，降級讀取 localStorage（資料可能與擴充套件沙盒不同步，建議於 DevTools Console 切換 Context 至擴充套件沙盒）:', gmErr);
+                        readFromLocal = true;
+                    }
+                } else {
+                    console.warn('⚠️ [AI Copy] 未偵測到 GM_getValue，降級讀取 localStorage（資料可能與擴充套件沙盒不同步，建議於 DevTools Console 切換 Context 至擴充套件沙盒）');
+                    readFromLocal = true;
+                }
+
+
+                if (readFromLocal) {
+                    rawVal = localStorage.getItem(CONFIG_KEY);
+                }
+
+
+                if (typeof rawVal === 'string') {
+                    data = rawVal ? JSON.parse(rawVal) : null;
+                } else {
+                    data = rawVal;
+                }
+            } catch (e) {
+                console.error('⚠️ [AI Copy] Storage 讀取失敗，恢復預設值:', e);
+                if (!hasWarnedStorageCorrupt) {
+                    hasWarnedStorageCorrupt = true;
+                    const msg = '⚠️ 本機設定檔異常，已安全降級為預設值！';
+                    if (isAppInitialized && document.body) {
+                        showToast(msg, true, 4000);
+                    } else {
+                        pendingStorageCorruptToast = true;
+                    }
+                }
+            }
+            return sanitizeConfig(data);
+        },
+        set(data) {
+            try {
+                if (typeof GM_setValue !== 'undefined') {
+                    GM_setValue(CONFIG_KEY, data);
+                } else {
+                    localStorage.setItem(CONFIG_KEY, JSON.stringify(data));
+                }
+            } catch (e) {
+                console.error('⚠️ [AI Copy] Storage 寫入失敗:', e);
+                showToast('❌ 設定儲存失敗！可能是儲存空間已滿或被隱私模式阻擋。', true, 4000);
+            }
+        }
+    };
+
+
+    globalConfig = Storage.get();
+
+
+    // ==========================================
+    // 0.1 跨站點 QA 採集暫存池資料結構與 TTL 防線
+    // ==========================================
+    function renderGearButtonsState(count) {
+        const gearBtns = Array.from(document.querySelectorAll('.ai-copy-gear-btn'));
+        if (gearBtns.length === 0) return;
+
+
+        const summaryKey = globalConfig?.qaQueueSettings?.summaryHotkey || 'F7';
+        const expectedSig = `${count}|${summaryKey}`;
+
+
+        gearBtns.forEach(btn => {
+            if (btn.dataset.qaGearSig === expectedSig) return;
+            btn.dataset.qaGearSig = expectedSig;
+
+
+            if (count > 0) {
+                btn.classList.add('ai-copy-gear-active');
+                btn.title = `【QA 採集中：已暫存 ${count} 站】點擊開啟管理器，右鍵強制清空佇列 (按 ${summaryKey} 總結匯出)`;
+            } else {
+                btn.classList.remove('ai-copy-gear-active');
+                btn.title = '開啟參數設定管理器 (右鍵可清空 QA 採集佇列)';
+            }
+        });
+    }
+
+
+    function getQaQueue() {
+        let raw = null;
+        try {
+            let rawVal = null;
+            let readFromLocal = false;
+            if (typeof GM_getValue !== 'undefined') {
+                try {
+                    rawVal = GM_getValue(QA_QUEUE_KEY, null);
+                } catch (gmErr) {
+                    console.warn('⚠️ [AI Copy] GM_getValue 讀取 QA Queue 失敗，降級讀取 localStorage（資料可能與擴充套件沙盒不同步，建議於 DevTools Console 切換 Context 至擴充套件沙盒）:', gmErr);
+                    readFromLocal = true;
+                }
+            } else {
+                if (!hasWarnedQueueGmFallback) {
+                    hasWarnedQueueGmFallback = true;
+                    console.warn('⚠️ [AI Copy] 未偵測到 GM_getValue，QA Queue 降級讀取 localStorage（資料可能與擴充套件沙盒不同步，建議於 DevTools Console 切換 Context 至擴充套件沙盒）');
+                }
+                readFromLocal = true;
+            }
+
+
+            if (readFromLocal) {
+                rawVal = localStorage.getItem(QA_QUEUE_KEY);
+            }
+
+
+            if (typeof rawVal === 'string') {
+                raw = rawVal ? JSON.parse(rawVal) : null;
+            } else {
+                raw = rawVal;
+            }
+        } catch (e) {
+            console.error('⚠️ [AI Copy] QA Queue 讀取失敗:', e);
+            if (!hasWarnedQueueCorrupt) {
+                hasWarnedQueueCorrupt = true;
+                const msg = '⚠️ QA 暫存檔異常，已安全降級為預設值！';
+                if (isAppInitialized && document.body) {
+                    showToast(msg, true, 4000);
+                } else {
+                    pendingQueueCorruptToast = true;
+                }
+            }
+        }
+
+
+        if (!raw || typeof raw !== 'object' || !raw.items) {
+            raw = { lastUpdated: Date.now(), items: {} };
+        }
+
+
+        // TTL 逾時自滅檢查 (0 為永不過期)，逾時時零遞迴即時熄滅齒輪燈號
+        const ttlHours = globalConfig.qaQueueSettings?.ttlHours ?? 2;
+        if (ttlHours > 0) {
+            const ttlMs = ttlHours * 60 * 60 * 1000;
+            if (Date.now() - (raw.lastUpdated || 0) > ttlMs) {
+                raw = { lastUpdated: Date.now(), items: {} };
+                setQaQueue(raw);
+                cachedGearCount = 0;
+                lastGearPollTimestamp = Date.now();
+                renderGearButtonsState(0);
+            }
+        }
+        return raw;
+    }
+
+
+    function setQaQueue(queueData) {
+        try {
+            if (typeof GM_setValue !== 'undefined') {
+                GM_setValue(QA_QUEUE_KEY, queueData);
+            } else {
+                localStorage.setItem(QA_QUEUE_KEY, JSON.stringify(queueData));
+            }
+        } catch (e) {
+            console.error('⚠️ [AI Copy] QA Queue 寫入失敗:', e);
+            showToast('❌ 設定儲存失敗！可能是儲存空間已滿或被隱私模式阻擋。', true, 4000);
+        }
+    }
+
+
+    function clearQaQueue() {
+        const emptyQueue = { lastUpdated: Date.now(), items: {} };
+        setQaQueue(emptyQueue);
+        updateGearIndicator(true);
+    }
+
+
+    function updateGearIndicator(force = false) {
+        const gearBtns = Array.from(document.querySelectorAll('.ai-copy-gear-btn'));
+        if (gearBtns.length === 0) return;
+
+
+        const now = Date.now();
+        if (force || (!document.hidden && (now - lastGearPollTimestamp >= 900))) {
+            lastGearPollTimestamp = now;
+            const queue = getQaQueue();
+            cachedGearCount = Object.keys(queue.items || {}).length;
+        }
+
+
+        renderGearButtonsState(cachedGearCount);
+    }
+
+
+    // ==========================================
+    // 1. Toast 幾何定位與雙態切換工具
+    // ==========================================
+    function applyToastPosition(toast) {
+        const pos = globalConfig.toastPosition;
+        if (pos && pos.left && pos.top) {
+            toast.style.left = pos.left;
+            toast.style.top = pos.top;
+            toast.style.bottom = 'auto';
+            toast.style.right = 'auto';
+            toast.dataset.hasCustomPos = 'true';
+        } else {
+            toast.style.bottom = '80px';
+            toast.style.right = '24px';
+            toast.style.left = 'auto';
+            toast.style.top = 'auto';
+            toast.dataset.hasCustomPos = 'false';
+        }
+    }
+
+
+    function showToast(message, isError = false, duration = 2200) {
+        if (isToastPositioningMode) return; // 處於拖曳定位模式時不被覆蓋
+
+
+        let toast = document.getElementById('ai-copy-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'ai-copy-toast';
+            toast.className = 'ai-copy-toast-node';
+            document.body.appendChild(toast);
+        }
+
+
+        applyToastPosition(toast);
+        const customBg = globalConfig.toastSettings?.background || DEFAULT_CONFIG.toastSettings.background;
+        const customFontSize = globalConfig.toastSettings?.fontSize || 18;
+
+
+        toast.textContent = message;
+        toast.style.setProperty('font-size', `${customFontSize}px`, 'important');
+        toast.style.setProperty('background', isError ? 'rgba(220, 38, 38, 0.95)' : customBg, 'important');
+        toast.style.pointerEvents = 'none'; // 平時點擊強制穿透
+        toast.style.opacity = '1';
+        toast.style.transform = 'none';
+
+
+        if (toast._timer) clearTimeout(toast._timer);
+        toast._timer = setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transform = 'translateY(10px)';
+        }, duration);
+    }
+
+
+    function toggleToastPositioningMode() {
+        let toast = document.getElementById('ai-copy-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'ai-copy-toast';
+            toast.className = 'ai-copy-toast-node';
+            document.body.appendChild(toast);
+        }
+
+
+        const toastBtns = document.querySelectorAll('.ai-copy-toast-btn');
+
+
+        if (!isToastPositioningMode) {
+            isToastPositioningMode = true;
+            toastBtns.forEach(b => b.classList.add('ai-copy-toast-btn-active'));
+
+
+            if (toast._timer) clearTimeout(toast._timer);
+
+
+            applyToastPosition(toast);
+            const customBg = globalConfig.toastSettings?.background || DEFAULT_CONFIG.toastSettings.background;
+            const customFontSize = globalConfig.toastSettings?.fontSize || 18;
+
+
+            toast.textContent = '🍞 [Toast 預覽] 按住本框可自由拖曳定位，完成後再次點擊 🍞 鎖定';
+            toast.style.setProperty('font-size', `${customFontSize}px`, 'important');
+            toast.style.setProperty('background', customBg, 'important');
+
+
+            toast.classList.add('ai-copy-toast-active');
+            toast.classList.add('ai-copy-is-dragging');
+            toast.style.setProperty('pointer-events', 'auto', 'important');
+            toast.style.opacity = '1';
+            toast.style.transform = 'none';
+
+
+            const curRect = toast.getBoundingClientRect();
+            toast.style.left = `${Math.round(curRect.left)}px`;
+            toast.style.top = `${Math.round(curRect.top)}px`;
+            toast.style.right = 'auto';
+            toast.style.bottom = 'auto';
+
+
+            setupDraggableUI(toast, toast, false, null, true);
+        } else {
+            isToastPositioningMode = false;
+            toastBtns.forEach(b => b.classList.remove('ai-copy-toast-btn-active'));
+            toast.classList.remove('ai-copy-toast-active');
+            toast.classList.remove('ai-copy-is-dragging');
+            toast.style.setProperty('pointer-events', 'none', 'important');
+
+
+            const rect = toast.getBoundingClientRect();
+            globalConfig.toastPosition = {
+                left: `${Math.round(rect.left)}px`,
+                top: `${Math.round(rect.top)}px`
+            };
+            Storage.set(globalConfig);
+
+
+            toast.style.opacity = '0';
+            toast.style.transform = 'translateY(10px)';
+
+
+            setTimeout(() => {
+                showToast('📍 Toast 提示位置已成功鎖定！');
+            }, 80);
+        }
+    }
+
+
+    function copyToClipboard(text) {
+        if (typeof GM_setClipboard !== 'undefined') {
+            GM_setClipboard(text, 'text');
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text);
+        } else {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+        }
+    }
+
+
+    // ==========================================
+    // 2. 雲端 JSON 同步引擎 (Google Docs 純內容覆蓋，座標絕對隔離)
+    // ==========================================
+    function getGoogleDocRawUrl(url) {
+        if (!url) return '';
+        const docMatch = url.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
+        if (docMatch && docMatch[1]) {
+            return `https://docs.google.com/document/d/${docMatch[1]}/export?format=txt`;
+        }
+        return url;
+    }
+
+
+    function getSafeDocLinkUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== 'string') return '#';
+        const trimmed = rawUrl.trim();
+        const lower = trimmed.toLowerCase();
+        if (lower.startsWith('https://') || lower.startsWith('http://')) {
+            return trimmed;
+        }
+        return '#';
+    }
+
+
+    function isHtmlResponse(text) {
+        if (!text) return false;
+        const lower = text.toLowerCase();
+        return lower.includes('<!doctype html>') || lower.includes('<html') || lower.includes('accounts.google.com');
+    }
+
+
+    function sanitizeJsonString(text) {
+        if (!text) return '';
+        return text
+            .trim()
+            .replace(/^\uFEFF/, '')
+            .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
+            .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'")
+            .replace(/\u00a0/g, ' ');
+    }
+
+
+    function fetchCloudData(url) {
+        return fetch(url, { credentials: 'omit' })
+            .then(res => {
+                if (!res.ok) throw new Error("HTTP 狀態碼: " + res.status);
+                return res.text();
+            })
+            .catch(err => {
+                return new Promise((resolve, reject) => {
+                    if (typeof GM_xmlhttpRequest !== 'undefined') {
+                        GM_xmlhttpRequest({
+                            method: "GET",
+                            url: url,
+                            anonymous: true,
+                            onload: (res) => {
+                                if (res.status >= 200 && res.status < 300) resolve(res.responseText);
+                                else reject(new Error("備用連線狀態碼: " + res.status));
+                            },
+                            onerror: () => reject(new Error("雲端連線失敗，請檢查網址與共享權限。"))
+                        });
+                    } else {
+                        reject(err);
+                    }
+                });
+            });
+    }
+
+
+    async function syncFromJsonDoc(onSuccessCallback) {
+        const url = globalConfig.jsonSyncUrl;
+        if (!url || !url.trim()) {
+            showToast('⚠️ 請先填入 Google Doc 雲端同步連結！', true);
+            return;
+        }
+
+
+        showToast('⏳ 正在從 Google Docs 同步配置...');
+        try {
+            const rawUrl = getGoogleDocRawUrl(url.trim());
+            const rawText = await fetchCloudData(rawUrl);
+
+
+            if (isHtmlResponse(rawText)) {
+                alert('⚠️ 同步失敗！\n此 Google Doc 處於非共享狀態，請至雲端將共用權限設為「知道連結的任何人均可檢視」。');
+                showToast('❌ 雲端檔案非共享狀態！', true);
+                return;
+            }
+
+
+            const cleanedText = sanitizeJsonString(rawText);
+            const parsed = JSON.parse(cleanedText);
+
+
+            if (!parsed || typeof parsed !== 'object') {
+                throw new Error('解析結果非合法 JSON 物件');
+            }
+
+
+            if (confirm('確定使用此雲端配置「覆蓋」純內容設定嗎？\n(為防止按鈕跑位，本機懸浮卡片、小光球、Toast 座標與自訂熱鍵將 100% 嚴格保留)')) {
+                const preservedLocal = JSON.parse(JSON.stringify(globalConfig));
+                const preservedHotkeys = {
+                    captureHotkey: globalConfig.qaQueueSettings?.captureHotkey,
+                    summaryHotkey: globalConfig.qaQueueSettings?.summaryHotkey
+                };
+
+
+                globalConfig = sanitizeConfig(parsed);
+                applyLocalOnlyOverrides(globalConfig, preservedLocal);
+
+
+                if (typeof preservedHotkeys.captureHotkey !== 'undefined' && globalConfig.qaQueueSettings) {
+                    globalConfig.qaQueueSettings.captureHotkey = preservedHotkeys.captureHotkey;
+                }
+                if (typeof preservedHotkeys.summaryHotkey !== 'undefined' && globalConfig.qaQueueSettings) {
+                    globalConfig.qaQueueSettings.summaryHotkey = preservedHotkeys.summaryHotkey;
+                }
+
+
+                Storage.set(globalConfig);
+                if (typeof onSuccessCallback === 'function') onSuccessCallback();
+                showToast('🎉 雲端內容配置已成功同步覆蓋 (本機座標與熱鍵完好保留)！');
+            }
+        } catch (err) {
+            console.error('❌ [AI Copy] 雲端 JSON 同步失敗:', err);
+            alert(`❌ 雲端 JSON 同步失敗：\n${err.message}\n\n可能原因：\n1. Google Doc 內容非合法 JSON 格式。\n2. 檔案未開啟公開檢視權限。`);
+            showToast('❌ JSON 解析或同步失敗！', true);
+        }
+    }
+
+
+    // ==========================================
+    // 3. 全域 DOM 雜訊與雙軌開放式清洗管線
+    // ==========================================
+    const UNIVERSAL_NOISE_SELECTORS = [
+        '.katex-mathml', '.MathJax_Preview',
+        '.line-numbers', '.line-numbers-rows', '.gutter', '.linenumber', '[class*="line-number"]',
+        'button', 'svg', 'mat-icon', 'span.material-symbols-outlined',
+        '.copy-code-button', '.table-action-btn', '.action-btn', '[class*="action-bar"]',
+        '[class*="toolbar"]', '[class*="feedback"]', '.actions-container', 'ms-turn-actions',
+        '[data-testid*="copy"]', '[aria-label*="複製"]', '[aria-label*="朗讀"]',
+        '[aria-label*="好"]', '[aria-label*="不好"]', '[aria-label*="Read Aloud"]',
+        '[aria-label*="Copy"]', '[aria-label*="Copy code"]', '.text-xs.text-gray-500', '.text-gray-400',
+        '[class*="table-tool"]', '[class*="table-header"]', '[class*="sheet-copy"]',
+        '.ds-greeting', '.welcome-card', '.suggest-box', '.chat-recommend-prompt',
+        '.thinking-box', '.think-container', '.tool-call-wrap', '.answer-info-right',
+        '[data-testid*="citation"]', '.citation', '[class*="citation"]', '.group-hover\\:visible',
+        `#${UI_CONTAINER_ID}`, `#${FLOATING_ORB_ID}`, '#ai-copy-toast', `#${MODAL_OVERLAY_ID}`, '.ai-copy-toast-node'
+    ];
+
+
+    function cleanUniversalNoise(node) {
+        if (!node || node.nodeType !== Node.ELEMENT_NODE) return node;
+        UNIVERSAL_NOISE_SELECTORS.forEach(sel => {
+            node.querySelectorAll(sel).forEach(el => el.remove());
+        });
+        return node;
+    }
+
+
+    function applyNoiseStrings(text, rawStrings) {
+        if (!text || !rawStrings || !rawStrings.trim()) return text;
+        let result = text;
+        const lines = rawStrings.split('\n');
+        lines.forEach(line => {
+            const rule = line.trim();
+            if (!rule || rule.startsWith('#') || rule.startsWith('//')) return;
+            result = result.replaceAll(rule, '');
+        });
+        return result;
+    }
+
+
+    function findRegexClosingSlash(rule) {
+        if (!rule || rule.length <= 1 || !rule.startsWith('/')) return -1;
+        for (let i = rule.length - 1; i >= 1; i--) {
+            if (rule[i] === '/') {
+                let slashCount = 0;
+                for (let j = i - 1; j >= 0; j--) {
+                    if (rule[j] === '\\') {
+                        slashCount++;
+                    } else {
+                        break;
+                    }
+                }
+                if (slashCount % 2 === 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+
+    function applyNoiseRegexes(text, rawRegexes) {
+        if (!text || !rawRegexes || !rawRegexes.trim()) return text;
+        let result = text;
+        const lines = rawRegexes.split('\n');
+        lines.forEach(line => {
+            const rule = line.trim();
+            if (!rule || rule.startsWith('#') || rule.startsWith('//')) return;
+
+
+            try {
+                if (rule.startsWith('/') && rule.length > 1) {
+                    const lastSlashIndex = findRegexClosingSlash(rule);
+
+
+                    if (lastSlashIndex > 0) {
+                        const patternStr = rule.substring(1, lastSlashIndex);
+                        let flagsStr = rule.substring(lastSlashIndex + 1) || 'g';
+                        if (/s/i.test(flagsStr)) {
+                            console.warn('⚠️ [AI Copy] 偵測到禁止使用的 dotAll (s) 旗標，已執行期強制剔除:', rule);
+                            flagsStr = flagsStr.replace(/s/gi, '') || 'g';
+                        }
+                        const regex = new RegExp(patternStr, flagsStr);
+                        result = result.replace(regex, '');
+                    } else {
+                        result = result.replaceAll(rule, '');
+                    }
+                } else {
+                    result = result.replaceAll(rule, '');
+                }
+            } catch (regexErr) {
+                console.warn('⚠️ [AI Copy] 自訂正則規則語法無效，已自動跳過:', rule, regexErr);
+            }
+        });
+        return result;
+    }
+
+
+    function sanitizeMarkdownArtifacts(text) {
+        if (!text) return '';
+        let result = text;
+        const settings = globalConfig.noiseSettings || DEFAULT_CONFIG.noiseSettings;
+        const order = settings.pipelineOrder || 'string_first';
+
+
+        if (order === 'string_first') {
+            result = applyNoiseStrings(result, settings.customNoiseStrings);
+            result = applyNoiseRegexes(result, settings.customNoiseRegexes);
+        } else {
+            result = applyNoiseRegexes(result, settings.customNoiseRegexes);
+            result = applyNoiseStrings(result, settings.customNoiseStrings);
+        }
+
+
+        return result.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+
+    // ==========================================
+    // 4. AI Studio 多引擎降級容錯提取 (Multi-Engine Chain)
+    // ==========================================
+    async function tryAiStudioNativeMenuCopy() {
+        try {
+            const buttons = Array.from(document.querySelectorAll('button[aria-label="View more actions"], button[mattooltip="View more actions"], button.mat-mdc-menu-trigger'));
+            const validButtons = buttons.filter(b => {
+                if (b.closest('ms-playground-toolbar') || b.closest(`#${UI_CONTAINER_ID}`) || b.closest(`#${FLOATING_ORB_ID}`)) return false;
+                const turn = b.closest('ms-chat-turn, [data-turn-role="Model"]');
+                return !!turn;
+            });
+
+
+            if (validButtons.length === 0) return null;
+            const targetMoreBtn = validButtons[validButtons.length - 1];
+
+
+            targetMoreBtn.click();
+
+
+            let targetMenuItem = null;
+            for (let i = 0; i < 15; i++) {
+                await new Promise(r => setTimeout(r, 30));
+                const overlay = document.querySelector('.cdk-overlay-container');
+                if (overlay) {
+                    const menuItems = Array.from(overlay.querySelectorAll('button[role="menuitem"], .mat-mdc-menu-item'));
+                    targetMenuItem = menuItems.find(item => {
+                        const txt = item.textContent || '';
+                        return txt.includes('Copy as markdown') || txt.includes('複製為 Markdown') || txt.includes('Markdown');
+                    });
+                    if (targetMenuItem) break;
+                }
+            }
+
+
+            if (!targetMenuItem) {
+                document.body.click();
+                return null;
+            }
+
+
+            targetMenuItem.click();
+            await new Promise(r => setTimeout(r, 120));
+
+
+            if (navigator.clipboard && navigator.clipboard.readText) {
+                const readMd = await navigator.clipboard.readText();
+                if (readMd && readMd.trim().length > 0) {
+                    return readMd.trim();
+                }
+            }
+            return null;
+        } catch (e) {
+            console.warn('⚠️ [AI Copy] AI Studio 原生選單提取異常:', e);
+            try { document.body.click(); } catch (_) {}
+            return null;
+        }
+    }
+
+
+    async function getAiStudioLastTurnMarkdown() {
+        try {
+            const allTurns = Array.from(document.querySelectorAll('ms-chat-turn'));
+            const modelTurns = allTurns.filter(turn => {
+                if (turn.closest(`#${UI_CONTAINER_ID}`) || turn.closest(`#${FLOATING_ORB_ID}`) || turn.id === UI_CONTAINER_ID) return false;
+                const role = turn.getAttribute('data-turn-role') || turn.getAttribute('data-role');
+                if (role && role.toLowerCase() === 'model') return true;
+                const isModel = turn.querySelector('[data-turn-role="Model"], [data-role="model"], .model-turn-container');
+                const isUser = turn.querySelector('[data-turn-role="User"], [data-role="user"]');
+                return !!isModel && !isUser;
+            });
+
+
+            if (modelTurns.length === 0) return null;
+            const lastTurn = modelTurns[modelTurns.length - 1];
+
+
+            let textarea = lastTurn.querySelector('textarea');
+            if (textarea && textarea.value) {
+                return textarea.value;
+            }
+
+
+            let editBtn = lastTurn.querySelector('button[aria-label*="Edit"], button[aria-label*="edit"], button[mattooltip*="Edit"], button[mattooltip*="edit"]');
+            if (!editBtn) {
+                const buttons = Array.from(lastTurn.querySelectorAll('button'));
+                editBtn = buttons.find(b => {
+                    const txt = b.innerText || b.getAttribute('aria-label') || '';
+                    return txt.includes('Edit') || txt.includes('編輯') || txt.includes('edit');
+                });
+            }
+
+
+            if (!editBtn) return null;
+
+
+            editBtn.click();
+
+
+            for (let i = 0; i < 15; i++) {
+                await new Promise(r => setTimeout(r, 20));
+                textarea = lastTurn.querySelector('textarea');
+                if (textarea && typeof textarea.value === 'string' && textarea.value.length > 0) {
+                    break;
+                }
+            }
+
+
+            let resultText = '';
+            if (textarea && textarea.value) {
+                resultText = textarea.value;
+            }
+
+
+            const allTurnButtons = Array.from(lastTurn.querySelectorAll('button'));
+            const cancelBtn = allTurnButtons.find(b => {
+                const txt = (b.innerText || b.getAttribute('aria-label') || '').toLowerCase();
+                return txt.includes('cancel') || txt.includes('取消') || txt.includes('close');
+            });
+
+
+            if (cancelBtn) {
+                cancelBtn.click();
+            } else {
+                editBtn.click();
+            }
+
+
+            return resultText || null;
+        } catch (e) {
+            console.warn('⚠️ [AI Copy] 模擬編輯提取異常:', e);
+            return null;
+        }
+    }
+
+
+    // ==========================================
+    // 5. DOM 轉 Markdown 核心引擎與 ChatGPT / Grok / Muse Page-World Fiber 橋接
+    // ==========================================
+    function extractChatGptFiberCodeViaBridge(idPrefix) {
+        return new Promise((resolve) => {
+            const requestId = `cgpt_fiber_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            const scriptId = `chatgpt-fiber-bridge-${requestId}`;
+            let settled = false;
+
+
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                window.removeEventListener('__CHATGPT_CODE_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                resolve({});
+            }, 1500);
+
+
+            function onResponse(e) {
+                const detail = e && e.detail;
+                if (!detail || detail.requestId !== requestId) return;
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                window.removeEventListener('__CHATGPT_CODE_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                resolve((detail && detail.codeMap && typeof detail.codeMap === 'object') ? detail.codeMap : {});
+            }
+
+
+            window.addEventListener('__CHATGPT_CODE_EXTRACT_RESPONSE__', onResponse);
+
+
+            const script = document.createElement('script');
+            script.id = scriptId;
+            script.textContent = `(${function (reqId, prefix) {
+                function onReq(ev) {
+                    const d = ev && ev.detail;
+                    if (!d || d.requestId !== reqId) return;
+                    window.removeEventListener('__CHATGPT_CODE_EXTRACT_REQUEST__', onReq);
+                    const codeMap = {};
+                    try {
+                        const taggedNodes = Array.from(document.querySelectorAll('[data-chatgpt-fiber-id]')).filter(el => {
+                            const id = el.getAttribute('data-chatgpt-fiber-id') || '';
+                            return id.startsWith(prefix);
+                        });
+                        for (const el of taggedNodes) {
+                            const fid = el.getAttribute('data-chatgpt-fiber-id');
+                            if (!fid) continue;
+                            const fiberKey = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+                            if (!fiberKey) continue;
+                            let current = el[fiberKey];
+                            let depth = 0;
+                            while (current && depth < 14) {
+                                const props = current.memoizedProps;
+                                if (props && typeof props === 'object') {
+                                    let foundCode = '';
+                                    if (typeof props.code === 'string' && props.code.length > 0) {
+                                        foundCode = props.code;
+                                    } else if (typeof props.value === 'string' && props.value.length > 0 && (
+                                        typeof props.language === 'string' ||
+                                        typeof props.lang === 'string' ||
+                                        (current.elementType && typeof current.elementType.name === 'string' && current.elementType.name.toLowerCase().includes('code'))
+                                    )) {
+                                        foundCode = props.value;
+                                    }
+                                    if (foundCode) {
+                                        const foundLang = (typeof props.language === 'string' ? props.language : (typeof props.lang === 'string' ? props.lang : '')) || '';
+                                        codeMap[fid] = { code: foundCode, lang: foundLang };
+                                        break;
+                                    }
+                                }
+                                current = current.return;
+                                depth++;
+                            }
+                        }
+                    } catch (_) {
+                        // ignore
+                    }
+                    window.dispatchEvent(new CustomEvent('__CHATGPT_CODE_EXTRACT_RESPONSE__', {
+                        detail: { requestId: reqId, codeMap: codeMap }
+                    }));
+                }
+                window.addEventListener('__CHATGPT_CODE_EXTRACT_REQUEST__', onReq);
+            }.toString()})(${JSON.stringify(requestId)}, ${JSON.stringify(idPrefix)});`;
+
+
+            try {
+                (document.head || document.documentElement).appendChild(script);
+                window.dispatchEvent(new CustomEvent('__CHATGPT_CODE_EXTRACT_REQUEST__', {
+                    detail: { requestId, idPrefix }
+                }));
+                if (script.parentNode) script.remove();
+            } catch (_) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    window.removeEventListener('__CHATGPT_CODE_EXTRACT_RESPONSE__', onResponse);
+                    if (script.parentNode) script.remove();
+                    resolve({});
+                }
+            }
+        });
+    }
+
+
+    function extractGrokCodeFiberViaBridge(idPrefix) {
+        return new Promise((resolve) => {
+            const requestId = `grok_code_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            const scriptId = `grok-code-fiber-bridge-${requestId}`;
+            let settled = false;
+
+
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                window.removeEventListener('__GROK_CODE_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                resolve({});
+            }, 1500);
+
+
+            function onResponse(e) {
+                const detail = e && e.detail;
+                if (!detail || detail.requestId !== requestId) return;
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                window.removeEventListener('__GROK_CODE_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                resolve((detail && detail.codeMap && typeof detail.codeMap === 'object') ? detail.codeMap : {});
+            }
+
+
+            window.addEventListener('__GROK_CODE_EXTRACT_RESPONSE__', onResponse);
+
+
+            const script = document.createElement('script');
+            script.id = scriptId;
+            script.textContent = `(${function (reqId, prefix) {
+                function onReq(ev) {
+                    const d = ev && ev.detail;
+                    if (!d || d.requestId !== reqId) return;
+                    window.removeEventListener('__GROK_CODE_EXTRACT_REQUEST__', onReq);
+                    const codeMap = {};
+                    try {
+                        const taggedNodes = Array.from(document.querySelectorAll('[data-grok-fiber-id]')).filter(el => {
+                            const id = el.getAttribute('data-grok-fiber-id') || '';
+                            return id.startsWith(prefix);
+                        });
+                        for (const el of taggedNodes) {
+                            const fid = el.getAttribute('data-grok-fiber-id');
+                            if (!fid) continue;
+                            const fiberKey = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+                            if (!fiberKey) continue;
+                            let current = el[fiberKey];
+                            let depth = 0;
+                            while (current && depth <= 6) {
+                                const props = current.memoizedProps;
+                                if (props && typeof props === 'object' && typeof props.code === 'string' && props.code.length > 0) {
+                                    const foundLang = typeof props.language === 'string' ? props.language : '';
+                                    codeMap[fid] = { code: props.code, lang: foundLang };
+                                    break;
+                                }
+                                current = current.return;
+                                depth++;
+                            }
+                        }
+                    } catch (_) {
+                        // ignore
+                    }
+                    window.dispatchEvent(new CustomEvent('__GROK_CODE_EXTRACT_RESPONSE__', {
+                        detail: { requestId: reqId, codeMap: codeMap }
+                    }));
+                }
+                window.addEventListener('__GROK_CODE_EXTRACT_REQUEST__', onReq);
+            }.toString()})(${JSON.stringify(requestId)}, ${JSON.stringify(idPrefix)});`;
+
+
+            try {
+                (document.head || document.documentElement).appendChild(script);
+                window.dispatchEvent(new CustomEvent('__GROK_CODE_EXTRACT_REQUEST__', {
+                    detail: { requestId, idPrefix }
+                }));
+                if (script.parentNode) script.remove();
+            } catch (_) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    window.removeEventListener('__GROK_CODE_EXTRACT_RESPONSE__', onResponse);
+                    if (script.parentNode) script.remove();
+                    resolve({});
+                }
+            }
+        });
+    }
+
+
+    function extractMuseFiberViaBridge(idPrefix) {
+        return new Promise((resolve) => {
+            const requestId = `muse_fiber_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            const scriptId = `muse-fiber-bridge-${requestId}`;
+            let settled = false;
+
+
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                window.removeEventListener('__MUSE_SINGLE_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                resolve([]);
+            }, 1500);
+
+
+            function onResponse(e) {
+                const detail = e && e.detail;
+                if (!detail || detail.requestId !== requestId) return;
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                window.removeEventListener('__MUSE_SINGLE_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                resolve(Array.isArray(detail.contents) ? detail.contents : []);
+            }
+
+
+            window.addEventListener('__MUSE_SINGLE_EXTRACT_RESPONSE__', onResponse);
+
+
+            const script = document.createElement('script');
+            script.id = scriptId;
+            script.textContent = `(${function (reqId, prefix) {
+                function onReq(ev) {
+                    const d = ev && ev.detail;
+                    if (!d || d.requestId !== reqId) return;
+                    window.removeEventListener('__MUSE_SINGLE_EXTRACT_REQUEST__', onReq);
+                    const contents = [];
+                    try {
+                        const taggedNodes = Array.from(document.querySelectorAll('[data-muse-fiber-id]')).filter(el => {
+                            const id = el.getAttribute('data-muse-fiber-id') || '';
+                            return id.startsWith(prefix);
+                        });
+                        for (const el of taggedNodes) {
+                            const fiberKey = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+                            if (!fiberKey) continue;
+                            let current = el[fiberKey];
+                            let depth = 0;
+                            while (current && depth <= 8) {
+                                const props = current.memoizedProps;
+                                if (props && typeof props === 'object' && typeof props.content === 'string' && props.content.trim().length > 0) {
+                                    contents.push(props.content);
+                                    break;
+                                }
+                                current = current.return;
+                                depth++;
+                            }
+                        }
+                    } catch (_) {
+                        // ignore
+                    }
+                    window.dispatchEvent(new CustomEvent('__MUSE_SINGLE_EXTRACT_RESPONSE__', {
+                        detail: { requestId: reqId, contents: contents }
+                    }));
+                }
+                window.addEventListener('__MUSE_SINGLE_EXTRACT_REQUEST__', onReq);
+            }.toString()})(${JSON.stringify(requestId)}, ${JSON.stringify(idPrefix)});`;
+
+
+            try {
+                (document.head || document.documentElement).appendChild(script);
+                window.dispatchEvent(new CustomEvent('__MUSE_SINGLE_EXTRACT_REQUEST__', {
+                    detail: { requestId, idPrefix }
+                }));
+                if (script.parentNode) script.remove();
+            } catch (_) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    window.removeEventListener('__MUSE_SINGLE_EXTRACT_RESPONSE__', onResponse);
+                    if (script.parentNode) script.remove();
+                    resolve([]);
+                }
+            }
+        });
+    }
+
+
+    function normalizeCodeLanguageTag(rawLang) {
+        if (!rawLang || typeof rawLang !== 'string') return '';
+        const cleaned = rawLang
+            .replace(/(?:複製|复制|下载|下載|\bcopy\b|\bdownload\b|\brun\b|編輯)/gi, '')
+            .replace(/(?:[^\S\r\n]+|[\r\n\t]+)/g, ' ')
+            .trim();
+        if (!cleaned) return '';
+        if (/^(?:純文字|纯文字|文字|plain\s*text|plaintext)$/i.test(cleaned)) {
+            return 'text';
+        }
+        return cleaned.toLowerCase();
+    }
+
+
+    function isMultilineCodeElement(el) {
+        if (!el) return false;
+        if (/[\r\n]/.test(el.textContent || '')) return true;
+        return Boolean(el.querySelector('.cm-line, .code-line, [class*="line-content"], .view-line'));
+    }
+
+
+    function parseTableToMarkdown(tableEl) {
+        const tableClone = tableEl.cloneNode(true);
+        cleanUniversalNoise(tableClone);
+
+
+        const rows = Array.from(tableClone.querySelectorAll('tr'));
+        if (rows.length === 0) return '';
+
+
+        let md = '\n\n';
+        const headers = [];
+        const headerCells = rows[0].querySelectorAll('th, td');
+
+
+        headerCells.forEach(cell => {
+            const cellText = cell.textContent.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|').trim();
+            headers.push(cellText || ' ');
+        });
+
+
+        md += '| ' + headers.join(' | ') + ' |\n';
+        md += '| ' + headers.map(() => '---').join(' | ') + ' |\n';
+
+
+        for (let i = 1; i < rows.length; i++) {
+            const cells = Array.from(rows[i].querySelectorAll('td, th'));
+            if (cells.length > 0) {
+                const rowData = cells.map(c => {
+                    return c.textContent
+                        .replace(/[\r\n]+/g, '<br>')
+                        .replace(/\|/g, '\\|')
+                        .trim() || ' ';
+                });
+                md += '| ' + rowData.join(' | ') + ' |\n';
+            }
+        }
+        return md + '\n\n';
+    }
+
+
+    function parseCodeBlock(codeContainer) {
+        const fiberNode = (codeContainer.dataset && typeof codeContainer.dataset.aiCopyFiberCode === 'string')
+            ? codeContainer
+            : codeContainer.querySelector('[data-ai-copy-fiber-code]');
+
+
+        let language = codeContainer.getAttribute('data-language') || codeContainer.getAttribute('data-lang') || codeContainer.getAttribute('language') || codeContainer.getAttribute('lang') || '';
+
+
+        if (!language) {
+            const shell = codeContainer.closest('.codeblock-shell') || codeContainer.querySelector('.codeblock-shell');
+            if (shell) language = shell.getAttribute('data-lang') || '';
+        }
+
+
+        const langSpan = codeContainer.querySelector('.segment-code-lang, [class*="code-lang"], [class*="lang"]');
+        if (langSpan && langSpan.textContent && !language) {
+            language = langSpan.textContent.trim();
+        }
+
+
+        const preEl = codeContainer.tagName.toLowerCase() === 'pre' ? codeContainer : codeContainer.querySelector('pre');
+        const codeEl = preEl ? (preEl.querySelector('code') || preEl) : (codeContainer.querySelector('code') || codeContainer);
+
+
+        if (!language && codeEl && codeEl !== codeContainer) {
+            language = codeEl.getAttribute('data-language') || codeEl.getAttribute('data-lang') || codeEl.getAttribute('language') || codeEl.getAttribute('lang') || '';
+        }
+
+
+        if (!language && preEl) {
+            const match = (preEl.className || '').match(/(?:language-|lang-)([a-zA-Z0-9_+-]+)/);
+            if (match) language = match[1];
+        }
+        if (!language && codeEl) {
+            const match = (codeEl.className || '').match(/(?:language-|lang-)([a-zA-Z0-9_+-]+)/);
+            if (match) language = match[1];
+        }
+
+
+        const headerEl = codeContainer.querySelector('[class*="header"], [class*="title"], [class*="code-nav"], [class*="tools"]');
+        if (headerEl && !language) {
+            const headerClone = headerEl.cloneNode(true);
+            headerClone.querySelectorAll('button, [role="button"], svg').forEach(b => b.remove());
+            language = headerClone.textContent
+                .replace(/(?:複製|复制|下载|下載|\bcopy\b|\bdownload\b|\brun\b|編輯)/gi, '')
+                .replace(/(?:[^\S\r\n]+|[\r\n\t]+)/g, ' ')
+                .trim();
+        }
+
+
+        if (!language && fiberNode && fiberNode.dataset && fiberNode.dataset.aiCopyFiberLang) {
+            language = fiberNode.dataset.aiCopyFiberLang.trim();
+        }
+
+
+        if (language) {
+            if (/^(?:純文字|纯文字|文字|plain\s*text|plaintext)$/i.test(language.trim())) {
+                language = 'text';
+            } else {
+                language = language.trim();
+            }
+        }
+
+
+        let rawCodeText = '';
+        if (fiberNode && fiberNode.dataset && typeof fiberNode.dataset.aiCopyFiberCode === 'string' && fiberNode.dataset.aiCopyFiberCode.length > 0) {
+            rawCodeText = fiberNode.dataset.aiCopyFiberCode;
+            delete fiberNode.dataset.aiCopyFiberCode;
+            delete fiberNode.dataset.aiCopyFiberLang;
+        } else {
+            const cmLines = Array.from(codeContainer.querySelectorAll('.cm-line'));
+            const standardLines = Array.from((codeEl || codeContainer).querySelectorAll('.code-line, [class*="line-content"], .view-line'));
+
+
+            if (cmLines.length > 0) {
+                rawCodeText = cmLines.map(ln => ln.textContent || '').join('\n');
+            } else if (standardLines.length > 0) {
+                rawCodeText = standardLines.map(ln => ln.textContent || ln.innerText || '').join('\n');
+            } else {
+                const targetCodeEl = codeEl || codeContainer;
+                if (targetCodeEl === codeContainer && headerEl) {
+                    const containerClone = codeContainer.cloneNode(true);
+                    containerClone.querySelectorAll('[class*="header"], [class*="title"], [class*="code-nav"], [class*="tools"], button, [role="button"], svg').forEach(el => el.remove());
+                    rawCodeText = containerClone.textContent || '';
+                } else {
+                    rawCodeText = targetCodeEl.textContent || '';
+                }
+            }
+        }
+
+
+        const cleanCodeText = rawCodeText
+            .replace(/^content_expand_less/g, '')
+            .replace(/^content_copy/g, '')
+            .replace(/\r\n/g, '\n')
+            .trim();
+
+
+        return `\n\n\`\`\`${language}\n${cleanCodeText}\n\`\`\`\n\n`;
+    }
+
+
+    function convertNodeToMarkdown(node) {
+        if (!node) return '';
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+
+        const tagName = node.tagName.toLowerCase();
+        const className = typeof node.className === 'string' ? node.className : '';
+
+
+        const isCodeBlock = (tagName === 'div' && (className.includes('segment-code') || className.includes('code-block') || className.includes('codeContainer') || className.includes('syntax-highlighter') || className.includes('monaco-editor') || className.includes('cm-editor') || className.includes('cm-content') || className.includes('codeblock-shell')) && !className.includes('inline') && !className.includes('codespan')) ||
+                            (tagName === 'ms-code-block') ||
+                            (tagName === 'pre' && (className.includes('shiki') || (!node.closest('.segment-code') && !node.closest('[class*="code-block"]'))));
+
+
+        if (isCodeBlock) {
+            if (node.dataset.processedByAiCopy) return '';
+            node.dataset.processedByAiCopy = 'true';
+            return parseCodeBlock(node);
+        }
+
+
+        if (tagName === 'code' || className.includes('segment-code-inline') || className.includes('qwen-markdown-codespan') || className.includes('codespan')) {
+            if (!node.closest('.segment-code') && !node.closest('pre') && !node.closest('[class*="code-block"]') && !node.closest('.monaco-editor') && !node.closest('.cm-editor') && !node.closest('.codeblock-shell')) {
+                if (isMultilineCodeElement(node)) {
+                    if (node.dataset.processedByAiCopy) return '';
+                    node.dataset.processedByAiCopy = 'true';
+                    return parseCodeBlock(node);
+                }
+                return ` \`${node.textContent.trim()}\` `;
+            }
+        }
+
+
+        if (tagName === 'table') {
+            return parseTableToMarkdown(node);
+        }
+
+
+        if (/^h[1-6]$/.test(tagName)) {
+            const level = parseInt(tagName[1], 10);
+            return `\n\n${'#'.repeat(level)} ${getChildMarkdown(node).trim()}\n\n`;
+        }
+
+
+        if (tagName === 'ul' || tagName === 'ol') {
+            const isOrdered = tagName === 'ol';
+            let itemsMd = '';
+            let index = 1;
+            Array.from(node.children).forEach(child => {
+                if (child.tagName.toLowerCase() === 'li') {
+                    itemsMd += `${isOrdered ? `${index++}. ` : '* '}${getChildMarkdown(child).trim()}\n`;
+                }
+            });
+            return `\n\n${itemsMd}\n\n`;
+        }
+
+
+        if (tagName === 'strong' || tagName === 'b') return `**${getChildMarkdown(node)}**`;
+        if (tagName === 'em' || tagName === 'i') return `*${getChildMarkdown(node)}*`;
+        if (tagName === 'del' || tagName === 's') return `~~${getChildMarkdown(node)}~~`;
+        if (tagName === 'a') return `[${getChildMarkdown(node)}](${getSafeDocLinkUrl(node.getAttribute('href'))})`;
+        if (tagName === 'p') return `\n\n${getChildMarkdown(node)}\n\n`;
+        if (tagName === 'blockquote') {
+            const content = getChildMarkdown(node).trim();
+            return '\n\n' + content.split('\n').map(l => `> ${l}`).join('\n') + '\n\n';
+        }
+        if (tagName === 'br') return '\n';
+
+
+        return getChildMarkdown(node);
+    }
+
+
+    function getChildMarkdown(node) {
+        let result = '';
+        node.childNodes.forEach(child => {
+            result += convertNodeToMarkdown(child);
+        });
+        return result;
+    }
+
+
+    function domToMarkdown(element, cleanNodeFn) {
+        if (!element) return '';
+        const cleaned = cleanNodeFn ? cleanNodeFn(element) : element.cloneNode(true);
+        cleanUniversalNoise(cleaned);
+
+
+        const md = convertNodeToMarkdown(cleaned);
+        cleaned.querySelectorAll('[data-processed-by-ai-copy]').forEach(el => delete el.dataset.processedByAiCopy);
+        cleaned.querySelectorAll('[data-ai-copy-fiber-code]').forEach(el => {
+            delete el.dataset.aiCopyFiberCode;
+            delete el.dataset.aiCopyFiberLang;
+        });
+        return sanitizeMarkdownArtifacts(md);
+    }
+
+
+    // ==========================================
+    // 5.1 Z.AI Live DOM 結構化 Markdown 轉譯器
+    // ==========================================
+    function parseZaiProseToMarkdown(node) {
+        if (!node) return '';
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+
+        const tag = node.tagName.toLowerCase();
+        const className = typeof node.className === 'string' ? node.className : '';
+
+
+        if (tag === 'button' || tag === 'svg' || className.includes('copy-code-button')) {
+            return '';
+        }
+
+
+        if (tag === 'table') {
+            const rows = Array.from(node.querySelectorAll('tr'));
+            if (rows.length === 0) return '';
+            let md = '\n\n';
+            const headers = [];
+            const headerCells = rows[0].querySelectorAll('th, td');
+            headerCells.forEach(cell => {
+                const cellText = cell.textContent.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|').trim();
+                headers.push(cellText || ' ');
+            });
+            md += '| ' + headers.join(' | ') + ' |\n';
+            md += '| ' + headers.map(() => '---').join(' | ') + ' |\n';
+            for (let i = 1; i < rows.length; i++) {
+                const cells = Array.from(rows[i].querySelectorAll('td, th'));
+                if (cells.length > 0) {
+                    const rowData = cells.map(c => {
+                        return c.textContent
+                            .replace(/[\r\n]+/g, '<br>')
+                            .replace(/\|/g, '\\|')
+                            .trim() || ' ';
+                    });
+                    md += '| ' + rowData.join(' | ') + ' |\n';
+                }
+            }
+            return md + '\n\n';
+        }
+
+
+        if (/^h[1-6]$/.test(tag)) {
+            const level = parseInt(tag[1], 10);
+            return `\n\n${'#'.repeat(level)} ${walkZaiChildren(node).trim()}\n\n`;
+        }
+
+
+        if (tag === 'pre') {
+            const codeEl = node.querySelector('code') || node;
+            let lang = '';
+            const match = (codeEl.className || node.className || '').match(/(?:language-|lang-)(\w+)/);
+            if (match) lang = match[1];
+            return `\n\n\`\`\`${lang}\n${codeEl.textContent.trim()}\n\`\`\`\n\n`;
+        }
+
+
+        if (tag === 'code' && !node.closest('pre')) {
+            return ` \`${node.textContent.trim()}\` `;
+        }
+
+
+        if (tag === 'p' || tag === 'div') {
+            const text = walkZaiChildren(node).trim();
+            return text ? `\n\n${text}\n\n` : '';
+        }
+
+
+        if (tag === 'blockquote') {
+            const text = walkZaiChildren(node).trim();
+            return '\n\n' + text.split('\n').map(l => `> ${l}`).join('\n') + '\n\n';
+        }
+
+
+        if (tag === 'ul' || tag === 'ol') {
+            const isOrdered = tag === 'ol';
+            let itemsMd = '';
+            let index = 1;
+            Array.from(node.children).forEach(child => {
+                if (child.tagName.toLowerCase() === 'li') {
+                    itemsMd += `${isOrdered ? `${index++}. ` : '* '}${walkZaiChildren(child).trim()}\n`;
+                }
+            });
+            return `\n\n${itemsMd}\n\n`;
+        }
+
+
+        if (tag === 'strong' || tag === 'b') return `**${walkZaiChildren(node)}**`;
+        if (tag === 'em' || tag === 'i') return `*${walkZaiChildren(node)}*`;
+        if (tag === 'del' || tag === 's') return `~~${walkZaiChildren(node)}~~`;
+        if (tag === 'a') return `[${walkZaiChildren(node)}](${getSafeDocLinkUrl(node.getAttribute('href'))})`;
+        if (tag === 'br') return '\n';
+
+
+        return walkZaiChildren(node);
+    }
+
+
+    function walkZaiChildren(node) {
+        let res = '';
+        node.childNodes.forEach(c => {
+            res += parseZaiProseToMarkdown(c);
+        });
+        return res;
+    }
+
+
+    // ==========================================
+    // 6. 平台適配器 (Adapters Pattern - 15 大站點陣容)
+    // ==========================================
+    const Adapters = {
+        ChatGPT: {
+            id: 'chatgpt',
+            name: 'ChatGPT',
+            isMatch: () => location.hostname.includes('chatgpt.com') || location.hostname.includes('openai.com'),
+            getAiNodes: () => {
+                const newAssistantNodes = Array.from(document.querySelectorAll('[data-markdown-text-style="assistant-message"]')).filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return node.innerText && node.innerText.trim().length > 0;
+                });
+
+
+                if (newAssistantNodes.length > 0) {
+                    return newAssistantNodes.map(node => {
+                        const contentCandidates = Array.from(node.querySelectorAll('[data-markdown-copy="contents"]')).filter(c => {
+                            return c.innerText && c.innerText.trim().length > 0;
+                        });
+                        if (contentCandidates.length > 0) {
+                            const deepest = contentCandidates.filter(c => !contentCandidates.some(other => other !== c && c.contains(other)));
+                            return deepest.length === 1 ? deepest[0] : (deepest.length > 1 ? node : contentCandidates[contentCandidates.length - 1]);
+                        }
+                        return node;
+                    });
+                }
+
+
+                const rawAssistantNodes = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+                return rawAssistantNodes.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return node.innerText && node.innerText.trim().length > 0;
+                }).map(node => {
+                    return node.querySelector('.markdown') || node;
+                });
+            },
+            getUserNodes: () => {
+                const userGroups = Array.from(document.querySelectorAll('div[class*="group/user-message"]')).filter(g => {
+                    return !g.closest(`#${UI_CONTAINER_ID}`) && !g.closest(`#${FLOATING_ORB_ID}`) && !g.closest(`#${MODAL_OVERLAY_ID}`);
+                });
+
+
+                if (userGroups.length > 0) {
+                    const bubbles = [];
+                    userGroups.forEach(group => {
+                        const candidates = Array.from(group.querySelectorAll('div[class*="bg-user-message"], div[class*="text-user-message"]')).filter(el => {
+                            return el.innerText && el.innerText.trim().length > 0;
+                        });
+                        const nonNested = candidates.filter(el => !candidates.some(other => other !== el && other.contains(el)));
+                        if (nonNested.length > 0) {
+                            nonNested.forEach(el => {
+                                if (!bubbles.includes(el)) bubbles.push(el);
+                            });
+                        } else if (group.innerText && group.innerText.trim().length > 0) {
+                            if (!bubbles.includes(group)) bubbles.push(group);
+                        }
+                    });
+                    if (bubbles.length > 0) return bubbles;
+                }
+
+
+                const rawUserNodes = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
+                return rawUserNodes.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return node.innerText && node.innerText.trim().length > 0;
+                });
+            },
+            getMarkdownAsync: async (node) => {
+                const targets = Array.from(node.querySelectorAll('pre.font-mono, pre, code')).filter(el => {
+                    if (el.tagName.toLowerCase() !== 'code') return true;
+                    return Boolean(el.closest('pre')) || isMultilineCodeElement(el);
+                });
+                if (targets.length === 0) {
+                    return domToMarkdown(node, Adapters.ChatGPT.cleanNode);
+                }
+
+
+                const idPrefix = `cgpt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_`;
+                const targetMap = new Map();
+                targets.forEach((el, idx) => {
+                    const fid = `${idPrefix}${idx}`;
+                    el.setAttribute('data-chatgpt-fiber-id', fid);
+                    targetMap.set(fid, el);
+                });
+
+
+                try {
+                    const codeMap = await extractChatGptFiberCodeViaBridge(idPrefix);
+                    if (codeMap && typeof codeMap === 'object') {
+                        Object.keys(codeMap).forEach(fid => {
+                            const targetEl = targetMap.get(fid);
+                            const entry = codeMap[fid];
+                            if (targetEl && entry && typeof entry.code === 'string' && entry.code.length > 0) {
+                                targetEl.dataset.aiCopyFiberCode = entry.code;
+                                if (typeof entry.lang === 'string' && entry.lang.trim()) {
+                                    targetEl.dataset.aiCopyFiberLang = entry.lang.trim();
+                                }
+                            }
+                        });
+                    }
+                    return domToMarkdown(node, Adapters.ChatGPT.cleanNode);
+                } catch (err) {
+                    console.warn('⚠️ [AI Copy] ChatGPT Fiber 橋接提取異常，降級至 DOM 轉譯:', err);
+                    return domToMarkdown(node, Adapters.ChatGPT.cleanNode);
+                } finally {
+                    targets.forEach(el => {
+                        el.removeAttribute('data-chatgpt-fiber-id');
+                        if (el.dataset) {
+                            delete el.dataset.aiCopyFiberCode;
+                            delete el.dataset.aiCopyFiberLang;
+                        }
+                    });
+                }
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                clone.querySelectorAll('.katex').forEach(katexEl => {
+                    const texAnno = katexEl.querySelector('annotation[encoding="application/x-tex"]');
+                    if (texAnno) {
+                        const isDisplay = katexEl.classList.contains('katex-display') || katexEl.parentElement?.classList.contains('katex-display');
+                        const tex = texAnno.textContent.trim();
+                        const textNode = document.createTextNode(isDisplay ? `\n$$\n${tex}\n$$\n` : ` $${tex}$ `);
+                        const target = (katexEl.parentElement && katexEl.parentElement.classList.contains('katex-display')) ? katexEl.parentElement : katexEl;
+                        target.parentNode.replaceChild(textNode, target);
+                    }
+                });
+
+
+                clone.querySelectorAll('[data-testid*="attachment"], [class*="attachment"]').forEach(attEl => {
+                    const title = attEl.innerText.trim();
+                    const textNode = document.createTextNode(`\n[📎 附加檔案: ${title || '文字附件'}]\n`);
+                    attEl.parentNode.replaceChild(textNode, attEl);
+                });
+
+
+                clone.querySelectorAll('[data-testid*="turn-action"], [class*="turn-action-controls"]').forEach(el => el.remove());
+                clone.querySelectorAll('button, [role="button"]').forEach(btn => {
+                    const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
+                    const testid = (btn.getAttribute('data-testid') || '').toLowerCase();
+                    const txt = (btn.textContent || '').trim();
+                    if (
+                        aria.includes('read aloud') || aria.includes('朗讀') || aria.includes('語音') || aria.includes('voice') ||
+                        testid.includes('voice') || testid.includes('read-aloud') || testid.includes('thinking') ||
+                        /^(?:thought for|已思考|思考過程|顯示思考|show thinking)/i.test(txt)
+                    ) {
+                        btn.remove();
+                    }
+                });
+
+
+                cleanUniversalNoise(clone);
+
+
+                function getPrevNonEmptyElementSibling(el) {
+                    let prev = el ? el.previousElementSibling : null;
+                    while (prev && !(prev.textContent || '').trim()) {
+                        prev = prev.previousElementSibling;
+                    }
+                    return prev;
+                }
+
+
+                function isSoleWrapperElement(parent, child) {
+                    if (!parent || parent === clone || !clone.contains(parent)) return false;
+                    return Array.from(parent.childNodes).every(cn => {
+                        if (cn === child) return true;
+                        if (cn.nodeType === Node.TEXT_NODE) return !(cn.textContent || '').trim();
+                        if (cn.nodeType === Node.ELEMENT_NODE) return !(cn.textContent || '').trim();
+                        return true;
+                    });
+                }
+
+
+                function parseExternalCodeHeader(candidateEl) {
+                    if (!candidateEl) return null;
+                    if (candidateEl.matches('p, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, pre')) return null;
+                    if (candidateEl.querySelector('p, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, pre')) return null;
+
+
+                    const withoutActions = (candidateEl.textContent || '')
+                        .replace(/(?:複製|复制|下载|下載|\bcopy\b|\bdownload\b|\brun\b|編輯)/gi, '')
+                        .replace(/[^\S\r\n]+/g, ' ')
+                        .trim();
+
+
+                    if (!withoutActions || /[\r\n]/.test(withoutActions)) return null;
+                    if (withoutActions.length < 1 || withoutActions.length > 24) return null;
+                    if (/[：:。．.!！?？；;，,]$/.test(withoutActions)) return null;
+
+
+                    return normalizeCodeLanguageTag(withoutActions);
+                }
+
+
+                const blockTargets = Array.from(clone.querySelectorAll('pre, code')).filter(el => {
+                    if (el.tagName.toLowerCase() === 'code') {
+                        if (el.closest('pre')) return false;
+                        return isMultilineCodeElement(el);
+                    }
+                    return true;
+                });
+
+
+                blockTargets.forEach(target => {
+                    let probe = target;
+                    for (let level = 0; level < 3; level++) {
+                        const prev = getPrevNonEmptyElementSibling(probe);
+                        if (prev) {
+                            const capturedLang = parseExternalCodeHeader(prev);
+                            if (capturedLang) {
+                                if (!target.getAttribute('data-language')) {
+                                    target.setAttribute('data-language', capturedLang);
+                                }
+                                prev.remove();
+                            }
+                            break;
+                        }
+                        if (!isSoleWrapperElement(probe.parentElement, probe)) {
+                            break;
+                        }
+                        probe = probe.parentElement;
+                    }
+                });
+
+
+                return clone;
+            }
+        },
+        Claude: {
+            id: 'claude',
+            name: 'Claude',
+            isMatch: () => location.hostname.includes('claude.ai'),
+            getAiNodes: () => {
+                const candidates = Array.from(document.querySelectorAll('.standard-markdown, [class*="font-claude-message"]'));
+                return candidates.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    const isUser = node.closest('[data-testid="user-message"], [class*="user-message"]');
+                    const text = node.innerText ? node.innerText.trim() : '';
+                    return !isUser && text.length > 0;
+                });
+            },
+            getUserNodes: () => {
+                const nodes = Array.from(document.querySelectorAll('[data-testid="user-message"], [class*="user-message"]'));
+                return nodes.filter(n => n.innerText && n.innerText.trim().length > 0);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                return clone;
+            }
+        },
+        DeepSeek: {
+            id: 'deepseek',
+            name: 'DeepSeek',
+            isMatch: () => location.hostname.includes('deepseek.com'),
+            getAiNodes: () => {
+                const candidates = Array.from(document.querySelectorAll('.ds-markdown, .ds-assistant-message-main-content'));
+                return candidates.filter(node => {
+                    const isGreeting = node.closest('.ds-greeting') || node.classList.contains('ds-greeting');
+                    const hasText = node.innerText && node.innerText.trim().length > 0;
+                    return !isGreeting && hasText;
+                });
+            },
+            getUserNodes: () => {
+                const nodes = Array.from(document.querySelectorAll('.ds-user-message, [class*="user-message"], [class*="user-content"]'));
+                return nodes.filter(n => n.innerText && n.innerText.trim().length > 0);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                clone.querySelectorAll('button, svg, .ds-icon').forEach(el => el.remove());
+                return clone;
+            }
+        },
+        Qwen: {
+            id: 'qwen',
+            name: '通義千問',
+            isMatch: () => location.hostname.includes('qwen.ai') || location.hostname.includes('aliyun.com'),
+            getAiNodes: () => {
+                const agentTurns = Array.from(document.querySelectorAll('.chat-response-message')).filter(turn => {
+                    if (turn.closest('.file-preview-panel') || turn.closest(`#${UI_CONTAINER_ID}`) || turn.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    if (turn.closest('.user-message-content, .chat-user-message-container, [class*="user-message"]')) return false;
+                    return true;
+                });
+
+
+                if (agentTurns.length > 0) {
+                    const flowNodes = agentTurns.map(turn => turn.querySelector('.chat-response-message-render-flow') || turn);
+                    return flowNodes.filter(node => {
+                        if (node.closest('.file-preview-panel') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`)) return false;
+                        const validContents = Array.from(node.querySelectorAll('.response-message-content')).filter(c => {
+                            if (c.closest('.response-agent-thinking, .response-agent-thinking-panel, .response-tool-call-row, .response-phase-tool-call, .response-present-file, .response-present-file-card, .think, .reasoning')) return false;
+                            return c.innerText && c.innerText.trim().length > 0;
+                        });
+                        if (validContents.length > 0) return true;
+                        return node.innerText && node.innerText.trim().length > 0;
+                    });
+                }
+
+
+                const rawNodes = Array.from(document.querySelectorAll('.response-message-content, [class*="response-message-content"], .markdown-body'));
+                return rawNodes.filter(node => {
+                    if (node.closest('.file-preview-panel') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    const isUserChild = node.closest('.user-message-content, .chat-user-message-container, [class*="user-message"]');
+                    const isWelcome = node.closest('.welcome-card, [class*="welcome"]');
+                    const isActionBar = node.closest('[class*="action"], [class*="toolbar"], [class*="footer"]');
+                    const hasText = node.innerText && node.innerText.trim().length > 0;
+                    return !isUserChild && !isWelcome && !isActionBar && hasText;
+                });
+            },
+            getUserNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('.chat-user-message-container, .user-message-content, [class*="user-message-content"]'));
+                return rawNodes.filter(node => {
+                    if (node.closest('.file-preview-panel') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    return node.innerText && node.innerText.trim().length > 0;
+                });
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                const unwantedSelectors = [
+                    '.think', '.reasoning', '[class*="think"]', '[class*="reasoning"]',
+                    '.response-agent-thinking', '.response-agent-thinking-panel',
+                    '.response-tool-call-row', '.response-phase-tool-call',
+                    '.response-present-file', '.response-present-file-card'
+                ];
+                unwantedSelectors.forEach(sel => {
+                    clone.querySelectorAll(sel).forEach(el => el.remove());
+                });
+                return clone;
+            }
+        },
+        Kimi: {
+            id: 'kimi',
+            name: 'Kimi',
+            isMatch: () => location.hostname.includes('kimi.ai') || location.hostname.includes('moonshot.cn') || location.hostname.includes('kimi.com'),
+            getAiNodes: () => {
+                const rawSegments = Array.from(document.querySelectorAll('.segment-assistant'));
+                const validNodes = [];
+                rawSegments.forEach(s => {
+                    const isRecommend = s.closest('.chat-recommend-prompt') || s.querySelector('.chat-recommend-prompt');
+                    if (isRecommend) return;
+
+
+                    const content = s.querySelector('.segment-content') || s;
+                    const text = content.innerText ? content.innerText.trim() : '';
+                    if (text.length > 0) {
+                        validNodes.push(content);
+                    }
+                });
+                return validNodes;
+            },
+            getUserNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('.segment-user'));
+                return rawNodes.map(s => s.querySelector('.segment-content') || s).filter(n => n.innerText && n.innerText.trim().length > 0);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                const unwantedSelectors = [
+                    '.toolcall-container', '.thinking-container', '.block-container',
+                    '.segment-assistant-actions-content', '.table-action-btn',
+                    '[class*="table-tool"]', '[class*="table-header"]'
+                ];
+                unwantedSelectors.forEach(sel => {
+                    clone.querySelectorAll(sel).forEach(el => el.remove());
+                });
+                return clone;
+            }
+        },
+        Zhipu: {
+            id: 'zhipu',
+            name: '智譜',
+            isMatch: () => location.hostname.includes('chatglm.cn') || location.hostname.includes('bigmodel.cn'),
+            getAiNodes: () => {
+                const items = Array.from(document.querySelectorAll('.chat-content .chat-item, .chat-item, [class*="chat-item"]'));
+                const aiItems = items.filter(it => {
+                    if (it.closest(`#${UI_CONTAINER_ID}`) || it.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    const isUser = it.classList.contains('user') || it.querySelector('.user-msg, [class*="user-icon"]');
+                    return !isUser;
+                });
+
+
+                const nodes = [];
+                aiItems.forEach(it => {
+                    const content = it.querySelector('.content-wrap, .markdown-body, [class*="content"]') || it;
+                    if (content.innerText && content.innerText.trim().length > 0) {
+                        nodes.push(content);
+                    }
+                });
+                return nodes;
+            },
+            getUserNodes: () => {
+                const items = Array.from(document.querySelectorAll('.chat-content .chat-item, .chat-item, [class*="chat-item"]'));
+                const userItems = items.filter(it => {
+                    return it.classList.contains('user') || it.querySelector('.user-msg, [class*="user-icon"]');
+                });
+                return userItems.filter(n => n.innerText && n.innerText.trim().length > 0);
+            },
+            getMarkdownAsync: async (node) => {
+                try {
+                    const copyBtns = Array.from(document.querySelectorAll('.chat-content .chat-item:last-child .answer-info-right span[name*="复制"], .answer-info-right .icon-copy, .chat-item:last-child [class*="copy"]'));
+                    if (copyBtns.length > 0) {
+                        const targetBtn = copyBtns[copyBtns.length - 1];
+                        targetBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                        await new Promise(r => setTimeout(r, 150));
+                        if (navigator.clipboard && navigator.clipboard.readText) {
+                            const clipText = await navigator.clipboard.readText();
+                            if (clipText && clipText.trim().length > 0) {
+                                return sanitizeMarkdownArtifacts(clipText);
+                            }
+                        }
+                    }
+                } catch (err) {
+                    console.warn('⚠️ [AI Copy] 智譜原生代理複製異常，降級至 DOM 轉譯:', err);
+                }
+                return domToMarkdown(node, Adapters.Zhipu.cleanNode);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                const unwanted = [
+                    '.thinking-box', '.think-container', '.tool-call-wrap',
+                    '.answer-info-right', '.code-lang-label', '.copy-btn'
+                ];
+                unwanted.forEach(sel => clone.querySelectorAll(sel).forEach(el => el.remove()));
+                return clone;
+            }
+        },
+        AiStudio: {
+            id: 'aistudio',
+            name: 'Gemini',
+            isMatch: () => location.hostname.includes('aistudio.google.com'),
+            getAiNodes: () => {
+                const candidates = Array.from(document.querySelectorAll('ms-chat-turn, [data-turn-role="Model"], ms-prompt-renderer ms-chat-turn'));
+                const modelNodes = [];
+
+
+                candidates.forEach(el => {
+                    if (el.closest(`#${UI_CONTAINER_ID}`) || el.closest(`#${FLOATING_ORB_ID}`) || el.id === UI_CONTAINER_ID) return;
+
+
+                    const parentTurn = el.closest('ms-chat-turn') || el.closest('[data-turn-role="Model"]') || el;
+                    const role = parentTurn.getAttribute('data-turn-role') || parentTurn.getAttribute('data-role');
+                    if (role && role.toLowerCase() === 'user') return;
+
+
+                    if (!modelNodes.includes(parentTurn) && parentTurn.innerText && parentTurn.innerText.trim().length > 0) {
+                        modelNodes.push(parentTurn);
+                    }
+                });
+
+
+                return modelNodes;
+            },
+            getUserNodes: () => [],
+            getMarkdownAsync: async (node) => {
+                const settings = globalConfig.aiStudioSettings || DEFAULT_CONFIG.aiStudioSettings;
+                const engine = settings.primaryEngine || 'native_menu';
+
+
+                if (engine === 'native_menu') {
+                    const menuMd = await tryAiStudioNativeMenuCopy();
+                    if (menuMd && menuMd.trim().length > 0) return sanitizeMarkdownArtifacts(menuMd);
+                    console.warn('⚠️ [AI Copy] 原生選單代理失敗，降級至模擬編輯...');
+                }
+
+
+                if (engine === 'pencil_edit' || engine === 'native_menu') {
+                    const editMd = await getAiStudioLastTurnMarkdown();
+                    if (editMd && editMd.trim().length > 0) return sanitizeMarkdownArtifacts(editMd);
+                    console.warn('⚠️ [AI Copy] 模擬編輯提取失敗，降級至 DOM 轉譯...');
+                }
+
+
+                return domToMarkdown(node, Adapters.AiStudio.cleanNode);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                const unwantedSelectors = [
+                    'ms-turn-actions', '.turn-actions', '.run-button', 'ms-chat-turn-options',
+                    '[data-turn-role="User"]', '.user-turn-header', '.thumb-container'
+                ];
+                unwantedSelectors.forEach(sel => {
+                    clone.querySelectorAll(sel).forEach(el => el.remove());
+                });
+                return clone;
+            }
+        },
+        Mistral: {
+            id: 'mistral',
+            name: 'Mistral',
+            isMatch: () => location.hostname.includes('console.mistral.ai'),
+            getAiNodes: () => {
+                const proseCandidates = Array.from(document.querySelectorAll('[role="article"] .prose, div.prose.max-w-none, .prose'));
+                const validNodes = proseCandidates.filter(el => {
+                    if (el.closest(`#${UI_CONTAINER_ID}`) || el.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    const text = el.innerText ? el.innerText.trim() : '';
+                    return text.length > 0;
+                });
+                return validNodes;
+            },
+            getUserNodes: () => [],
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                clone.querySelectorAll('button[aria-label*="Copy code"], button[aria-label="Copy code to clipboard"]').forEach(b => b.remove());
+                clone.querySelectorAll('div, span, p').forEach(el => {
+                    if (el.children.length === 0 && (el.innerText || '').trim() === 'Assistant') {
+                        el.remove();
+                    }
+                });
+                return clone;
+            }
+        },
+        Perplexity: {
+            id: 'perplexity',
+            name: 'Perplexity',
+            isMatch: () => location.hostname.includes('perplexity.ai'),
+            getAiNodes: () => {
+                const candidates = Array.from(document.querySelectorAll('div.prose[data-renderer="lm"], .prose.dark\\:prose-invert, [data-testid*="answer"], div.prose'));
+                return candidates.filter(el => {
+                    if (el.closest(`#${UI_CONTAINER_ID}`) || el.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    const isUser = el.closest('[class*="user-bubble"], [class*="query"], .group\\/user-bubble');
+                    const text = el.innerText ? el.innerText.trim() : '';
+                    return !isUser && text.length > 0;
+                });
+            },
+            getUserNodes: () => {
+                const nodes = Array.from(document.querySelectorAll('[class*="user-bubble"], div.group\\/user-bubble, div[class*="query"]'));
+                return nodes.filter(n => n.innerText && n.innerText.trim().length > 0);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                clone.querySelectorAll('[data-testid*="citation"], .citation, [class*="citation"]').forEach(el => el.remove());
+                return clone;
+            }
+        },
+        Zai: {
+            id: 'zai',
+            name: 'Z.AI',
+            isMatch: () => location.hostname.includes('chat.z.ai'),
+            getAiNodes: () => {
+                const candidates = Array.from(document.querySelectorAll('.chat-assistant .markdown-prose, #response-content-container, div.chat-assistant, .chat-assistant'));
+                return candidates.filter(el => {
+                    if (el.closest(`#${UI_CONTAINER_ID}`) || el.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    const isUser = el.closest('.chat-user, .user-message') || el.classList.contains('chat-user');
+                    const text = el.innerText ? el.innerText.trim() : '';
+                    return !isUser && text.length > 0;
+                });
+            },
+            getUserNodes: () => {
+                const nodes = Array.from(document.querySelectorAll('div.user-message .chat-user.markdown-prose, div.user-message, .chat-user'));
+                return nodes.filter(n => n.innerText && n.innerText.trim().length > 0);
+            },
+            getMarkdownAsync: async (node) => {
+                try {
+                    const allButtons = Array.from(node.querySelectorAll('button'));
+                    const validButtons = allButtons.filter(b => {
+                        if (b.closest('pre')) return false;
+                        const cName = b.className || '';
+                        if (typeof cName === 'string' && (cName.includes('copy-code') || cName.includes('absolute'))) return false;
+
+
+                        const pathEl = b.querySelector('svg path');
+                        if (!pathEl) return false;
+                        const d = pathEl.getAttribute('d') || '';
+                        return d.startsWith('M12.668');
+                    });
+
+
+                    if (validButtons.length > 0) {
+                        const targetBtn = validButtons[validButtons.length - 1];
+                        targetBtn.click();
+                        await new Promise(r => setTimeout(r, 200));
+
+
+                        if (navigator.clipboard && navigator.clipboard.readText) {
+                            const clipText = await navigator.clipboard.readText();
+                            if (clipText && clipText.trim().length > 0) {
+                                return sanitizeMarkdownArtifacts(clipText);
+                            }
+                        }
+                    }
+                } catch (err) {
+                    console.warn('⚠️ [AI Copy] Z.AI 原生代理複製失敗，降級至 DOM 轉譯:', err);
+                }
+                return domToMarkdown(node, Adapters.Zai.cleanNode);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                clone.querySelectorAll('.copy-code-button, button.invisible, button.group-hover\\:visible').forEach(el => el.remove());
+                return clone;
+            }
+        },
+        MiniMax: {
+            id: 'minimax',
+            name: 'MiniMax',
+            isMatch: () => location.hostname.includes('agent.minimax.io') || location.hostname.includes('minimax.io'),
+            getAiNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('[data-role="assistant"] .mavis-chat-markdown-flow, [data-testid="message-item"][data-role="assistant"] .mavis-chat-markdown-flow, .mavis-chat-markdown-flow'));
+                return rawNodes.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`)) return false;
+                    return node.innerText && node.innerText.trim().length > 0;
+                });
+            },
+            getUserNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('.message-container-user-text, [data-role="user"] .message-container-user-text'));
+                return rawNodes.filter(node => node.innerText && node.innerText.trim().length > 0);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                clone.querySelectorAll('button, svg, .ant-dropdown, [class*="action-bar"]').forEach(el => el.remove());
+                return clone;
+            }
+        },
+        Dola: {
+            id: 'dola',
+            name: 'Dola',
+            isMatch: () => location.hostname.includes('dola.com'),
+            getAiNodes: () => {
+                // 嚴禁改選內層 [data-testid="message_text_content"]，確保 1 輪 = 1 完整節點
+                const rawNodes = Array.from(document.querySelectorAll('[data-testid="receive_message"]'));
+                return rawNodes.filter(node => {
+                    if (node.closest('aside') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    if (node.closest('[data-testid="send_message"]')) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+            },
+            getUserNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('[data-testid="send_message"]'));
+                return rawNodes.filter(node => {
+                    if (node.closest('aside') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                const unwantedSelectors = [
+                    '[data-testid="message_action_bar"]',
+                    '[data-testid="message_expand_all_button"]',
+                    '[class*="thinking-box-root"]',
+                    '.message-node-cot-summary',
+                    '[data-plugin-identifier]',
+                    '[class*="card-"][class*="clickable-"]',
+                    'button',
+                    '[role="button"]'
+                ];
+                unwantedSelectors.forEach(sel => {
+                    clone.querySelectorAll(sel).forEach(el => el.remove());
+                });
+                return clone;
+            }
+        },
+        Mimo: {
+            id: 'mimo',
+            name: 'MiMo',
+            isMatch: () => location.hostname.includes('mimo.mi.com') || location.hostname.includes('aistudio.xiaomimimo.com'),
+            getAiNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('.flex.w-full.flex-row .markdown-blocks'));
+                return rawNodes.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    if (node.closest('.flex.w-full.flex-row-reverse, [class*="bg-mimo-bg-message"]')) return false;
+                    // 嚴禁對 .markdown-blocks 本體使用 getClientRects() 或 offsetParent (實測 rect:0)
+                    const prose = node.querySelector('.markdown-prose');
+                    return Boolean((node.innerText && node.innerText.trim().length > 0) || (prose && prose.innerText && prose.innerText.trim().length > 0));
+                });
+            },
+            getUserNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('.flex.w-full.flex-row-reverse [class*="bg-mimo-bg-message"]'));
+                return rawNodes.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return node.innerText && node.innerText.trim().length > 0;
+                });
+            },
+            getMarkdownAsync: async (node) => {
+                try {
+                    const turnContainer = node.closest('.flex.min-w-0.flex-1.flex-col') || node.closest('.group');
+                    const copyBtn = turnContainer ? turnContainer.querySelector('button[data-track-id="msg_copy_btn"]') : null;
+                    if (!copyBtn) {
+                        return domToMarkdown(node, Adapters.Mimo.cleanNode);
+                    }
+
+
+                    if (!navigator.clipboard || !navigator.clipboard.readText) {
+                        return domToMarkdown(node, Adapters.Mimo.cleanNode);
+                    }
+
+
+                    let beforeClip = null;
+                    try {
+                        beforeClip = await navigator.clipboard.readText();
+                    } catch (_) {
+                        return domToMarkdown(node, Adapters.Mimo.cleanNode);
+                    }
+
+
+                    copyBtn.click();
+
+
+                    const startTime = Date.now();
+                    while (Date.now() - startTime < 1200) {
+                        await new Promise(r => setTimeout(r, 80));
+                        try {
+                            const afterClip = await navigator.clipboard.readText();
+                            if (typeof afterClip === 'string' && afterClip.trim().length > 0 && afterClip !== beforeClip) {
+                                return sanitizeMarkdownArtifacts(afterClip);
+                            }
+                        } catch (_) {
+                            break;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('⚠️ [AI Copy] MiMo 官方複製鈕差量提取異常，降級至 DOM 轉譯:', err);
+                }
+                return domToMarkdown(node, Adapters.Mimo.cleanNode);
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                clone.querySelectorAll('button, [role="button"], [data-track-id="chat_react_status_toggle"]').forEach(el => el.remove());
+                return clone;
+            }
+        },
+        Grok: {
+            id: 'grok',
+            name: 'Grok',
+            isMatch: () => location.hostname.includes('grok.com'),
+            getAiNodes: () => {
+                const turns = Array.from(document.querySelectorAll('[data-testid="assistant-message"]')).filter(node => {
+                    if (node.closest('aside#right-pane') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+                if (turns.length > 0) {
+                    return turns.map(turn => {
+                        const md = turn.querySelector('[data-response-markdown="true"]');
+                        return (md && md.innerText && md.innerText.trim().length > 0) ? md : turn;
+                    });
+                }
+                return Array.from(document.querySelectorAll('[data-response-markdown="true"]')).filter(node => {
+                    if (node.closest('aside#right-pane') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+            },
+            getUserNodes: () => {
+                const primary = Array.from(document.querySelectorAll('[data-testid="user-message"][data-message-bubble]')).filter(node => {
+                    if (node.closest('aside#right-pane') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+                if (primary.length > 0) return primary;
+                return Array.from(document.querySelectorAll('[data-testid="user-message"]')).filter(node => {
+                    if (node.closest('aside#right-pane') || node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+            },
+            getMarkdownAsync: async (node) => {
+                const targets = Array.from(node.querySelectorAll('pre'));
+                if (targets.length === 0) {
+                    return domToMarkdown(node, Adapters.Grok.cleanNode);
+                }
+
+
+                const idPrefix = `grok_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_`;
+                const targetMap = new Map();
+                targets.forEach((el, idx) => {
+                    const fid = `${idPrefix}${idx}`;
+                    el.setAttribute('data-grok-fiber-id', fid);
+                    targetMap.set(fid, el);
+                });
+
+
+                try {
+                    const codeMap = await extractGrokCodeFiberViaBridge(idPrefix);
+                    if (codeMap && typeof codeMap === 'object') {
+                        Object.keys(codeMap).forEach(fid => {
+                            const targetEl = targetMap.get(fid);
+                            const entry = codeMap[fid];
+                            if (targetEl && entry && typeof entry.code === 'string' && entry.code.length > 0) {
+                                targetEl.dataset.aiCopyFiberCode = entry.code;
+                                if (typeof entry.lang === 'string' && entry.lang.trim()) {
+                                    targetEl.dataset.aiCopyFiberLang = normalizeCodeLanguageTag(entry.lang.trim()) || entry.lang.trim();
+                                }
+                            }
+                        });
+                    }
+                    return domToMarkdown(node, Adapters.Grok.cleanNode);
+                } catch (err) {
+                    console.warn('⚠️ [AI Copy] Grok pre Fiber 橋接提取異常，降級至 DOM 轉譯:', err);
+                    return domToMarkdown(node, Adapters.Grok.cleanNode);
+                } finally {
+                    targets.forEach(el => {
+                        el.removeAttribute('data-grok-fiber-id');
+                        if (el.dataset) {
+                            delete el.dataset.aiCopyFiberCode;
+                            delete el.dataset.aiCopyFiberLang;
+                        }
+                    });
+                }
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                cleanUniversalNoise(clone);
+                const unwantedSelectors = [
+                    '[data-testid="conversation-thought-toggle"]',
+                    '[data-testid*="thought"]',
+                    '[data-markdown-card-group]',
+                    '[data-attachment]',
+                    'button',
+                    '[role="button"]'
+                ];
+                unwantedSelectors.forEach(sel => {
+                    clone.querySelectorAll(sel).forEach(el => el.remove());
+                });
+
+
+                const preTargets = Array.from(clone.querySelectorAll('div[data-markdown-code][data-code-card] pre, pre'));
+                const seenPres = new Set();
+                preTargets.forEach(pre => {
+                    if (seenPres.has(pre)) return;
+                    seenPres.add(pre);
+                    const prev = pre.previousElementSibling;
+                    if (!prev) return;
+                    if (prev.matches('p, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, pre')) return;
+                    if (prev.querySelector('p, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, pre')) return;
+
+
+                    const prevClone = prev.cloneNode(true);
+                    prevClone.querySelectorAll('button, svg').forEach(el => el.remove());
+                    const rawHeader = (prevClone.textContent || '').replace(/[^\S\r\n]+/g, ' ').trim();
+                    if (!rawHeader || /[\r\n]/.test(rawHeader)) return;
+                    if (rawHeader.length < 1 || rawHeader.length > 24) return;
+                    if (/[：:。．.!！?？；;，,]$/.test(rawHeader)) return;
+
+
+                    const lang = normalizeCodeLanguageTag(rawHeader);
+                    if (lang) {
+                        if (!pre.getAttribute('data-language')) {
+                            pre.setAttribute('data-language', lang);
+                        }
+                        prev.remove();
+                    }
+                });
+
+
+                return clone;
+            }
+        },
+        Muse: {
+            id: 'muse',
+            name: 'Muse',
+            isMatch: () => location.hostname.includes('muse.ai'),
+            getAiNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('div[data-message-item="true"][data-message-role="assistant"]'));
+                return rawNodes.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+            },
+            getUserNodes: () => {
+                const rawNodes = Array.from(document.querySelectorAll('div[data-message-item="true"][data-message-role="user"]'));
+                return rawNodes.filter(node => {
+                    if (node.closest(`#${UI_CONTAINER_ID}`) || node.closest(`#${FLOATING_ORB_ID}`) || node.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+                    return Boolean(node.innerText && node.innerText.trim().length > 0);
+                });
+            },
+            getMarkdownAsync: async (node) => {
+                const bodyRoot = node.querySelector('[data-hatch-assistant-message-body="true"]') || node;
+                const proseNodes = Array.from(bodyRoot.querySelectorAll('div.prose')).filter(p => {
+                    return !p.closest('span[data-testid^="hatch-chat-file-card-"]');
+                });
+
+
+                if (proseNodes.length > 0) {
+                    const idPrefix = `muse_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_`;
+                    proseNodes.forEach((el, idx) => {
+                        el.setAttribute('data-muse-fiber-id', `${idPrefix}${idx}`);
+                    });
+
+
+                    try {
+                        const rawContents = await extractMuseFiberViaBridge(idPrefix);
+                        if (Array.isArray(rawContents) && rawContents.length > 0) {
+                            const uniqueSet = new Set();
+                            rawContents.forEach(c => {
+                                if (typeof c === 'string' && c.trim().length > 0) {
+                                    uniqueSet.add(c);
+                                }
+                            });
+                            if (uniqueSet.size > 0) {
+                                const joined = Array.from(uniqueSet).join('\n\n');
+                                return sanitizeMarkdownArtifacts(joined);
+                            }
+                        }
+                    } catch (err) {
+                        console.warn('⚠️ [AI Copy] Muse Fiber 橋接提取異常，降級至 DOM 轉譯:', err);
+                    } finally {
+                        proseNodes.forEach(el => el.removeAttribute('data-muse-fiber-id'));
+                    }
+                }
+
+
+                const domMd = domToMarkdown(bodyRoot, Adapters.Muse.cleanNode);
+                if (domMd && domMd.trim().length > 0) return domMd;
+
+
+                const cleanedFallback = Adapters.Muse.cleanNode(bodyRoot);
+                return sanitizeMarkdownArtifacts((cleanedFallback.innerText || '').trim());
+            },
+            cleanNode: (node) => {
+                const clone = node.cloneNode(true);
+                const bodyRoot = clone.querySelector('[data-hatch-assistant-message-body="true"]');
+                const target = bodyRoot || clone;
+                target.querySelectorAll('span[data-testid^="hatch-chat-file-card-"]').forEach(el => el.remove());
+                target.querySelectorAll('button, [role="button"], svg').forEach(el => el.remove());
+                cleanUniversalNoise(target);
+                return target;
+            }
+        }
+    };
+
+
+    function getCurrentAdapter() {
+        if (Adapters.ChatGPT.isMatch()) return Adapters.ChatGPT;
+        if (Adapters.Claude.isMatch()) return Adapters.Claude;
+        if (Adapters.DeepSeek.isMatch()) return Adapters.DeepSeek;
+        if (Adapters.Qwen.isMatch()) return Adapters.Qwen;
+        if (Adapters.Kimi.isMatch()) return Adapters.Kimi;
+        if (Adapters.Zhipu.isMatch()) return Adapters.Zhipu;
+        if (Adapters.AiStudio.isMatch()) return Adapters.AiStudio;
+        if (Adapters.Mistral.isMatch()) return Adapters.Mistral;
+        if (Adapters.Perplexity.isMatch()) return Adapters.Perplexity;
+        if (Adapters.Zai.isMatch()) return Adapters.Zai;
+        if (Adapters.MiniMax.isMatch()) return Adapters.MiniMax;
+        if (Adapters.Dola.isMatch()) return Adapters.Dola;
+        if (Adapters.Mimo.isMatch()) return Adapters.Mimo;
+        if (Adapters.Grok.isMatch()) return Adapters.Grok;
+        if (Adapters.Muse.isMatch()) return Adapters.Muse;
+        return null;
+    }
+
+
+    // ==========================================
+    // 7. 切片雙引擎、Claude、Qwen、Z.AI、MiniMax、Dola、Grok 與 Muse 預覽提取管線
+    // ==========================================
+    function isClaudeArtifactActive() {
+        const candidates = Array.from(document.querySelectorAll('[data-testid*="artifact"], [class*="artifact"], .font-mono, [role="region"], [aria-label*="Artifact"], [role="tablist"], [class*="artifact"] button'));
+        for (const el of candidates) {
+            const rect = el.getBoundingClientRect();
+            if (rect.left > window.innerWidth * 0.4) {
+                const isTabProbe = el.getAttribute('role') === 'tablist' || el.tagName.toLowerCase() === 'button';
+                if (isTabProbe) {
+                    if (rect.width > 40 && rect.height > 16) return true;
+                } else if (rect.width > 200 && rect.height > 100) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+
+    function isZaiPreviewActive() {
+        const proseViewers = Array.from(document.querySelectorAll('.markdown-prose, [class*="markdown-prose"]'));
+        for (const p of proseViewers) {
+            const rect = p.getBoundingClientRect();
+            if (rect.left > window.innerWidth * 0.35 && rect.width > 200) {
+                const txt = (p.innerText || p.textContent || '').trim();
+                if (txt.length > 50) return true;
+            }
+        }
+
+
+        const docxViewer = document.querySelector('.DocxViewer, div.docx-wrapper, section.docx');
+        if (docxViewer) {
+            const rect = docxViewer.getBoundingClientRect();
+            if (rect.width > 100 && rect.height > 100) return true;
+        }
+
+
+        const cmViewers = Array.from(document.querySelectorAll('.cm-editor, .cm-content'));
+        for (const cm of cmViewers) {
+            const rect = cm.getBoundingClientRect();
+            if (rect.width > 200 && rect.height > 200 && rect.right > window.innerWidth * 0.5) {
                 return true;
             }
         }
-        return el.offsetParent !== null;
-    };
-
-
-    // 產生隨機 ID，用於排序與綁定
-    function generateId() {
-        return Date.now().toString(36) + Math.random().toString(36).substring(2, 7);
+        return false;
     }
 
 
-    try {
-        // --- 預設組態架構 ---
-        const DEFAULT_CONFIG = {
-            position: 'footer', // 全域備用模式
-            fontSize: 17,       // 預設字型大小調優為 17px (全域備用)
-            siteModalFontSize: 20, // 大 UI 預設 20px
-            sheetUrl: 'https://docs.google.com/spreadsheets/d/1GTZ0ZpDy9D39MHE-SikJhakCxYOlPUgEljrVJMzYe8c/edit?gid=0#gid=0',
-            jsonSyncUrl: 'https://docs.google.com/document/d/13CIJYoLyYcBjjERUvOPVODFEd9XfUjXVcbcv3_EOA8A/edit?usp=drive_link',
-            activeTrack: 'local', // 向下相容安全墊
-            defaultTrack: 'local', // 開頁 / F5 預設起始軌道 ('local' | 'cloud')
-            categoryDefaultTracks: {}, // 逐分類預設軌道字典 { [category]: 'local' | 'cloud' }
-            showPrefix: true,     // 顯示選項前綴
-
-
-            // 控制項設定
-            showCategoryCount: false,     // 顯示分類膠囊數量統計
-            miniBtnFontSize: 11,          // 小 UI 控制項/膠囊字型大小 (px，範圍 9 ~ 24，預設 11)
-            siteMiniBtnFontSizes: {},     // 分站獨立小 UI 按鈕字型字典
-            enableSelectLoop: true,       // 啟用選單滑鼠滾輪循環選取
-
-
-            // 分類膠囊排列佈局模式 ('wrap': 多排流動折行 [預設推薦], 'scroll': 單排水平滑動)
-            categoryLayoutMode: 'wrap',
-
-
-            // 分類專屬高對比自訂色彩字典 { [category]: "#hex" }
-            categoryColors: {},
-
-
-            // 分站獨立自訂拉伸寬度記憶字典 (px，範圍 240 ~ 450)
-            siteCardWidths: {},
-
-
-            // 雙旗艦站點偏好預設左側導覽列 (已移除死鍵 'perplexity.ai')
-            sitePositions: {
-                'aistudio.google.com': 'sidebar',
-                'www.perplexity.ai': 'sidebar'
-            },
-
-
-            // 收納與懸浮偏好
-            collapseMode: 'orb',         // 發光小光球 (Orb)
-            dockSide: 'left',            // 螢幕左壁
-            globalCollapseSync: false,   // 全域跨站連動收納態
-            autoCollapseOnInsert: false, // 點擊插入按鈕後自動收納
-            globalIsCollapsed: false,    // 全域收納狀態
-
-
-            // 分站獨立座標與收納狀態
-            siteFloatingPositions: {},
-            siteCollapsed: {},
-
-
-            templates: [
-                { id: "init-1", title: "已知無狀態(自動搜尋)", content: "**`[已知無狀態/上下文限制/請搜尋後回復]`**\n", category: "系統提示" },
-                { id: "init-2", title: "繁體中文回答", content: "請一律使用台灣繁體中文（Traditional Chinese）回答，並使用台灣常用語彙。\n", category: "語言設定" }
-            ],
-            cloudTemplates: [
-                {
-                    title: "雲端同步與本機管理 UI 框架",
-                    url: "https://drive.google.com/file/d/1_d-mYRx55ulAb9uPdAomIks9QPNSwLfk/view?usp=drive_link",
-                    mode: "text",
-                    category: "開發指令"
-                },
-                {
-                    title: "側邊滑動抽屜 UI",
-                    url: "https://drive.google.com/file/d/1Ngx2hVx4i6agXcr43sVvF8n5p5Ay6WKl/view?usp=drive_link",
-                    mode: "text",
-                    category: "前端範例"
-                },
-                {
-                    title: "浮動按鈕UI指令",
-                    url: "https://drive.google.com/file/d/1luuEy53fEI9EcjvppAzord9MWCk-RR-d/view?usp=drive_link",
-                    mode: "url_context",
-                    category: "系統提示"
-                }
-            ],
-            customLinks: [
-                { name: "共享版雲端交接檔", url: "" },
-                { name: "個人備份配置 Doc", url: "" },
-                { name: "專案參考文件", url: "" }
-            ],
-            siteOrders: {},
-            siteFontSizes: {},
-            siteModalFontSizes: {},
-            siteInnerFontSizes: {}
-        };
-
-
-        // 預設組態初始化與救援選單優先註冊 (早於 GM_getValue 與 sanitizeConfig)
-        let config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-
-
-        if (typeof GM_registerMenuCommand !== 'undefined') {
-            GM_registerMenuCommand("⚙️ 雙軌範本管理面板", () => openManager());
-            GM_registerMenuCommand("⚙️ 📍 僅重置插字工具位置與寬度", () => resetUiPosition());
+    function isQwenPreviewActive() {
+        const candidates = Array.from(document.querySelectorAll('.file-preview-panel .qwen-markdown, .file-preview-panel .document-preview-article, .file-preview-panel .cm-editor'));
+        for (const el of candidates) {
+            const rect = el.getBoundingClientRect();
+            const txt = (el.innerText || el.textContent || '').trim();
+            if (rect.width > 150 && rect.height > 100 && txt.length > 20) {
+                return true;
+            }
         }
+        return false;
+    }
 
 
-        // 向後相容與安全補全 (深拷貝隔離防指針污染 + 損壞陣列元素過濾)
-        function sanitizeConfig(loaded) {
-            if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) {
-                return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-            }
-
-
-            if (!['footer', 'sidebar', 'floating'].includes(loaded.position)) loaded.position = 'footer';
-            if (typeof loaded.fontSize !== 'number' || loaded.fontSize <= 0) loaded.fontSize = 17;
-            if (typeof loaded.siteModalFontSize !== 'number' || loaded.siteModalFontSize <= 0) loaded.siteModalFontSize = 20;
-            if (typeof loaded.sheetUrl !== 'string') loaded.sheetUrl = DEFAULT_CONFIG.sheetUrl;
-            if (typeof loaded.jsonSyncUrl !== 'string') loaded.jsonSyncUrl = DEFAULT_CONFIG.jsonSyncUrl;
-            if (!['local', 'cloud'].includes(loaded.activeTrack)) loaded.activeTrack = 'local';
-            if (!['local', 'cloud'].includes(loaded.defaultTrack)) loaded.defaultTrack = 'local';
-
-
-            if (!loaded.categoryDefaultTracks || typeof loaded.categoryDefaultTracks !== 'object' || Array.isArray(loaded.categoryDefaultTracks)) {
-                loaded.categoryDefaultTracks = {};
-            } else {
-                const cleanedTracks = {};
-                Object.keys(loaded.categoryDefaultTracks).forEach(k => {
-                    const v = loaded.categoryDefaultTracks[k];
-                    if (v === 'local' || v === 'cloud') {
-                        cleanedTracks[k] = v;
-                    }
-                });
-                loaded.categoryDefaultTracks = cleanedTracks;
-            }
-
-
-            if (typeof loaded.showPrefix !== 'boolean') loaded.showPrefix = true;
-
-
-            if (typeof loaded.showCategoryCount !== 'boolean') loaded.showCategoryCount = false;
-            if (typeof loaded.miniBtnFontSize !== 'number' || loaded.miniBtnFontSize < 9 || loaded.miniBtnFontSize > 24) {
-                loaded.miniBtnFontSize = 11;
-            }
-            if (!loaded.siteMiniBtnFontSizes || typeof loaded.siteMiniBtnFontSizes !== 'object' || Array.isArray(loaded.siteMiniBtnFontSizes)) {
-                loaded.siteMiniBtnFontSizes = {};
-            }
-            if (typeof loaded.enableSelectLoop !== 'boolean') loaded.enableSelectLoop = true;
-
-
-            if (!['wrap', 'scroll'].includes(loaded.categoryLayoutMode)) {
-                loaded.categoryLayoutMode = 'wrap';
-            }
-
-
-            if (!loaded.categoryColors || typeof loaded.categoryColors !== 'object' || Array.isArray(loaded.categoryColors)) {
-                loaded.categoryColors = {};
-            } else {
-                const cleanedColors = {};
-                Object.keys(loaded.categoryColors).forEach(k => {
-                    const norm = normalizeHexColor(loaded.categoryColors[k]);
-                    if (norm) {
-                        cleanedColors[k] = norm;
-                    }
-                });
-                loaded.categoryColors = cleanedColors;
-            }
-
-
-            if (!loaded.siteCardWidths || typeof loaded.siteCardWidths !== 'object' || Array.isArray(loaded.siteCardWidths)) {
-                loaded.siteCardWidths = {};
-            }
-
-
-            if (!loaded.sitePositions || typeof loaded.sitePositions !== 'object' || Array.isArray(loaded.sitePositions)) {
-                loaded.sitePositions = JSON.parse(JSON.stringify(DEFAULT_CONFIG.sitePositions));
-            } else if ('perplexity.ai' in loaded.sitePositions) {
-                delete loaded.sitePositions['perplexity.ai'];
-            }
-
-
-            if (!['orb', 'dock', 'disabled'].includes(loaded.collapseMode)) loaded.collapseMode = 'orb';
-            if (!['left', 'right'].includes(loaded.dockSide)) loaded.dockSide = 'left';
-            if (typeof loaded.globalCollapseSync !== 'boolean') loaded.globalCollapseSync = false;
-            if (typeof loaded.autoCollapseOnInsert !== 'boolean') loaded.autoCollapseOnInsert = false;
-            if (typeof loaded.globalIsCollapsed !== 'boolean') loaded.globalIsCollapsed = false;
-
-
-            if (!loaded.siteFloatingPositions || typeof loaded.siteFloatingPositions !== 'object' || Array.isArray(loaded.siteFloatingPositions)) loaded.siteFloatingPositions = {};
-            if (!loaded.siteCollapsed || typeof loaded.siteCollapsed !== 'object' || Array.isArray(loaded.siteCollapsed)) loaded.siteCollapsed = {};
-
-
-            // 過濾非純物件並標準化陣列元素
-            if (!Array.isArray(loaded.templates)) {
-                loaded.templates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.templates));
-            } else {
-                loaded.templates = loaded.templates.filter(isPlainObject);
-            }
-            loaded.templates.forEach(t => {
-                if (!t.id) t.id = generateId();
-                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                if (typeof t.content !== 'string') t.content = t.content != null ? String(t.content) : '';
-                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                else t.category = t.category.trim();
-            });
-
-
-            if (!Array.isArray(loaded.cloudTemplates)) {
-                loaded.cloudTemplates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.cloudTemplates));
-            } else {
-                loaded.cloudTemplates = loaded.cloudTemplates.filter(isPlainObject);
-            }
-            loaded.cloudTemplates.forEach(t => {
-                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                if (typeof t.url !== 'string') t.url = t.url != null ? String(t.url) : '';
-                if (!t.mode) t.mode = 'text';
-                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                else t.category = t.category.trim();
-            });
-
-
-            if (!Array.isArray(loaded.customLinks)) {
-                loaded.customLinks = JSON.parse(JSON.stringify(DEFAULT_CONFIG.customLinks));
-            } else {
-                loaded.customLinks = loaded.customLinks.filter(isPlainObject).slice(0, 3);
-                loaded.customLinks.forEach(l => {
-                    if (typeof l.name !== 'string') l.name = l.name != null ? String(l.name) : '';
-                    if (typeof l.url !== 'string') l.url = l.url != null ? String(l.url) : '';
-                });
-                while (loaded.customLinks.length < 3) {
-                    loaded.customLinks.push({ name: `自訂連結 ${loaded.customLinks.length + 1}`, url: "" });
-                }
-            }
-
-
-            if (!loaded.siteOrders || typeof loaded.siteOrders !== 'object' || Array.isArray(loaded.siteOrders)) loaded.siteOrders = {};
-            if (!loaded.siteFontSizes || typeof loaded.siteFontSizes !== 'object' || Array.isArray(loaded.siteFontSizes)) loaded.siteFontSizes = {};
-            if (!loaded.siteModalFontSizes || typeof loaded.siteModalFontSizes !== 'object' || Array.isArray(loaded.siteModalFontSizes)) loaded.siteModalFontSizes = {};
-            if (!loaded.siteInnerFontSizes || typeof loaded.siteInnerFontSizes !== 'object' || Array.isArray(loaded.siteInnerFontSizes)) loaded.siteInnerFontSizes = {};
-
-
-            return loaded;
+    function isMiniMaxPreviewActive() {
+        const previewers = Array.from(document.querySelectorAll('div[data-testid="previewer-content"], div[data-testid="markdown-view"]'));
+        for (const p of previewers) {
+            const rect = p.getBoundingClientRect();
+            if (rect.width > 200 && rect.height > 200) return true;
         }
+        return false;
+    }
 
 
-        // 局部 try-catch 包覆初始化讀取與校驗，防範損毀 Storage 阻斷腳本載入
-        let rawInitialConfig = null;
+    function isDolaElementVisible(el, win = window) {
+        if (!el) return false;
         try {
-            rawInitialConfig = GM_getValue('gas_quick_insert_config', null);
-            config = sanitizeConfig(rawInitialConfig ? JSON.parse(JSON.stringify(rawInitialConfig)) : null);
-        } catch (storageInitErr) {
-            console.error('[GAS Quick Insert] 本機組態讀取或清洗異常，已安全回退預設組態:', storageInitErr);
-            rawInitialConfig = null;
-            config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+            const targetWin = win || window;
+            const cs = targetWin.getComputedStyle(el);
+            if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+        } catch (_) {
+            return false;
         }
+    }
 
 
-        // --- 寫前讀取定點合併持久化核心引擎 (跨分頁防競態覆寫) ---
-        function mutateAndPersistConfig(mutator) {
-            let latestRaw = null;
-            try {
-                latestRaw = GM_getValue('gas_quick_insert_config', null);
-            } catch (e) {
-                latestRaw = null;
-            }
-            const base = latestRaw ? JSON.parse(JSON.stringify(latestRaw)) : JSON.parse(JSON.stringify(config));
-            const latest = sanitizeConfig(base);
-            mutator(latest);
-            config = sanitizeConfig(latest);
-            try {
-                GM_setValue('gas_quick_insert_config', config);
-            } catch (persistErr) {
-                console.error('[GAS Quick Insert] 設定儲存失敗:', persistErr);
-                showToast('設定儲存失敗，請檢查瀏覽器儲存空間。', 'error');
-            }
-        }
-
-
-        function persistConfigPatch(patch) {
-            if (!patch || typeof patch !== 'object') return;
-            mutateAndPersistConfig((latest) => {
-                Object.keys(patch).forEach(k => {
-                    const val = patch[k];
-                    latest[k] = (val && typeof val === 'object') ? JSON.parse(JSON.stringify(val)) : val;
-                });
+    function getDolaDrawerFrame() {
+        try {
+            const primaryAsides = Array.from(document.querySelectorAll('aside[data-testid="samantha_layout_right_side"]'));
+            const fallbackAsides = Array.from(document.querySelectorAll('aside'));
+            const asides = primaryAsides.slice();
+            fallbackAsides.forEach(a => {
+                if (!asides.includes(a)) asides.push(a);
             });
-        }
 
 
-        function persistSiteDictPatch(dictKey, host, value, isDelete = false) {
-            mutateAndPersistConfig((latest) => {
-                if (!latest[dictKey] || typeof latest[dictKey] !== 'object' || Array.isArray(latest[dictKey])) {
-                    latest[dictKey] = {};
+            let targetAside = null;
+            for (const aside of asides) {
+                if (!isDolaElementVisible(aside, window)) continue;
+                const rect = aside.getBoundingClientRect();
+                if (rect.width > 200 && rect.height > 150) {
+                    targetAside = aside;
+                    break;
                 }
-                if (isDelete) {
-                    delete latest[dictKey][host];
-                } else {
-                    latest[dictKey][host] = (value && typeof value === 'object') ? JSON.parse(JSON.stringify(value)) : value;
-                }
+            }
+            if (!targetAside) return null;
+
+
+            const primaryIframes = Array.from(targetAside.querySelectorAll('iframe[src*="/partner/ccm-office/"]'));
+            const fallbackIframes = Array.from(targetAside.querySelectorAll('iframe'));
+            const iframes = primaryIframes.slice();
+            fallbackIframes.forEach(f => {
+                if (!iframes.includes(f)) iframes.push(f);
             });
-        }
 
 
-        // 收斂單次升級遷移守衛 (僅補齊未定義欄位與未設定之雙旗艦站點，嚴禁無條件強制覆蓋既有偏好)
-        const v304SolidifyKey = 'gas_migrated_v304_solidify_sidebar';
-        if (!GM_getValue(v304SolidifyKey, false)) {
-            if (rawInitialConfig && typeof rawInitialConfig === 'object' && !Array.isArray(rawInitialConfig)) {
-                let needsPatch = false;
-                const rawSitePos = (rawInitialConfig.sitePositions && typeof rawInitialConfig.sitePositions === 'object') ? rawInitialConfig.sitePositions : {};
-                if (rawSitePos['aistudio.google.com'] === undefined) {
-                    config.sitePositions['aistudio.google.com'] = 'sidebar';
-                    needsPatch = true;
-                }
-                if (rawSitePos['www.perplexity.ai'] === undefined) {
-                    config.sitePositions['www.perplexity.ai'] = 'sidebar';
-                    needsPatch = true;
-                }
-                if ('perplexity.ai' in rawSitePos) {
-                    delete config.sitePositions['perplexity.ai'];
-                    needsPatch = true;
-                }
-                const fillCheckKeys = [
-                    'siteModalFontSize', 'showCategoryCount', 'showPrefix',
-                    'autoCollapseOnInsert', 'globalCollapseSync', 'enableSelectLoop',
-                    'collapseMode', 'dockSide', 'categoryLayoutMode', 'defaultTrack'
-                ];
-                fillCheckKeys.forEach(k => {
-                    if (rawInitialConfig[k] === undefined) {
-                        needsPatch = true;
+            for (const iframe of iframes) {
+                if (!isDolaElementVisible(iframe, window)) continue;
+                const rect = iframe.getBoundingClientRect();
+                if (rect.width <= 200 || rect.height <= 150) continue;
+                try {
+                    const idoc = iframe.contentDocument;
+                    const iwin = iframe.contentWindow;
+                    if (idoc && iwin && idoc.documentElement) {
+                        return { iframe, idoc, iwin };
                     }
+                } catch (_) {
+                    // ignore cross-origin/inaccessible iframe
+                }
+            }
+        } catch (_) {}
+        return null;
+    }
+
+
+    function isDolaPreviewActive() {
+        const frame = getDolaDrawerFrame();
+        if (!frame || !frame.idoc) return false;
+        const candidates = Array.from(frame.idoc.querySelectorAll('.box-editor-kit-container, .box-editor-kit-source-pane, .markdown-source-editor'));
+        for (const el of candidates) {
+            if (!isDolaElementVisible(el, frame.iwin)) continue;
+            const txt = (el.innerText || el.textContent || '').trim();
+            if (txt.length > 0) return true;
+        }
+        return false;
+    }
+
+
+    function extractDolaIframeFiberViaBridge() {
+        return new Promise((resolve) => {
+            const frame = getDolaDrawerFrame();
+            if (!frame || !frame.idoc || !frame.iwin) {
+                resolve(null);
+                return;
+            }
+            const { idoc, iwin } = frame;
+            const targetParent = idoc.head || idoc.documentElement;
+            if (!targetParent) {
+                resolve(null);
+                return;
+            }
+
+
+            const requestId = `dola_fiber_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            const scriptId = `dola-fiber-bridge-${requestId}`;
+            let settled = false;
+
+
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                try { iwin.removeEventListener('__DOLA_FIBER_EXTRACT_RESPONSE__', onResponse); } catch (_) {}
+                try {
+                    const oldScript = idoc.getElementById(scriptId);
+                    if (oldScript) oldScript.remove();
+                } catch (_) {}
+                resolve(null);
+            }, 1500);
+
+
+            function onResponse(e) {
+                const detail = e && e.detail;
+                if (!detail || detail.requestId !== requestId) return;
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                try { iwin.removeEventListener('__DOLA_FIBER_EXTRACT_RESPONSE__', onResponse); } catch (_) {}
+                try {
+                    const oldScript = idoc.getElementById(scriptId);
+                    if (oldScript) oldScript.remove();
+                } catch (_) {}
+                if (detail.success && typeof detail.text === 'string' && detail.text.trim().length > 0) {
+                    resolve(detail.text);
+                } else {
+                    resolve(null);
+                }
+            }
+
+
+            try {
+                iwin.addEventListener('__DOLA_FIBER_EXTRACT_RESPONSE__', onResponse);
+            } catch (_) {
+                clearTimeout(timer);
+                resolve(null);
+                return;
+            }
+
+
+            const script = idoc.createElement('script');
+            script.id = scriptId;
+            script.textContent = `(${function (reqId) {
+                function onReq(ev) {
+                    const d = ev && ev.detail;
+                    if (!d || d.requestId !== reqId) return;
+                    window.removeEventListener('__DOLA_FIBER_EXTRACT_REQUEST__', onReq);
+                    let text = '';
+                    let success = false;
+                    try {
+                        const targets = Array.from(document.querySelectorAll('.box-editor-kit-container, .markdown-source-editor, .box-editor-kit-source-pane'));
+                        for (const el of targets) {
+                            const fiberKey = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+                            if (!fiberKey) continue;
+                            let current = el[fiberKey];
+                            let depth = 0;
+                            while (current && depth < 20) {
+                                const props = current.memoizedProps;
+                                if (props && typeof props.markdown === 'string' && props.markdown.trim().length > 0) {
+                                    text = props.markdown;
+                                    success = true;
+                                    break;
+                                }
+                                if (current.memoizedState) {
+                                    let s = current.memoizedState;
+                                    let stateSteps = 0;
+                                    while (s && stateSteps < 40) {
+                                        const st = s.memoizedState;
+                                        const candidates = [];
+                                        if (st && typeof st === 'object') {
+                                            candidates.push(st.latestMarkdown, st.markdown, st.markdownSync && st.markdownSync.lastValidMarkdown);
+                                        }
+                                        if (s && typeof s === 'object') {
+                                            candidates.push(s.latestMarkdown, s.markdown, s.markdownSync && s.markdownSync.lastValidMarkdown);
+                                        }
+                                        for (const val of candidates) {
+                                            if (typeof val === 'string' && val.trim().length > 0) {
+                                                text = val;
+                                                success = true;
+                                                break;
+                                            }
+                                        }
+                                        if (success) break;
+                                        s = s.next;
+                                        stateSteps++;
+                                    }
+                                }
+                                if (success) break;
+                                current = current.return;
+                                depth++;
+                            }
+                            if (success) break;
+                        }
+                    } catch (_) {
+                        // ignore
+                    }
+                    window.dispatchEvent(new CustomEvent('__DOLA_FIBER_EXTRACT_RESPONSE__', {
+                        detail: { requestId: reqId, success: success, text: text }
+                    }));
+                }
+                window.addEventListener('__DOLA_FIBER_EXTRACT_REQUEST__', onReq);
+            }.toString()})(${JSON.stringify(requestId)});`;
+
+
+            try {
+                targetParent.appendChild(script);
+                const EventCtor = iwin.CustomEvent || CustomEvent;
+                iwin.dispatchEvent(new EventCtor('__DOLA_FIBER_EXTRACT_REQUEST__', {
+                    detail: { requestId }
+                }));
+                if (script.parentNode) script.remove();
+            } catch (_) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    try { iwin.removeEventListener('__DOLA_FIBER_EXTRACT_RESPONSE__', onResponse); } catch (__) {}
+                    try { if (script.parentNode) script.remove(); } catch (__) {}
+                    resolve(null);
+                }
+            }
+        });
+    }
+
+
+    function getDolaDomFallbackText() {
+        const frame = getDolaDrawerFrame();
+        if (!frame || !frame.idoc || !frame.iwin) {
+            return { text: '', isPotentiallyTruncated: false };
+        }
+        const { idoc, iwin } = frame;
+
+
+        // 情境 A：查看程式碼模式
+        const sourcePane = idoc.querySelector('.box-editor-kit-source-pane');
+        if (sourcePane && isDolaElementVisible(sourcePane, iwin)) {
+            const lineEls = Array.from(sourcePane.querySelectorAll('.markdown-source-line'));
+            const fallbackLineEls = lineEls.length > 0 ? lineEls : Array.from(idoc.querySelectorAll('.markdown-source-line'));
+            const editorEl = sourcePane.querySelector('.markdown-source-editor');
+            const isPotentiallyTruncated = Boolean(
+                (sourcePane.scrollHeight > sourcePane.clientHeight) ||
+                (editorEl && editorEl.scrollHeight > editorEl.clientHeight)
+            );
+            if (fallbackLineEls.length > 0) {
+                const joined = fallbackLineEls
+                    .map(ln => (ln.textContent || '').replace(/\u200B/g, ''))
+                    .join('\n')
+                    .trim();
+                if (joined.length > 0) {
+                    return { text: joined, isPotentiallyTruncated };
+                }
+            }
+            const plainSource = (sourcePane.innerText || sourcePane.textContent || '').replace(/\u200B/g, '').trim();
+            if (plainSource.length > 0) {
+                return { text: plainSource, isPotentiallyTruncated };
+            }
+        }
+
+
+        // 情境 B：預設預覽模式
+        const container = idoc.querySelector('.box-editor-kit-container');
+        if (container && isDolaElementVisible(container, iwin)) {
+            let text = '';
+            const hasStructuredTags = Boolean(container.querySelector('p, h1, h2, h3, h4, h5, h6'));
+            if (hasStructuredTags) {
+                text = domToMarkdown(container, null).replace(/\u200B/g, '').trim();
+            } else {
+                text = (container.innerText || container.textContent || '')
+                    .replace(/\u200B/g, '')
+                    .replace(/\n{3,}/g, '\n\n')
+                    .trim();
+            }
+
+
+            let isPotentiallyTruncated = container.scrollHeight > container.clientHeight;
+            if (!isPotentiallyTruncated) {
+                let p = container.parentElement;
+                while (p) {
+                    let pCs = null;
+                    try { pCs = iwin.getComputedStyle(p); } catch (_) {}
+                    const overflowY = pCs ? pCs.overflowY : '';
+                    if (p.scrollHeight > p.clientHeight && (
+                        overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay' ||
+                        p === idoc.body || p === idoc.documentElement
+                    )) {
+                        isPotentiallyTruncated = true;
+                        break;
+                    }
+                    p = p.parentElement;
+                }
+            }
+
+
+            if (text.length > 0) {
+                return { text, isPotentiallyTruncated };
+            }
+        }
+
+
+        return { text: '', isPotentiallyTruncated: false };
+    }
+
+
+    async function ensureDolaPreviewOpen() {
+        // S1: 抽屜已開啟且已有內容則保留使用者手動選取之報告
+        if (isDolaPreviewActive()) {
+            return true;
+        }
+
+
+        // S2: 若右側抽屜框體已展開 (width > 200) 則直接進 S4 等候水合
+        const existingAside = document.querySelector('aside[data-testid="samantha_layout_right_side"]');
+        const isAsideAlreadyOpen = Boolean(
+            existingAside &&
+            isDolaElementVisible(existingAside, window) &&
+            existingAside.getBoundingClientRect().width > 200
+        );
+
+
+        let didAutoClick = false;
+        if (!isAsideAlreadyOpen) {
+            // S3: 定位末輪 receive_message (無則全域) 內最後一張交付卡片左側安全區
+            const receiveTurns = Array.from(document.querySelectorAll('[data-testid="receive_message"]')).filter(t => {
+                return !t.closest('aside') && !t.closest(`#${UI_CONTAINER_ID}`) && !t.closest(`#${FLOATING_ORB_ID}`);
+            });
+
+
+            let cards = [];
+            if (receiveTurns.length > 0) {
+                const lastTurn = receiveTurns[receiveTurns.length - 1];
+                cards = Array.from(lastTurn.querySelectorAll('[data-plugin-identifier] div[class*="card-"][class*="clickable-"]')).filter(c => {
+                    return !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`);
                 });
-                if (needsPatch) {
-                    mutateAndPersistConfig((latest) => {
-                        if (!latest.sitePositions['aistudio.google.com']) latest.sitePositions['aistudio.google.com'] = 'sidebar';
-                        if (!latest.sitePositions['www.perplexity.ai']) latest.sitePositions['www.perplexity.ai'] = 'sidebar';
-                        delete latest.sitePositions['perplexity.ai'];
+                if (cards.length === 0) {
+                    cards = Array.from(lastTurn.querySelectorAll('div[class*="card-"][class*="clickable-"]')).filter(c => {
+                        return !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`);
                     });
                 }
             }
-            GM_setValue(v304SolidifyKey, true);
+            if (cards.length === 0) {
+                cards = Array.from(document.querySelectorAll('[data-plugin-identifier] div[class*="card-"][class*="clickable-"]')).filter(c => {
+                    return !c.closest('aside') && !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`);
+                });
+            }
+            if (cards.length === 0) {
+                cards = Array.from(document.querySelectorAll('[data-testid="receive_message"] div[class*="card-"][class*="clickable-"]')).filter(c => {
+                    return !c.closest('aside') && !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`);
+                });
+            }
+            if (cards.length === 0) {
+                return false;
+            }
+
+
+            const lastCard = cards[cards.length - 1];
+            const clickTarget = lastCard.querySelector('[class*="title-"]') ||
+                                lastCard.querySelector('[class*="body-"]') ||
+                                lastCard;
+            if (!clickTarget) {
+                return false;
+            }
+
+
+            showToast('⏳ 正在自動開啟 Dola 報告抽屜...');
+            clickTarget.click();
+            didAutoClick = true;
+        } else {
+            showToast('⏳ 正在等待 Dola 報告內容水合完成...');
         }
 
 
-        // 解耦分站預設與使用者顯式選擇權 (雙旗艦預設 sidebar；新站及 Grok 預設 floating)
-        function getEffectivePosition() {
-            if (config.sitePositions && config.sitePositions[currentHost]) {
-                return config.sitePositions[currentHost];
+        // S4: 200ms 間隔輪詢 (總上限 10000ms)，含 2500ms 開門失敗早退與 400ms 水合煞車
+        const startTime = Date.now();
+        let isReady = false;
+        let lastObservedText = '';
+        let stableRounds = 0;
+
+
+        while (Date.now() - startTime < 10000) {
+            await new Promise(r => setTimeout(r, 200));
+
+
+            if (didAutoClick && (Date.now() - startTime > 2500)) {
+                const currentAside = document.querySelector('aside[data-testid="samantha_layout_right_side"]') || document.querySelector('aside');
+                const asideRect = currentAside ? currentAside.getBoundingClientRect() : null;
+                if (!currentAside || !isDolaElementVisible(currentAside, window) || !asideRect || asideRect.width < 150) {
+                    return false;
+                }
             }
-            // 雙旗艦站點智慧預設：AI Studio 與 Perplexity 預設常駐側欄
-            if (currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai')) {
-                return 'sidebar';
-            }
-            // 純懸浮站點智慧預設：ChatGPT、Xiaomi MiMo、Dola AI、Grok 預設自由懸浮
-            if (
-                currentHost.includes('chatgpt.com') ||
-                currentHost.includes('mimo.mi.com') ||
-                currentHost.includes('dola.com') ||
-                currentHost.includes('grok.com')
-            ) {
-                return 'floating';
-            }
-            if (config.position && config.position !== 'footer') {
-                return config.position;
-            }
-            return config.position || 'footer';
-        }
 
 
-        // 判定當前是否處於有效自由懸浮態 (含降級懸浮)
-        function isEffectivelyFloating() {
-            return getEffectivePosition() === 'floating' || runtimeFallbackFloatingHost === currentHost;
-        }
-
-
-        // 執行階段純記憶體狀態：當前分類過濾（預設 '全部'）與分頁軌道生命週期
-        let currentSelectedCategory = '全部';
-        let sessionActiveTrack = (config.defaultTrack === 'cloud') ? 'cloud' : 'local';
-        let hasManualTrackSwitch = false;
-
-
-        // 判定當前是否為收納態 (納入降級懸浮態)
-        function isCurrentCollapsed() {
-            if (!isEffectivelyFloating()) return false;
-            if (config.collapseMode === 'disabled') return false;
-            if (config.globalCollapseSync) {
-                return !!config.globalIsCollapsed;
-            }
-            return !!(config.siteCollapsed && config.siteCollapsed[currentHost]);
-        }
-
-
-        function setCurrentCollapsed(collapsed) {
-            if (config.globalCollapseSync) {
-                persistConfigPatch({ globalIsCollapsed: collapsed });
+            let currentText = '';
+            const bridgeCandidate = await extractDolaIframeFiberViaBridge();
+            if (bridgeCandidate && bridgeCandidate.trim().length > 0) {
+                currentText = bridgeCandidate;
             } else {
-                persistSiteDictPatch('siteCollapsed', currentHost, collapsed);
+                const domRes = getDolaDomFallbackText();
+                if (domRes.text && domRes.text.trim().length > 0) {
+                    currentText = domRes.text;
+                }
             }
-            renderFloatingState();
-        }
 
 
-        // URL Hash 旗標自癒救援
-        if (window.location.hash.includes('#gas-reset-pos')) {
-            runtimeFallbackFloatingHost = null;
-            mutateAndPersistConfig((latest) => {
-                if (latest.siteFloatingPositions) delete latest.siteFloatingPositions[currentHost];
-                if (latest.siteCollapsed) delete latest.siteCollapsed[currentHost];
-                if (latest.siteCardWidths) delete latest.siteCardWidths[currentHost];
-                if (!latest.sitePositions) latest.sitePositions = {};
-                if (currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai')) {
-                    latest.sitePositions[currentHost] = 'sidebar';
+            if (currentText.trim().length > 0) {
+                if (currentText === lastObservedText) {
+                    stableRounds++;
+                    if (stableRounds >= 2) {
+                        isReady = true;
+                        break;
+                    }
                 } else {
-                    delete latest.sitePositions[currentHost];
+                    lastObservedText = currentText;
+                    stableRounds = 0;
                 }
-                latest.globalIsCollapsed = false;
-            });
-            mountRetryMap[currentHost] = 0;
+            }
+        }
+
+
+        if (!isReady && lastObservedText.trim().length > 0) {
+            isReady = true;
+        }
+
+
+        if (!isReady) {
+            return false;
+        }
+
+
+        await new Promise(r => setTimeout(r, 150));
+        return true;
+    }
+
+
+    let isDolaPreviewRunning = false;
+
+
+    async function handleDolaPreviewAction() {
+        if (isDolaPreviewRunning) return;
+        isDolaPreviewRunning = true;
+        try {
+            const isOpen = await ensureDolaPreviewOpen();
+            if (!isOpen) {
+                showToast('🛑 未偵測到 Dola 交付卡片或抽屜載入逾時！請確認頁面是否有卡片或手動點開後重試。', true, 4000);
+                return;
+            }
+
+
+            // 軌 1 (首選)：同源 iframe React Fiber 橋接直取無損原文
+            const bridgeText = await extractDolaIframeFiberViaBridge();
+            if (bridgeText && bridgeText.trim().length > 0) {
+                copyToClipboard(bridgeText);
+                showToast(`✅ 已複製右側報告 (iframe Fiber 無損全文，共 ${bridgeText.length} 字)！`);
+                return;
+            }
+
+
+            // 軌 2 (特權備援)：iframe DOM 降級轉譯 / .innerText 防壓扁
+            const domRes = getDolaDomFallbackText();
+            if (domRes.text && domRes.text.trim().length > 0) {
+                copyToClipboard(domRes.text);
+                if (domRes.isPotentiallyTruncated) {
+                    showToast(`⚠️ 已複製右側報告 (DOM 降級，偵測到超長滾動區，可能因虛擬滾動不完整，共 ${domRes.text.length} 字)！`, false, 3500);
+                } else {
+                    showToast(`✅ 已複製右側報告 (DOM 降級，共 ${domRes.text.length} 字)！`);
+                }
+                return;
+            }
+
+
+            showToast('⚠️ 未能提取 Dola 右側報告內容，請確認抽屜已完成載入！', true, 4000);
+        } finally {
+            isDolaPreviewRunning = false;
+        }
+    }
+
+
+    function isGrokPreviewActive() {
+        const primary = Array.from(document.querySelectorAll('aside#right-pane [data-slot="file-view-shell"]'));
+        const fallback = Array.from(document.querySelectorAll('aside#right-pane [data-pane-body]'));
+        const candidates = primary.slice();
+        fallback.forEach(el => {
+            if (!candidates.includes(el)) candidates.push(el);
+        });
+
+
+        for (const el of candidates) {
+            const cs = window.getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.left > window.innerWidth * 0.35 && rect.width > 200 && rect.height > 120) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+
+    function extractGrokDrawerFiberViaBridge() {
+        return new Promise((resolve) => {
+            const requestId = `grok_fiber_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            const scriptId = `grok-fiber-bridge-${requestId}`;
+            let settled = false;
+
+
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                window.removeEventListener('__GROK_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                resolve(null);
+            }, 1500);
+
+
+            function onResponse(e) {
+                const detail = e && e.detail;
+                if (!detail || detail.requestId !== requestId) return;
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                window.removeEventListener('__GROK_EXTRACT_RESPONSE__', onResponse);
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+                if (detail.success && typeof detail.text === 'string' && detail.text.trim().length > 0) {
+                    resolve(detail.text);
+                } else {
+                    resolve(null);
+                }
+            }
+
+
+            window.addEventListener('__GROK_EXTRACT_RESPONSE__', onResponse);
+
+
+            const script = document.createElement('script');
+            script.id = scriptId;
+            script.textContent = `(${function (reqId) {
+                function onReq(ev) {
+                    const d = ev && ev.detail;
+                    if (!d || d.requestId !== reqId) return;
+                    window.removeEventListener('__GROK_EXTRACT_REQUEST__', onReq);
+                    let text = '';
+                    let success = false;
+                    try {
+                        const shells = Array.from(document.querySelectorAll('aside#right-pane [data-slot="file-view-shell"]'));
+                        for (const shell of shells) {
+                            const cs = window.getComputedStyle(shell);
+                            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+                            const rect = shell.getBoundingClientRect();
+                            if (rect.width <= 100 || rect.height <= 80) continue;
+
+                            const fiberKey = Object.keys(shell).find(k => k.startsWith('__reactFiber$'));
+                            if (!fiberKey) continue;
+                            let current = shell[fiberKey];
+                            let depth = 0;
+                            while (current && depth <= 20) {
+                                const mp = current.memoizedProps;
+                                if (depth >= 2 && mp && typeof mp.text === 'string' && mp.text.trim().length > 0) {
+                                    text = mp.text;
+                                    success = true;
+                                    break;
+                                }
+                                current = current.return;
+                                depth++;
+                            }
+                            if (success) break;
+                        }
+                    } catch (_) {
+                        // ignore
+                    }
+                    window.dispatchEvent(new CustomEvent('__GROK_EXTRACT_RESPONSE__', {
+                        detail: { requestId: reqId, success: success, text: text }
+                    }));
+                }
+                window.addEventListener('__GROK_EXTRACT_REQUEST__', onReq);
+            }.toString()})(${JSON.stringify(requestId)});`;
+
+
             try {
-                history.replaceState(null, "", window.location.pathname + window.location.search);
-            } catch (e) {}
-            setTimeout(() => {
-                alert('🎉 [快速字串插入工具] 已成功為此站點重置座標、寬度與位置！');
-            }, 300);
-        }
-
-
-        // 字型取得
-        function getSiteFontSize() {
-            if (config.siteFontSizes && config.siteFontSizes[currentHost]) {
-                return config.siteFontSizes[currentHost];
-            }
-            if (config.fontSize && typeof config.fontSize === 'number' && config.fontSize > 0) {
-                return config.fontSize;
-            }
-            return 17;
-        }
-
-
-        function getMiniBtnFontSize() {
-            if (config.siteMiniBtnFontSizes && config.siteMiniBtnFontSizes[currentHost]) {
-                const val = parseInt(config.siteMiniBtnFontSizes[currentHost]);
-                if (!isNaN(val) && val >= 9 && val <= 24) {
-                    return val;
+                (document.head || document.documentElement).appendChild(script);
+                window.dispatchEvent(new CustomEvent('__GROK_EXTRACT_REQUEST__', {
+                    detail: { requestId }
+                }));
+                if (script.parentNode) script.remove();
+            } catch (_) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    window.removeEventListener('__GROK_EXTRACT_RESPONSE__', onResponse);
+                    if (script.parentNode) script.remove();
+                    resolve(null);
                 }
             }
-            if (config.miniBtnFontSize) {
-                const val = parseInt(config.miniBtnFontSize);
-                if (!isNaN(val) && val >= 9 && val <= 24) {
-                    return val;
-                }
-            }
-            return 11;
+        });
+    }
+
+
+    async function ensureGrokPreviewOpen() {
+        // S1: 抽屜已開啟
+        if (isGrokPreviewActive()) {
+            return true;
         }
 
 
-        function getSiteModalFontSize() {
-            if (config.siteModalFontSizes && config.siteModalFontSizes[currentHost]) {
-                return config.siteModalFontSizes[currentHost];
-            }
-            if (config.siteModalFontSize && typeof config.siteModalFontSize === 'number' && config.siteModalFontSize > 0) {
-                return config.siteModalFontSize;
-            }
-            return 20;
-        }
+        // S2: 於末輪 assistant-message (無則 main || document) 尋找最後一張檔案卡片
+        const assistantTurns = Array.from(document.querySelectorAll('[data-testid="assistant-message"]')).filter(t => {
+            return !t.closest('aside#right-pane') && !t.closest(`#${UI_CONTAINER_ID}`) && !t.closest(`#${FLOATING_ORB_ID}`);
+        });
+        const searchRoot = assistantTurns.length > 0
+            ? assistantTurns[assistantTurns.length - 1]
+            : (document.querySelector('main') || document);
 
 
-        function getSiteInnerFontSize() {
-            if (config.siteInnerFontSizes && config.siteInnerFontSizes[currentHost]) {
-                return config.siteInnerFontSizes[currentHost];
-            }
-            return 11;
-        }
-
-
-        // 排序校驗 (過濾非純物件元素)
-        function ensureIdsAndOrdersOnConfig(targetConfig) {
-            let changed = false;
-            if (!Array.isArray(targetConfig.templates)) {
-                targetConfig.templates = JSON.parse(JSON.stringify(DEFAULT_CONFIG.templates));
-                changed = true;
-            } else {
-                const filtered = targetConfig.templates.filter(isPlainObject);
-                if (filtered.length !== targetConfig.templates.length) {
-                    targetConfig.templates = filtered;
-                    changed = true;
-                }
-            }
-            targetConfig.templates.forEach(t => {
-                if (!t.id) {
-                    t.id = generateId();
-                    changed = true;
-                }
+        let cards = Array.from(searchRoot.querySelectorAll('[data-markdown-card-group] [data-attachment][data-state="ready"][data-variant="file"]')).filter(c => {
+            return !c.closest('aside#right-pane') && !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`);
+        });
+        if (cards.length === 0) {
+            cards = Array.from(searchRoot.querySelectorAll('[data-attachment][data-variant="file"]')).filter(c => {
+                return !c.closest('aside#right-pane') && !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`);
             });
+        }
+        if (cards.length === 0) {
+            return false;
+        }
 
 
-            if (!targetConfig.siteOrders || typeof targetConfig.siteOrders !== 'object') {
-                targetConfig.siteOrders = {};
-                changed = true;
+        // S3: 匹配開卡按鈕並排除下載按鈕
+        const lastCard = cards[cards.length - 1];
+        let openBtn = lastCard.querySelector('button[aria-label^="開啟 "], button[aria-label^="Open "]');
+        if (!openBtn) {
+            const buttons = Array.from(lastCard.querySelectorAll('button'));
+            const nonDownload = buttons.filter(b => {
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                const txt = (b.textContent || '').toLowerCase();
+                if (aria.includes('下載') || aria.includes('download') || txt.includes('下載') || txt.includes('download')) {
+                    return false;
+                }
+                const rect = b.getBoundingClientRect();
+                return rect.width > 60;
+            });
+            if (nonDownload.length > 0) {
+                openBtn = nonDownload[0];
+            }
+        }
+        if (!openBtn) {
+            return false;
+        }
+
+
+        showToast('⏳ 正在自動開啟 Grok 檔案預覽抽屜...');
+        openBtn.click();
+
+
+        // S4: 200ms 輪詢，上限 10000ms，連續 2 輪穩定 (400ms) 後讓步 150ms
+        const startTime = Date.now();
+        let isReady = false;
+        let lastObservedText = '';
+        let stableRounds = 0;
+
+
+        while (Date.now() - startTime < 10000) {
+            await new Promise(r => setTimeout(r, 200));
+
+
+            let currentText = '';
+            const fiberText = await extractGrokDrawerFiberViaBridge();
+            if (fiberText && fiberText.trim().length > 0) {
+                currentText = fiberText;
+            } else {
+                const domShell = document.querySelector('aside#right-pane [data-slot="file-view-shell"]');
+                if (domShell) {
+                    const domTxt = (domShell.innerText || domShell.textContent || '').trim();
+                    if (domTxt.length > 0) currentText = domTxt;
+                }
             }
 
 
-            if (!targetConfig.siteOrders[currentHost] || !Array.isArray(targetConfig.siteOrders[currentHost])) {
-                targetConfig.siteOrders[currentHost] = targetConfig.templates.map(t => t.id);
-                changed = true;
-            } else {
-                const existingIds = new Set(targetConfig.templates.map(t => t.id));
-                let order = targetConfig.siteOrders[currentHost].filter(id => existingIds.has(id));
+            if (currentText.trim().length > 0) {
+                if (currentText === lastObservedText) {
+                    stableRounds++;
+                    if (stableRounds >= 2) {
+                        isReady = true;
+                        break;
+                    }
+                } else {
+                    lastObservedText = currentText;
+                    stableRounds = 0;
+                }
+            }
+        }
 
 
-                const orderSet = new Set(order);
-                targetConfig.templates.forEach(t => {
-                    if (!orderSet.has(t.id)) {
-                        order.push(t.id);
+        if (!isReady && lastObservedText.trim().length > 0) {
+            isReady = true;
+        }
+        if (!isReady) {
+            return false;
+        }
+
+
+        await new Promise(r => setTimeout(r, 150));
+        return true;
+    }
+
+
+    async function getGrokDeliverableText() {
+        const isOpen = await ensureGrokPreviewOpen();
+        if (!isOpen) return null;
+
+
+        const fiberText = await extractGrokDrawerFiberViaBridge();
+        if (fiberText && fiberText.trim().length > 0) {
+            return { contentText: fiberText.trim(), fromFiber: true };
+        }
+
+
+        const domTarget = document.querySelector('aside#right-pane [data-slot="file-view-shell"] article[data-editor-typography]') ||
+                          document.querySelector('aside#right-pane [data-slot="file-view-shell"]') ||
+                          document.querySelector('aside#right-pane [data-pane-body]');
+        if (!domTarget) return null;
+
+
+        const domMd = domToMarkdown(domTarget, Adapters.Grok.cleanNode);
+        if (!domMd || !domMd.trim()) return null;
+
+
+        return { contentText: domMd.trim(), fromFiber: false };
+    }
+
+
+    let isGrokPreviewRunning = false;
+
+
+    async function handleGrokPreviewAction() {
+        if (isGrokPreviewRunning) return;
+        isGrokPreviewRunning = true;
+        try {
+            const res = await getGrokDeliverableText();
+            if (!res || !res.contentText || !res.contentText.trim()) {
+                showToast('⚠️ 右側無檔案預覽，已為您複製最後對話內容！', false, 2600);
+                await handleCopyAction('SINGLE_CLEAN');
+                return;
+            }
+            const text = res.contentText.trim();
+            copyToClipboard(text);
+            showToast(`✅ 已成功複製右側預覽 (${res.fromFiber ? '無損 Raw MD' : 'DOM 轉譯'}，共 ${text.length} 字)！`);
+        } finally {
+            isGrokPreviewRunning = false;
+        }
+    }
+
+
+    // ==========================================
+    // 7.1 Muse.ai 右側 CRDT 抽屜攔截與降級管線
+    // ==========================================
+    function isMusePreviewActive() {
+        const drawer = document.querySelector('div[data-testid="hatch-file-editor"]');
+        if (!drawer) return false;
+        try {
+            const cs = window.getComputedStyle(drawer);
+            if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+            const rect = drawer.getBoundingClientRect();
+            return rect.width > 200 && rect.height > 120;
+        } catch (_) {
+            return false;
+        }
+    }
+
+
+    function getMuseLastCard() {
+        const aiNodes = Adapters.Muse.getAiNodes();
+        const searchRoot = aiNodes.length > 0 ? aiNodes[aiNodes.length - 1] : document;
+        let cards = Array.from(searchRoot.querySelectorAll('span[data-testid^="hatch-chat-file-card-"][role="button"]')).filter(c => {
+            return !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`) && !c.closest(`#${MODAL_OVERLAY_ID}`);
+        });
+        if (cards.length === 0) {
+            cards = Array.from(searchRoot.querySelectorAll('span[data-testid^="hatch-chat-file-card-"]')).filter(c => {
+                return !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`) && !c.closest(`#${MODAL_OVERLAY_ID}`);
+            });
+        }
+        return cards.length > 0 ? cards[cards.length - 1] : null;
+    }
+
+
+    function getMuseCardFileName(card) {
+        if (!card) return '';
+        const nameEl = card.querySelector('[data-testid*="file-name"], [class*="title"], [class*="name"]');
+        const raw = (nameEl ? (nameEl.textContent || '') : (card.innerText || card.textContent || '')).trim();
+        if (!raw) return '';
+        return raw.split('\n')[0].trim();
+    }
+
+
+    function getMuseDrawerTextSnapshot() {
+        const drawer = document.querySelector('div[data-testid="hatch-file-editor"]');
+        if (!drawer) return '';
+        const body = drawer.querySelector('[contenteditable="false"]') || drawer;
+        return (body.innerText || body.textContent || '').trim();
+    }
+
+
+    async function ensureMusePreviewOpen() {
+        const targetCard = getMuseLastCard();
+        let drawerOpen = isMusePreviewActive();
+        let didOpenOrSwitch = false;
+
+
+        if (drawerOpen) {
+            if (!targetCard) {
+                return true;
+            }
+            const drawerFileNameEl = document.querySelector('[data-testid="hatch-file-editor-file-name"]');
+            const drawerName = drawerFileNameEl ? (drawerFileNameEl.textContent || '').trim() : '';
+            const cardName = getMuseCardFileName(targetCard);
+            const cardText = (targetCard.innerText || targetCard.textContent || '').trim();
+
+
+            const needsSwitch = Boolean(
+                drawerName &&
+                cardName &&
+                drawerName !== cardName &&
+                !cardText.includes(drawerName)
+            );
+
+
+            if (!needsSwitch) {
+                return true;
+            }
+
+
+            showToast('📑 偵測到不同檔案卡片，正在切換 Muse 抽屜...');
+            const closeBtn = document.querySelector('[data-testid="hatch-file-editor-close"]');
+            if (closeBtn) {
+                closeBtn.click();
+                await new Promise(r => setTimeout(r, 200));
+            }
+            targetCard.click();
+            didOpenOrSwitch = true;
+
+
+            const syncStart = Date.now();
+            while (Date.now() - syncStart < 5000) {
+                await new Promise(r => setTimeout(r, 200));
+                const curNameEl = document.querySelector('[data-testid="hatch-file-editor-file-name"]');
+                const curName = curNameEl ? (curNameEl.textContent || '').trim() : '';
+                if (isMusePreviewActive() && (!curName || curName === cardName || cardText.includes(curName))) {
+                    break;
+                }
+            }
+        } else {
+            if (!targetCard) {
+                return false;
+            }
+            showToast('⏳ 正在自動開啟 Muse 檔案預覽抽屜...');
+            targetCard.click();
+            didOpenOrSwitch = true;
+        }
+
+
+        if (didOpenOrSwitch) {
+            // S4: 200ms 輪詢，上限 10000ms，連續 2 輪穩定 (400ms) 後讓步 150ms
+            const startTime = Date.now();
+            let isReady = false;
+            let lastObservedText = '';
+            let stableRounds = 0;
+
+
+            while (Date.now() - startTime < 10000) {
+                await new Promise(r => setTimeout(r, 200));
+                if (!isMusePreviewActive()) continue;
+
+
+                const currentText = getMuseDrawerTextSnapshot();
+                if (currentText.length > 0) {
+                    if (currentText === lastObservedText) {
+                        stableRounds++;
+                        if (stableRounds >= 2) {
+                            isReady = true;
+                            break;
+                        }
+                    } else {
+                        lastObservedText = currentText;
+                        stableRounds = 0;
+                    }
+                }
+            }
+
+
+            if (!isReady && lastObservedText.length > 0) {
+                isReady = true;
+            }
+            if (!isReady) {
+                return false;
+            }
+
+
+            await new Promise(r => setTimeout(r, 150));
+            return true;
+        }
+
+
+        return isMusePreviewActive();
+    }
+
+
+    async function extractMuseDrawerViaBridge() {
+        const moreBtn = document.querySelector('button[data-testid="hatch-file-editor-more-actions"]');
+        if (!moreBtn) return null;
+
+
+        const requestId = `muse_drawer_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        const scriptId = `muse-drawer-bridge-${requestId}`;
+
+
+        return new Promise((resolve) => {
+            let settled = false;
+
+
+            function cleanup(abortHook) {
+                window.removeEventListener('__MUSE_DRAWER_CAPTURE_RESPONSE__', onResponse);
+                if (abortHook) {
+                    try {
+                        window.dispatchEvent(new CustomEvent('__MUSE_DRAWER_CAPTURE_ABORT__', {
+                            detail: { requestId }
+                        }));
+                    } catch (_) {}
+                }
+                const oldScript = document.getElementById(scriptId);
+                if (oldScript) oldScript.remove();
+            }
+
+
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                cleanup(true);
+                resolve(null);
+            }, 3000);
+
+
+            function onResponse(e) {
+                const detail = e && e.detail;
+                if (!detail || detail.requestId !== requestId) return;
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                cleanup(false);
+                if (detail.success && typeof detail.text === 'string' && detail.text.length > 0) {
+                    resolve(detail.text);
+                } else {
+                    resolve(null);
+                }
+            }
+
+
+            window.addEventListener('__MUSE_DRAWER_CAPTURE_RESPONSE__', onResponse);
+
+
+            const script = document.createElement('script');
+            script.id = scriptId;
+            script.textContent = `(${function (reqId) {
+                let restored = false;
+                const clip = navigator && navigator.clipboard;
+                const hasClip = Boolean(clip && typeof clip.writeText === 'function');
+                const origWriteText = hasClip ? clip.writeText : null;
+                let safetyTimer = null;
+
+                function restoreOriginal() {
+                    if (restored) return;
+                    restored = true;
+                    if (safetyTimer) clearTimeout(safetyTimer);
+                    window.removeEventListener('__MUSE_DRAWER_CAPTURE_ABORT__', onAbort);
+                    try {
+                        if (hasClip && origWriteText) {
+                            clip.writeText = origWriteText;
+                        }
+                    } catch (_) {}
+                }
+
+                function onAbort(ev) {
+                    const d = ev && ev.detail;
+                    if (!d || d.requestId !== reqId) return;
+                    restoreOriginal();
+                }
+
+                window.addEventListener('__MUSE_DRAWER_CAPTURE_ABORT__', onAbort);
+
+                if (hasClip) {
+                    try {
+                        clip.writeText = function (text) {
+                            let captured = '';
+                            let ok = false;
+                            try {
+                                if (typeof text === 'string' && text.length > 0) {
+                                    captured = text;
+                                    ok = true;
+                                }
+                            } finally {
+                                restoreOriginal();
+                            }
+                            window.dispatchEvent(new CustomEvent('__MUSE_DRAWER_CAPTURE_RESPONSE__', {
+                                detail: { requestId: reqId, success: ok, text: captured }
+                            }));
+                            return Promise.resolve();
+                        };
+                        safetyTimer = setTimeout(restoreOriginal, 3000);
+                    } catch (_) {
+                        restoreOriginal();
+                        window.dispatchEvent(new CustomEvent('__MUSE_DRAWER_CAPTURE_RESPONSE__', {
+                            detail: { requestId: reqId, success: false, text: '' }
+                        }));
+                    }
+                } else {
+                    window.dispatchEvent(new CustomEvent('__MUSE_DRAWER_CAPTURE_RESPONSE__', {
+                        detail: { requestId: reqId, success: false, text: '' }
+                    }));
+                }
+            }.toString()})(${JSON.stringify(requestId)});`;
+
+
+            try {
+                (document.head || document.documentElement).appendChild(script);
+                if (script.parentNode) script.remove();
+            } catch (_) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    cleanup(true);
+                    resolve(null);
+                }
+                return;
+            }
+
+
+            (async () => {
+                try {
+                    moreBtn.dispatchEvent(new PointerEvent('pointerdown', {
+                        bubbles: true,
+                        cancelable: true,
+                        view: window,
+                        button: 0,
+                        pointerType: 'mouse'
+                    }));
+
+
+                    let copyItem = null;
+                    for (let i = 0; i < 10; i++) {
+                        await new Promise(r => setTimeout(r, 50));
+                        copyItem = document.querySelector('[data-testid="hatch-file-editor-copy"]');
+                        if (copyItem) break;
+                    }
+
+
+                    if (!copyItem) {
+                        moreBtn.click();
+                        for (let i = 0; i < 10; i++) {
+                            await new Promise(r => setTimeout(r, 50));
+                            copyItem = document.querySelector('[data-testid="hatch-file-editor-copy"]');
+                            if (copyItem) break;
+                        }
+                    }
+
+
+                    if (copyItem) {
+                        copyItem.click();
+                    } else if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        cleanup(true);
+                        resolve(null);
+                    }
+                } catch (_) {
+                    if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        cleanup(true);
+                        resolve(null);
+                    }
+                }
+            })();
+        });
+    }
+
+
+    async function getMuseDeliverableText() {
+        const isOpen = await ensureMusePreviewOpen();
+        if (!isOpen) return null;
+
+
+        const hookText = await extractMuseDrawerViaBridge();
+        if (typeof hookText === 'string' && hookText.trim().length > 0) {
+            return { contentText: hookText.trim(), fromHook: true };
+        }
+
+
+        const drawer = document.querySelector('div[data-testid="hatch-file-editor"]');
+        if (!drawer) return null;
+
+
+        const contentTarget = drawer.querySelector('[contenteditable="false"]') || drawer;
+        const cleanDrawerNode = (n) => {
+            const clone = n.cloneNode(true);
+            clone.querySelectorAll('button, [role="button"], svg, [data-testid="hatch-file-editor-more-actions"], [data-testid="hatch-file-editor-close"]').forEach(el => el.remove());
+            cleanUniversalNoise(clone);
+            return clone;
+        };
+
+
+        const domMd = domToMarkdown(contentTarget, cleanDrawerNode);
+        if (domMd && domMd.trim().length > 0) {
+            return { contentText: domMd.trim(), fromHook: false };
+        }
+
+
+        const fallbackPlain = (cleanDrawerNode(contentTarget).innerText || '').trim();
+        if (fallbackPlain.length > 0) {
+            return { contentText: sanitizeMarkdownArtifacts(fallbackPlain), fromHook: false };
+        }
+
+
+        return null;
+    }
+
+
+    let isMusePreviewRunning = false;
+
+
+    async function handleMusePreviewAction() {
+        if (isMusePreviewRunning) return;
+        isMusePreviewRunning = true;
+        try {
+            const res = await getMuseDeliverableText();
+            if (!res || !res.contentText || !res.contentText.trim()) {
+                showToast('⚠️ 右側無檔案預覽，已為您複製最後對話內容！', false, 2600);
+                await handleCopyAction('SINGLE_CLEAN');
+                return;
+            }
+            const text = res.contentText.trim();
+            copyToClipboard(text);
+            showToast(`✅ 已成功複製右側預覽 (${res.fromHook ? '無損 Raw MD' : 'DOM 轉譯'}，共 ${text.length} 字)！`);
+        } finally {
+            isMusePreviewRunning = false;
+        }
+    }
+
+
+    function parseDocxToMarkdown(viewerEl) {
+        if (!viewerEl) return '';
+        const clone = viewerEl.cloneNode(true);
+        cleanUniversalNoise(clone);
+
+
+        function walkDocxNode(node) {
+            if (!node) return '';
+            if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+            if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+
+            const tag = node.tagName.toLowerCase();
+            if (tag === 'table') {
+                return parseTableToMarkdown(node);
+            }
+            if (/^h[1-6]$/.test(tag)) {
+                const level = parseInt(tag[1], 10);
+                return `\n\n${'#'.repeat(level)} ${walkDocxChildren(node).trim()}\n\n`;
+            }
+            if (tag === 'p' || tag === 'div') {
+                const text = walkDocxChildren(node).trim();
+                return text ? `\n\n${text}\n\n` : '';
+            }
+            if (tag === 'br') return '\n';
+            if (tag === 'ul' || tag === 'ol') {
+                const isOrdered = tag === 'ol';
+                let itemsMd = '';
+                let index = 1;
+                Array.from(node.children).forEach(child => {
+                    if (child.tagName.toLowerCase() === 'li') {
+                        itemsMd += `${isOrdered ? `${index++}. ` : '* '}${walkDocxChildren(child).trim()}\n`;
                     }
                 });
-
-
-                if (JSON.stringify(order) !== JSON.stringify(targetConfig.siteOrders[currentHost])) {
-                    targetConfig.siteOrders[currentHost] = order;
-                    changed = true;
-                }
+                return `\n\n${itemsMd}\n\n`;
             }
-
-
-            return changed;
+            if (tag === 'strong' || tag === 'b') return `**${walkDocxChildren(node)}**`;
+            if (tag === 'em' || tag === 'i') return `*${walkDocxChildren(node)}*`;
+            return walkDocxChildren(node);
         }
 
 
-        function ensureIdsAndOrders(persistIfChanged = true) {
-            const changed = ensureIdsAndOrdersOnConfig(config);
-            if (changed && persistIfChanged) {
-                mutateAndPersistConfig((latest) => {
-                    ensureIdsAndOrdersOnConfig(latest);
-                });
+        function walkDocxChildren(node) {
+            let res = '';
+            node.childNodes.forEach(c => { res += walkDocxNode(c); });
+            return res;
+        }
+
+
+        const rawMd = walkDocxNode(clone);
+        return rawMd.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+
+    function getZaiPreviewText() {
+        const proseViewers = Array.from(document.querySelectorAll('.markdown-prose, [class*="markdown-prose"]'));
+        for (const p of proseViewers) {
+            const rect = p.getBoundingClientRect();
+            if (rect.left > window.innerWidth * 0.35 && rect.width > 200) {
+                const md = parseZaiProseToMarkdown(p).replace(/\n{3,}/g, '\n\n').trim();
+                if (md && md.length > 0) return md;
             }
         }
 
 
-        ensureIdsAndOrders(true);
+        const docxViewer = document.querySelector('.DocxViewer, div.docx-wrapper, section.docx');
+        if (docxViewer) {
+            const rect = docxViewer.getBoundingClientRect();
+            if (rect.width > 100 && rect.height > 100) {
+                const mdText = parseDocxToMarkdown(docxViewer);
+                return mdText ? mdText.trim() : '';
+            }
+        }
 
 
-        function getOrderedTemplates() {
-            const order = config.siteOrders[currentHost];
-            if (!order || !Array.isArray(order)) {
-                return config.templates;
+        const cmViewers = Array.from(document.querySelectorAll('.cm-editor, .cm-content'));
+        for (const cm of cmViewers) {
+            const rect = cm.getBoundingClientRect();
+            if (rect.width > 200 && rect.height > 200 && rect.right > window.innerWidth * 0.5) {
+                const cmLines = Array.from(cm.querySelectorAll('.cm-line'));
+                let codeText = '';
+                if (cmLines.length > 0) {
+                    codeText = cmLines.map(ln => ln.textContent || '').join('\n');
+                } else {
+                    codeText = cm.innerText || cm.textContent || '';
+                }
+                return codeText ? codeText.trim() : '';
+            }
+        }
+        return '';
+    }
+
+
+    function focusZaiRightmostTab() {
+        const candidates = Array.from(document.querySelectorAll('button, [role="tab"], [role="button"]'));
+        const validTabs = candidates.filter(el => {
+            if (el.closest(`#${UI_CONTAINER_ID}`) || el.closest(`#${FLOATING_ORB_ID}`)) return false;
+            const rect = el.getBoundingClientRect();
+            if (rect.left <= window.innerWidth * 0.35 || rect.top <= 30 || rect.top >= 100 || rect.width < 40) return false;
+            const txt = (el.textContent || '').trim();
+            if (!txt) return false;
+            if (/^(分享|保存到云盘|关闭|close|exit|複製|Copy)$/i.test(txt)) return false;
+            return true;
+        });
+
+
+        if (validTabs.length <= 1) return null;
+
+
+        validTabs.sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left);
+        const rightmostTab = validTabs[0];
+
+
+        const ariaSelected = rightmostTab.getAttribute('aria-selected') === 'true';
+        const cName = typeof rightmostTab.className === 'string' ? rightmostTab.className : '';
+        const isAlreadyActive = ariaSelected || rightmostTab.classList.contains('active') || /bg-[-a-z0-9]+|selected/.test(cName);
+
+
+        if (isAlreadyActive) return null;
+
+
+        rightmostTab.click();
+        return (rightmostTab.textContent || '').trim();
+    }
+
+
+    function closeZaiPreviewDrawer() {
+        const candidates = Array.from(document.querySelectorAll('button, [role="button"]'));
+        const closeBtn = candidates.find(btn => {
+            const rect = btn.getBoundingClientRect();
+            if (rect.left <= window.innerWidth * 0.5 || rect.top > 120) return false;
+            const txt = (btn.textContent || btn.getAttribute('aria-label') || btn.getAttribute('title') || '').trim();
+            if (/close|關閉|关闭|exit/i.test(txt)) return true;
+            const svgPath = btn.querySelector('svg path');
+            if (svgPath) {
+                const d = svgPath.getAttribute('d') || '';
+                if (d.includes('M6 18') || d.includes('M18 6') || d.includes('19 6.41') || d.includes('6.41 19')) {
+                    return true;
+                }
+            }
+            return false;
+        });
+        if (closeBtn) {
+            closeBtn.click();
+            return true;
+        }
+        return false;
+    }
+
+
+    function closeQwenPreviewDrawer() {
+        const closeBtn = document.querySelector('.file-preview-panel button[aria-label="關閉"], .file-preview-panel button[aria-label="关闭"], .file-preview-panel button[aria-label="Close"]');
+        if (closeBtn) {
+            closeBtn.click();
+            return true;
+        }
+        return false;
+    }
+
+
+    async function getClaudeDeliverableText() {
+        if (!isClaudeArtifactActive()) return null;
+
+
+        const rightTablists = Array.from(document.querySelectorAll('[role="tablist"]')).filter(tl => {
+            const r = tl.getBoundingClientRect();
+            return r.left > window.innerWidth * 0.4 && r.top < 120;
+        });
+        if (rightTablists.length > 0) {
+            const rightTabs = Array.from(rightTablists[0].querySelectorAll('[role="tab"], button'));
+            void rightTabs;
+        }
+
+
+        const allButtons = Array.from(document.querySelectorAll('button'));
+        const copyBtns = allButtons.filter(b => {
+            const rect = b.getBoundingClientRect();
+            if (rect.top >= 80 || rect.left <= window.innerWidth * 0.5 || rect.width <= 20) return false;
+            const txt = (b.textContent || b.getAttribute('aria-label') || '').trim();
+            return /^(複製|Copy)$/i.test(txt);
+        });
+
+
+        if (copyBtns.length === 0) {
+            const artifactRegion = document.querySelector('[data-testid*="artifact"], [class*="artifact"], [role="region"]');
+            if (artifactRegion) {
+                return domToMarkdown(artifactRegion, Adapters.Claude.cleanNode);
+            }
+            return null;
+        }
+
+
+        const targetBtn = copyBtns[copyBtns.length - 1];
+        targetBtn.click();
+        await new Promise(r => setTimeout(r, 200));
+
+
+        if (navigator.clipboard && navigator.clipboard.readText) {
+            try {
+                const clipText = await navigator.clipboard.readText();
+                if (clipText && clipText.trim().length > 0) {
+                    return clipText.trim();
+                }
+            } catch (clipErr) {
+                console.warn('⚠️ [AI Copy] Claude 剪貼簿讀取受阻，降級至 DOM 轉譯:', clipErr);
+            }
+        }
+
+
+        const artifactRegion = document.querySelector('[data-testid*="artifact"], [class*="artifact"], [role="region"]');
+        if (artifactRegion) {
+            return domToMarkdown(artifactRegion, Adapters.Claude.cleanNode);
+        }
+        return null;
+    }
+
+
+    async function handleClaudePreviewAction() {
+        const text = await getClaudeDeliverableText();
+        if (!text || !text.trim()) {
+            showToast('⚠️ 右側無 Artifacts 成果物，已為您複製最後對話內容！', false, 2600);
+            await handleCopyAction('SINGLE_CLEAN');
+            return;
+        }
+        copyToClipboard(text);
+        showToast(`✅ 已複製右側 Artifacts 成果物 (共 ${text.length} 字)！`);
+    }
+
+
+    async function getZaiDeliverableText() {
+        const isDrawerOpen = isZaiPreviewActive();
+
+
+        const aiNodes = Adapters.Zai.getAiNodes();
+        let lastTurnContainer = null;
+        if (aiNodes.length > 0) {
+            const lastAiNode = aiNodes[aiNodes.length - 1];
+            lastTurnContainer = lastAiNode.closest('.chat-assistant, [class*="chat-assistant"]') || lastAiNode.parentElement;
+        }
+
+
+        let targetBtn = null;
+        if (lastTurnContainer) {
+            const allButtons = Array.from(lastTurnContainer.querySelectorAll('button, [role="button"]'));
+            const previewButtons = allButtons.filter(b => {
+                const txt = (b.textContent || '').trim();
+                const aria = b.getAttribute('aria-label') || '';
+                const title = b.getAttribute('title') || '';
+                return /^(预览|預覽)$/i.test(txt) || title.includes('预览') || title.includes('預覽') || aria.includes('预览') || aria.includes('預覽');
+            });
+            if (previewButtons.length > 0) {
+                targetBtn = previewButtons[previewButtons.length - 1];
+            }
+        }
+
+
+        if (!targetBtn && !isDrawerOpen) {
+            return null;
+        }
+
+
+        if (!targetBtn && isDrawerOpen) {
+            const switchedFile = focusZaiRightmostTab();
+            if (switchedFile) {
+                showToast(`📑 已自動切換至最新檔案：${switchedFile}`, false, 2200);
+                await new Promise(r => setTimeout(r, 200));
+
+
+                const startTime = Date.now();
+                let tabText = '';
+                let lastObservedTabText = '';
+                let tabStableRounds = 0;
+
+
+                while (Date.now() - startTime < 10000) {
+                    await new Promise(r => setTimeout(r, 200));
+                    tabText = getZaiPreviewText();
+                    if (tabText && tabText.length > 0) {
+                        if (tabText === lastObservedTabText) {
+                            tabStableRounds++;
+                            if (tabStableRounds >= 2) break;
+                        } else {
+                            lastObservedTabText = tabText;
+                            tabStableRounds = 0;
+                        }
+                    }
+                }
+                if (!tabText && lastObservedTabText.length > 0) {
+                    tabText = lastObservedTabText;
+                }
+                await new Promise(r => setTimeout(r, 150));
+                const finalTabText = tabText || getZaiPreviewText();
+                return (finalTabText && finalTabText.trim()) ? finalTabText.trim() : null;
+            }
+            const currentText = getZaiPreviewText();
+            return (currentText && currentText.trim()) ? currentText.trim() : null;
+        }
+
+
+        if (isDrawerOpen && targetBtn) {
+            closeZaiPreviewDrawer();
+            await new Promise(r => setTimeout(r, 250));
+        }
+
+
+        showToast('⏳ 正在自動開啟 Z.AI 成果物抽屜...');
+        targetBtn.click();
+
+
+        const startTime = Date.now();
+        let text = '';
+        let lastObservedText = '';
+        let stableRounds = 0;
+
+
+        while (Date.now() - startTime < 10000) {
+            await new Promise(r => setTimeout(r, 200));
+            text = getZaiPreviewText();
+            if (text && text.length > 0) {
+                if (text === lastObservedText) {
+                    stableRounds++;
+                    if (stableRounds >= 2) break;
+                } else {
+                    lastObservedText = text;
+                    stableRounds = 0;
+                }
+            }
+        }
+
+
+        if (!text && lastObservedText.length > 0) {
+            text = lastObservedText;
+        }
+
+
+        const switchedFile = focusZaiRightmostTab();
+        if (switchedFile) {
+            showToast(`📑 已自動切換至最新檔案：${switchedFile}`, false, 2200);
+            await new Promise(r => setTimeout(r, 200));
+            text = getZaiPreviewText();
+        }
+
+
+        await new Promise(r => setTimeout(r, 150));
+        const finalText = text || lastObservedText || getZaiPreviewText();
+        return (finalText && finalText.trim()) ? finalText.trim() : null;
+    }
+
+
+    async function handleZaiPreviewAction() {
+        const text = await getZaiDeliverableText();
+        if (!text || !text.trim()) {
+            showToast('⚠️ 右側無檔案預覽，已為您複製最後對話內容！', false, 2600);
+            await handleCopyAction('SINGLE_CLEAN');
+            return;
+        }
+        copyToClipboard(text);
+        showToast(`✅ 已複製右側預覽 (共 ${text.length} 字)！`);
+    }
+
+
+    function injectQwenFiberBridge() {
+        if (document.getElementById('qwen-fiber-bridge')) return;
+        const script = document.createElement('script');
+        script.id = 'qwen-fiber-bridge';
+        script.textContent = `(${function () {
+            window.addEventListener('__QWEN_EXTRACT_REQUEST__', () => {
+                const root = document.querySelector('.file-preview-panel .qwen-markdown') || document.querySelector('.file-preview-panel .document-preview-article');
+                if (!root) {
+                    window.dispatchEvent(new CustomEvent('__QWEN_EXTRACT_RESPONSE__', {
+                        detail: { success: false, markdown: '', fromFiber: false, msg: '未偵測到預覽容器' }
+                    }));
+                    return;
+                }
+
+                let rawMarkdown = '';
+                let fromFiber = false;
+
+                function isValidMdString(val) {
+                    if (typeof val !== 'string') return false;
+                    const trimmed = val.trim();
+                    if (!trimmed) return false;
+                    if (/^(?:<svg|<!DOCTYPE)/i.test(trimmed)) return false;
+                    return true;
+                }
+
+                function inspectStateSlot(slot) {
+                    if (!slot || typeof slot !== 'object') return '';
+                    if (Array.isArray(slot)) {
+                        for (let i = 0; i < slot.length; i++) {
+                            const item = slot[i];
+                            if (item && typeof item === 'object' && isValidMdString(item.content)) {
+                                if (item.content.length > 50 || /(^#|\n#|\*\*|\|)/.test(item.content)) {
+                                    return item.content;
+                                }
+                            }
+                        }
+                        for (let i = 0; i < slot.length; i++) {
+                            const item = slot[i];
+                            if (item && typeof item === 'object' && isValidMdString(item.content)) {
+                                return item.content;
+                            }
+                        }
+                    } else if (isValidMdString(slot.content)) {
+                        return slot.content;
+                    }
+                    return '';
+                }
+
+                try {
+                    const fiberKey = Object.keys(root).find(k => k.startsWith('__reactFiber$'));
+                    if (fiberKey) {
+                        let current = root[fiberKey];
+                        let depth = 0;
+                        while (current && depth < 35) {
+                            if (current.memoizedState) {
+                                let s = current.memoizedState;
+                                while (s) {
+                                    const st = s.memoizedState;
+                                    if (isValidMdString(st) && st.length > 50) {
+                                        rawMarkdown = st;
+                                        fromFiber = true;
+                                        break;
+                                    }
+                                    if (st && typeof st === 'object') {
+                                        const found = inspectStateSlot(st);
+                                        if (found) {
+                                            rawMarkdown = found;
+                                            fromFiber = true;
+                                            break;
+                                        }
+                                    }
+                                    s = s.next;
+                                }
+                            }
+                            if (fromFiber) break;
+
+                            if (current.memoizedProps) {
+                                const props = current.memoizedProps;
+                                const priorityKeys = ['content', 'markdown', 'value'];
+                                for (const pk of priorityKeys) {
+                                    const val = props[pk];
+                                    if (isValidMdString(val) && val.length > 50 && /(\n|^#|\*\*|\|)/.test(val)) {
+                                        rawMarkdown = val;
+                                        fromFiber = true;
+                                        break;
+                                    }
+                                }
+                                if (!fromFiber) {
+                                    for (const key of Object.keys(props)) {
+                                        const val = props[key];
+                                        if (isValidMdString(val) && val.length > 50 && /(\n|^#|\*\*|\|)/.test(val)) {
+                                            rawMarkdown = val;
+                                            fromFiber = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if (fromFiber) break;
+
+                            current = current.return;
+                            depth++;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('[AI Copy] Qwen Fiber 提取異常:', err);
+                }
+
+                window.dispatchEvent(new CustomEvent('__QWEN_EXTRACT_RESPONSE__', {
+                    detail: { success: true, markdown: rawMarkdown, fromFiber: fromFiber, msg: '' }
+                }));
+            });
+        }.toString()})();`;
+        (document.head || document.documentElement).appendChild(script);
+    }
+
+
+    async function getQwenDeliverableText() {
+        const turns = Array.from(document.querySelectorAll('.chat-response-message')).filter(t => !t.closest('.file-preview-panel'));
+        let card = null;
+        if (turns.length > 0) {
+            const lastTurn = turns[turns.length - 1];
+            const cards = Array.from(lastTurn.querySelectorAll('.response-present-file-card'));
+            if (cards.length > 0) card = cards[cards.length - 1];
+        } else {
+            const cards = Array.from(document.querySelectorAll('.response-present-file-card')).filter(c => !c.closest('.file-preview-panel'));
+            if (cards.length > 0) card = cards[cards.length - 1];
+        }
+
+
+        if (!card && !isQwenPreviewActive()) {
+            return null;
+        }
+
+
+        if (card && (!isQwenPreviewActive() || !card.classList.contains('response-present-file-card--active'))) {
+            if (isQwenPreviewActive()) {
+                closeQwenPreviewDrawer();
+                await new Promise(r => setTimeout(r, 250));
             }
 
 
-            const templateMap = new Map(config.templates.map(t => [t.id, t]));
-            const ordered = [];
-            order.forEach(id => {
-                if (templateMap.has(id)) {
-                    ordered.push(templateMap.get(id));
-                }
+            let actionBtns = Array.from(card.querySelectorAll('.response-present-file-actions button'));
+            if (actionBtns.length === 0) {
+                actionBtns = Array.from(card.querySelectorAll('button'));
+            }
+            const nonDownloadBtns = actionBtns.filter(b => {
+                const txt = (b.textContent || '').trim();
+                const aria = b.getAttribute('aria-label') || '';
+                const title = b.getAttribute('title') || '';
+                return !/(下載|下载|download)/i.test(`${txt} ${aria} ${title}`);
             });
 
 
-            const orderedIds = new Set(ordered.map(t => t.id));
-            config.templates.forEach(t => {
-                if (!orderedIds.has(t.id)) {
-                    ordered.push(t);
-                }
+            let openBtn = nonDownloadBtns.find(b => {
+                const txt = (b.textContent || '').trim();
+                const aria = b.getAttribute('aria-label') || '';
+                const title = b.getAttribute('title') || '';
+                return /(預覽|预览|preview|eye|view)/i.test(`${txt} ${aria} ${title}`);
             });
+            if (!openBtn && nonDownloadBtns.length > 0) {
+                openBtn = nonDownloadBtns[0];
+            }
 
 
-            return ordered;
+            if (!openBtn && !isQwenPreviewActive()) {
+                return null;
+            }
+
+
+            if (openBtn) {
+                showToast('⏳ 正在自動開啟 Qwen 成果物抽屜...');
+                openBtn.click();
+
+
+                const startTime = Date.now();
+                let isReady = false;
+                let lastObservedText = '';
+                let stableRounds = 0;
+
+
+                while (Date.now() - startTime < 10000) {
+                    const drawer = document.querySelector('.file-preview-panel .qwen-markdown, .file-preview-panel .document-preview-article, .file-preview-panel .cm-editor');
+                    if (drawer) {
+                        const txt = (drawer.innerText || drawer.textContent || '').trim();
+                        if (txt.length > 0) {
+                            if (txt === lastObservedText) {
+                                stableRounds++;
+                                if (stableRounds >= 2) {
+                                    isReady = true;
+                                    break;
+                                }
+                            } else {
+                                lastObservedText = txt;
+                                stableRounds = 0;
+                            }
+                        }
+                    }
+                    await new Promise(r => setTimeout(r, 200));
+                }
+
+
+                if (!isReady && lastObservedText.length > 0) {
+                    isReady = true;
+                }
+                if (!isReady) return null;
+            }
         }
 
 
-        // --- CSS 樣式注入 (解除膠囊色票 !important 與 #gas-ais-footer-dock 寬度鎖死) ---
-        const styleEl = document.createElement('style');
-        styleEl.textContent = `
-            /* --- 通用側邊外側懸掛定位容器 (PPLX / Kimi / DeepSeek / Z.AI) --- */
-            #gas-kimi-wrapper, .gas-dock-wrapper, #gas-pplx-footer-dock {
-                position: absolute !important;
-                right: 100% !important;
-                bottom: 0px !important;
-                margin-right: 12px !important;
-                width: 220px !important;
-                z-index: 1000 !important;
-                height: auto !important;
-                max-height: max-content !important;
-                display: block !important;
-                user-select: none !important;
-                box-sizing: border-box !important;
+        injectQwenFiberBridge();
+        let extractResult = null;
+        try {
+            extractResult = await new Promise((resolve) => {
+                const timer = setTimeout(() => {
+                    window.removeEventListener('__QWEN_EXTRACT_RESPONSE__', onResponse);
+                    resolve({ success: false, markdown: '', fromFiber: false, msg: '提取超時' });
+                }, 3000);
+
+
+                function onResponse(e) {
+                    clearTimeout(timer);
+                    window.removeEventListener('__QWEN_EXTRACT_RESPONSE__', onResponse);
+                    resolve(e.detail || { success: false, markdown: '', fromFiber: false });
+                }
+
+
+                window.addEventListener('__QWEN_EXTRACT_RESPONSE__', onResponse);
+                window.dispatchEvent(new CustomEvent('__QWEN_EXTRACT_REQUEST__'));
+            });
+        } catch (e) {
+            console.warn('⚠️ [AI Copy] Qwen Fiber 橋接通訊異常:', e);
+        }
+
+
+        let contentText = '';
+        let fromFiber = false;
+
+
+        if (extractResult && extractResult.fromFiber && extractResult.markdown && extractResult.markdown.trim().length > 0) {
+            contentText = extractResult.markdown.trim();
+            fromFiber = true;
+        } else {
+            const cmBox = document.querySelector('.file-preview-panel .cm-editor');
+            const mdBox = document.querySelector('.file-preview-panel .qwen-markdown, .file-preview-panel .document-preview-article');
+            if (cmBox) {
+                contentText = sanitizeMarkdownArtifacts(parseCodeBlock(cmBox));
+            } else if (mdBox) {
+                contentText = domToMarkdown(mdBox, Adapters.Qwen.cleanNode);
+            }
+        }
+
+
+        await new Promise(r => setTimeout(r, 150));
+
+
+        if (!contentText || !contentText.trim()) return null;
+        return { contentText: contentText.trim(), fromFiber };
+    }
+
+
+    async function handleQwenPreviewAction() {
+        const result = await getQwenDeliverableText();
+        if (!result || !result.contentText || !result.contentText.trim()) {
+            showToast('⚠️ 右側無檔案預覽，已為您複製最後對話內容！', false, 2600);
+            await handleCopyAction('SINGLE_CLEAN');
+            return;
+        }
+        const text = result.contentText.trim();
+        copyToClipboard(text);
+        showToast(`✅ 已成功複製右側預覽 (${result.fromFiber ? '無損 Raw MD' : 'DOM 轉譯'}，共 ${text.length} 字)！`);
+    }
+
+
+    function injectMiniMaxFiberBridge() {
+        if (document.getElementById('minimax-fiber-bridge')) return;
+        const script = document.createElement('script');
+        script.id = 'minimax-fiber-bridge';
+        script.textContent = `(${function () {
+            window.addEventListener('__MINIMAX_EXTRACT_REQUEST__', () => {
+                const root = document.querySelector('div[data-testid="markdown-view"]') || document.querySelector('div[data-testid="previewer-content"]');
+                if (!root) {
+                    window.dispatchEvent(new CustomEvent('__MINIMAX_EXTRACT_RESPONSE__', {
+                        detail: { success: false, markdown: '', fromFiber: false, msg: '未偵測到成果物容器' }
+                    }));
+                    return;
+                }
+
+                let rawMarkdown = '';
+                let fromFiber = false;
+
+                try {
+                    const fiberKey = Object.keys(root).find(k => k.startsWith('__reactFiber$'));
+                    if (fiberKey) {
+                        let current = root[fiberKey];
+                        let depth = 0;
+                        while (current && depth < 30) {
+                            if (current.memoizedProps) {
+                                for (const key of Object.keys(current.memoizedProps)) {
+                                    const val = current.memoizedProps[key];
+                                    if (typeof val === 'string' && val.length > 100 && /(^#|\n#|\*\*|> )/.test(val)) {
+                                        rawMarkdown = val;
+                                        fromFiber = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (fromFiber) break;
+
+                            if (current.memoizedState) {
+                                let s = current.memoizedState;
+                                while (s) {
+                                    if (typeof s.memoizedState === 'string' && s.memoizedState.length > 100 && /(^#|\n#|\*\*|> )/.test(s.memoizedState)) {
+                                        rawMarkdown = s.memoizedState;
+                                        fromFiber = true;
+                                        break;
+                                    }
+                                    s = s.next;
+                                }
+                            }
+                            if (fromFiber) break;
+
+                            current = current.return;
+                            depth++;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('[AI Copy] Fiber 提取異常:', err);
+                }
+
+                if (!rawMarkdown) {
+                    rawMarkdown = (root.innerText || root.textContent || '').trim();
+                }
+
+                window.dispatchEvent(new CustomEvent('__MINIMAX_EXTRACT_RESPONSE__', {
+                    detail: { success: true, markdown: rawMarkdown, fromFiber: fromFiber, msg: '' }
+                }));
+            });
+        }.toString()})();`;
+        (document.head || document.documentElement).appendChild(script);
+    }
+
+
+    async function getMiniMaxDeliverableText() {
+        injectMiniMaxFiberBridge();
+        const isDrawerOpen = isMiniMaxPreviewActive();
+
+
+        if (isDrawerOpen) {
+            const closeBtn = document.querySelector('button[data-testid="file-tab-close"], div[data-testid="file-panel-close-button"]');
+            if (closeBtn) {
+                closeBtn.click();
+                await new Promise(r => setTimeout(r, 200));
+            }
+        }
+
+
+        const allButtons = Array.from(document.querySelectorAll('button'));
+        const openButtons = allButtons.filter(b => (b.textContent || '').includes('Open file'));
+
+
+        if (openButtons.length === 0) return null;
+
+
+        const matchedBtn = openButtons.slice().reverse().find(b => {
+            const card = b.closest('[class*="card"], [class*="message"], [data-role="assistant"]') || b.parentElement;
+            const txt = card ? card.textContent : '';
+            return /QA|審查|驗收|報告|MD|Artifact/i.test(txt);
+        });
+
+
+        const targetBtn = matchedBtn || openButtons[openButtons.length - 1];
+        showToast('⏳ 正在自動開啟成果物抽屜...');
+        targetBtn.click();
+
+
+        const startTime = Date.now();
+        let isReady = false;
+        let lastObservedText = '';
+        let stableRounds = 0;
+
+
+        while (Date.now() - startTime < 10000) {
+            const drawer = document.querySelector('div[data-testid="markdown-view"], div[data-testid="previewer-content"]');
+            if (drawer) {
+                const txt = (drawer.innerText || drawer.textContent || '').trim();
+                if (txt.length > 0) {
+                    if (txt === lastObservedText) {
+                        stableRounds++;
+                        if (stableRounds >= 2) {
+                            isReady = true;
+                            break;
+                        }
+                    } else {
+                        lastObservedText = txt;
+                        stableRounds = 0;
+                    }
+                }
+            }
+            await new Promise(r => setTimeout(r, 200));
+        }
+
+
+        if (!isReady && lastObservedText.length > 0) {
+            isReady = true;
+        }
+
+
+        if (!isReady) return null;
+
+
+        let extractResult = null;
+        try {
+            extractResult = await new Promise((resolve) => {
+                const timer = setTimeout(() => {
+                    window.removeEventListener('__MINIMAX_EXTRACT_RESPONSE__', onResponse);
+                    resolve({ success: false, markdown: '', fromFiber: false, msg: '提取超時' });
+                }, 3000);
+
+
+                function onResponse(e) {
+                    clearTimeout(timer);
+                    window.removeEventListener('__MINIMAX_EXTRACT_RESPONSE__', onResponse);
+                    resolve(e.detail || { success: false, markdown: '', fromFiber: false });
+                }
+
+
+                window.addEventListener('__MINIMAX_EXTRACT_RESPONSE__', onResponse);
+                window.dispatchEvent(new CustomEvent('__MINIMAX_EXTRACT_REQUEST__'));
+            });
+        } catch (e) {
+            console.warn('⚠️ [AI Copy] Fiber 橋接通訊異常:', e);
+        }
+
+
+        let contentText = '';
+        let fromFiber = false;
+
+
+        if (extractResult && extractResult.success && extractResult.markdown) {
+            contentText = extractResult.markdown;
+            fromFiber = !!extractResult.fromFiber;
+        } else {
+            const fallbackEl = document.querySelector('div[data-testid="markdown-view"], div[data-testid="previewer-content"]');
+            contentText = fallbackEl ? (fallbackEl.innerText || fallbackEl.textContent || '').trim() : '';
+        }
+
+
+        await new Promise(r => setTimeout(r, 150));
+
+
+        return { contentText, fromFiber };
+    }
+
+
+    async function handleMiniMaxDeliverableCopyAction() {
+        const result = await getMiniMaxDeliverableText();
+        if (!result || !result.contentText || !result.contentText.trim()) {
+            showToast('⚠️ 未能提取到有效的成果物內容！', true, 3000);
+            return;
+        }
+
+
+        const { contentText, fromFiber } = result;
+        copyToClipboard(contentText.trim());
+        showToast(`✅ 已成功複製成果物 (${fromFiber ? '無損 Raw MD' : '降級文本'}，共 ${contentText.length} 字)！`);
+    }
+
+
+    async function getAssistantMarkdownText(adapter) {
+        const aiNodes = adapter.getAiNodes();
+        if (aiNodes.length === 0) return '';
+        const lastAi = aiNodes[aiNodes.length - 1];
+
+
+        let markdownText = '';
+        if (typeof adapter.getMarkdownAsync === 'function') {
+            markdownText = await adapter.getMarkdownAsync(lastAi);
+        } else {
+            markdownText = domToMarkdown(lastAi, adapter.cleanNode);
+        }
+
+
+        if (!markdownText || !markdownText.trim()) {
+            markdownText = adapter.cleanNode(lastAi).innerText.trim();
+        }
+        return markdownText;
+    }
+
+
+    function executeSingleMatchSlice(fullText, singlePattern, isCodeBlockTarget) {
+        if (!singlePattern || !singlePattern.trim()) return null;
+        try {
+            let patternStr = singlePattern.trim();
+            let flagsStr = 'i';
+
+
+            if (patternStr.startsWith('/') && patternStr.length > 1) {
+                const lastSlashIndex = findRegexClosingSlash(patternStr);
+                if (lastSlashIndex > 0) {
+                    flagsStr = patternStr.substring(lastSlashIndex + 1);
+                    patternStr = patternStr.substring(1, lastSlashIndex);
+                }
             }
 
-            /* --- AI Studio footer 左側動態寬度外掛容器 (寬度由行內動態計算值主導) --- */
-            #gas-ais-footer-dock {
-                position: absolute !important;
-                right: 100% !important;
-                bottom: 0px !important;
-                margin-right: 6px !important;
-                z-index: 1000 !important;
-                height: auto !important;
-                max-height: max-content !important;
-                display: block !important;
-                user-select: none !important;
-                box-sizing: border-box !important;
+
+            if (isCodeBlockTarget && !flagsStr.includes('g')) {
+                flagsStr += 'g';
             }
 
-            /* --- 側邊欄外側掛載容器 --- */
-            #gas-sidebar-dock-wrapper {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                flex-shrink: 0 !important;
-                margin-top: auto !important;
-                padding: 4px 8px 8px 8px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                z-index: 10 !important;
-                user-select: none !important;
+
+            let regex = new RegExp(patternStr, flagsStr);
+
+
+            if (isCodeBlockTarget && regex.global) {
+                const matches = Array.from(fullText.matchAll(regex));
+                if (matches.length > 0) {
+                    let maxLen = -1;
+                    let bestMatch = '';
+                    matches.forEach(m => {
+                        const candidate = (typeof m[1] !== 'undefined') ? m[1] : m[0];
+                        if (candidate && candidate.length > maxLen) {
+                            maxLen = candidate.length;
+                            bestMatch = candidate;
+                        }
+                    });
+                    if (maxLen >= 0) return bestMatch;
+                }
+            } else {
+                const match = fullText.match(regex);
+                if (match) {
+                    return (typeof match[1] !== 'undefined') ? match[1] : match[0];
+                }
+            }
+        } catch (err) {
+            console.warn('⚠️ [AI Copy] 切片正則解析異常:', err, singlePattern);
+        }
+        return null;
+    }
+
+
+    function executeMatchSlice(fullText, rawPattern, isCodeBlockTarget) {
+        if (!rawPattern || !rawPattern.trim()) return null;
+        if (rawPattern.includes('\n')) {
+            const lines = rawPattern.split('\n');
+            for (let line of lines) {
+                line = line.trim();
+                if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+                const res = executeSingleMatchSlice(fullText, line, isCodeBlockTarget);
+                if (res !== null) return res;
+            }
+            return null;
+        }
+        return executeSingleMatchSlice(fullText, rawPattern, isCodeBlockTarget);
+    }
+
+
+    function sanitizeAffixText(text) {
+        if (!text) return '';
+        let result = text
+            .replace(/^\uFEFF/, '')
+            .replace(/\r\n/g, '\n')
+            .replace(/\r/g, '\n')
+            .replace(/\u00a0/g, ' ');
+
+
+        result = result.replace(/^[ \t]*[—―─_–-]{2,}[ \t]*$/gm, '---');
+        result = result.trimEnd();
+        result = result.replace(/[—―─]{1,2}-?$/g, '---');
+
+
+        if (result.length > 0) {
+            result += '\n\n';
+        }
+        return result;
+    }
+
+
+    async function resolveAffixContent(rawAffixStr, affixType = '前綴') {
+        if (typeof rawAffixStr !== 'string' || !rawAffixStr) return { content: '', isDegraded: false };
+        const trimmed = rawAffixStr.trim();
+        if (!trimmed) return { content: '', isDegraded: false };
+
+
+        const isUrl = /^[^\S\r\n]*https?:\/\/[^\s]+[^\S\r\n]*$/i.test(rawAffixStr);
+        if (!isUrl) {
+            return { content: rawAffixStr, isDegraded: false };
+        }
+
+
+        // OBS-03: 雲端前後綴主機白名單對齊 (@connect docs.google.com / googleusercontent.com)
+        let isAllowedHost = false;
+        try {
+            const parsedUrl = new URL(trimmed);
+            const host = (parsedUrl.hostname || '').toLowerCase();
+            isAllowedHost = host === 'docs.google.com' ||
+                            host === 'googleusercontent.com' ||
+                            host.endsWith('.googleusercontent.com');
+        } catch (_) {
+            isAllowedHost = false;
+        }
+
+
+        if (!isAllowedHost) {
+            showToast('⚠️ 雲端前後綴僅支援 docs.google.com / googleusercontent.com，已自動省略非白名單連結！', true, 3200);
+            return { content: '', isDegraded: true, isNonWhitelist: true };
+        }
+
+
+        showToast(`⏳ 正在從雲端載入${affixType}...`);
+        try {
+            const rawUrl = getGoogleDocRawUrl(trimmed);
+            const rawText = await fetchCloudData(rawUrl);
+
+
+            if (isHtmlResponse(rawText)) {
+                return { content: '', isDegraded: true };
+            }
+            return { content: sanitizeAffixText(rawText), isDegraded: false };
+        } catch (err) {
+            console.warn(`⚠️ [AI Copy] 雲端${affixType}載入失敗:`, err);
+            return { content: '', isDegraded: true };
+        }
+    }
+
+
+    // 【切片酬載組合演算法 (composeSlicePayload)】
+    function composeSlicePayload(prefix, body, rawSuffix) {
+        const p = prefix ?? '';
+        const b = (body ?? '').trim();
+        const s = rawSuffix ?? '';
+        let tail = '\n\n';
+        if (s.endsWith('\n\n')) {
+            tail = s;
+        } else if (s.endsWith('\n')) {
+            tail = s + '\n';
+        } else if (s.length > 0) {
+            tail = s + '\n\n';
+        }
+        return `${p}${b}${tail}`;
+    }
+
+
+    async function handleSliceCopyAction(btnDef) {
+        const adapter = getCurrentAdapter();
+        if (!adapter) {
+            showToast('⚠️ 未辨識出目前運行的 AI 平台！', true);
+            return;
+        }
+
+
+        if (!btnDef || !btnDef.enabled) {
+            showToast('⚠️ 切片規則不存在或未啟用！', true);
+            return;
+        }
+
+
+        const fullText = await getAssistantMarkdownText(adapter);
+        if (!fullText || !fullText.trim()) {
+            showToast('⚠️ 未找到回覆內容！', true);
+            return;
+        }
+
+
+        const rawPattern = (btnDef.pattern || '').trim();
+        const rawPrefix = (typeof btnDef.prefix === 'string') ? btnDef.prefix : '';
+        const rawSuffix = (typeof btnDef.suffix === 'string') ? btnDef.suffix : '';
+
+
+        const prefixRes = await resolveAffixContent(rawPrefix, '前綴');
+        let safePrefix = prefixRes.content;
+        const prefixDegraded = prefixRes.isDegraded;
+        const prefixNonWhitelist = Boolean(prefixRes.isNonWhitelist);
+
+
+        if (safePrefix && safePrefix.trim().length > 0 && !safePrefix.endsWith('\n')) {
+            safePrefix += '\n\n';
+        }
+
+
+        if (btnDef.autoDivider === true && safePrefix && safePrefix.trim().length > 0) {
+            const trimmedPrefix = safePrefix.trimEnd();
+            const prefixLines = trimmedPrefix.split('\n').filter(l => l.trim().length > 0);
+            const lastLine = prefixLines.length > 0 ? prefixLines[prefixLines.length - 1].trim() : '';
+            const dividerRegex = /^(?:[-=*_~—–─]{2,}|[-=*_~—–─]{2,}.+[-=*_~—–─]{2,})$/;
+
+
+            if (!dividerRegex.test(lastLine)) {
+                safePrefix = safePrefix.trimEnd() + '\n\n---\n\n';
+            }
+        }
+
+
+        let safeSuffix = rawSuffix;
+        let suffixNonWhitelist = false;
+        if (safeSuffix === '\n' || safeSuffix === '\n\n') {
+            // 原樣保留純換行
+        } else if (safeSuffix) {
+            const suffixRes = await resolveAffixContent(safeSuffix, '後綴');
+            safeSuffix = suffixRes.content;
+            suffixNonWhitelist = Boolean(suffixRes.isNonWhitelist);
+            if (safeSuffix && safeSuffix.trim().length > 0 && !safeSuffix.startsWith('\n')) {
+                safeSuffix = '\n\n' + safeSuffix;
+            }
+        }
+
+
+        let finalSuffix = safeSuffix;
+        if (btnDef.id === 'm1_btn_3' && !finalSuffix) {
+            finalSuffix = '\n\n';
+        }
+
+
+        if (btnDef.mode === 'replace') {
+            let targetText = fullText;
+            if (rawPattern) {
+                try {
+                    let regex = null;
+                    if (rawPattern.startsWith('/') && rawPattern.length > 1) {
+                        const lastSlashIndex = findRegexClosingSlash(rawPattern);
+                        if (lastSlashIndex > 0) {
+                            const p = rawPattern.substring(1, lastSlashIndex);
+                            const f = rawPattern.substring(lastSlashIndex + 1);
+                            regex = new RegExp(p, f);
+                        } else {
+                            regex = new RegExp(rawPattern, 'gi');
+                        }
+                    } else {
+                        regex = new RegExp(rawPattern, 'gi');
+                    }
+                    targetText = fullText.replace(regex, btnDef.replaceValue || '');
+                } catch (e) {
+                    console.warn('⚠️ [AI Copy] 替換正則語法無效:', e);
+                    showToast('❌ 替換正則語法無效，操作已中止！', true, 4000);
+                    return;
+                }
+            }
+            const finalPayload = composeSlicePayload(safePrefix, targetText, finalSuffix);
+            copyToClipboard(finalPayload);
+            if (prefixNonWhitelist || suffixNonWhitelist) {
+                showToast(`⚠️ 雲端前後綴僅支援 docs.google.com / googleusercontent.com，已自動省略非白名單連結並完成複製！`, true, 3200);
+            } else if (prefixDegraded) {
+                showToast(`⚠️ 雲端前綴載入失敗，本次複製已自動省略前綴！ (已局部清洗：「${btnDef.name}」)`);
+            } else {
+                showToast(`🧹 已局部清洗：「${btnDef.name}」！`);
+            }
+            return;
+        }
+
+
+        let targetText = null;
+        let usedFallback = false;
+
+
+        if (rawPattern) {
+            targetText = executeMatchSlice(fullText, rawPattern, !!btnDef.isCodeBlockTarget);
+        }
+
+
+        if (targetText === null && btnDef.fallbackPattern && btnDef.fallbackPattern.trim()) {
+            targetText = executeMatchSlice(fullText, btnDef.fallbackPattern.trim(), !!btnDef.isCodeBlockTarget);
+            if (targetText !== null) {
+                usedFallback = true;
+            }
+        }
+
+
+        if (targetText !== null) {
+            const finalPayload = composeSlicePayload(safePrefix, targetText, finalSuffix);
+            copyToClipboard(finalPayload);
+
+
+            if (prefixNonWhitelist || suffixNonWhitelist) {
+                showToast(`⚠️ 雲端前後綴僅支援 docs.google.com / googleusercontent.com，已自動省略非白名單連結並複製正文！`, true, 3200);
+            } else if (prefixDegraded) {
+                showToast(`⚠️ 雲端前綴載入失敗，本次複製已自動省略前綴！ (已截取：「${btnDef.name}」)`);
+            } else if (safePrefix && safePrefix.trim()) {
+                showToast(`✂️ 已截取 (含專屬前綴)：「${btnDef.name}」！`);
+            } else if (usedFallback) {
+                showToast(`🛟 已由備援正則截取：「${btnDef.name}」！`);
+            } else {
+                showToast(`✂️ 已精準截取：「${btnDef.name}」！`);
+            }
+        } else {
+            const fallbackAction = globalConfig.aiStudioSettings?.fallbackAction || 'warn_block';
+            if (fallbackAction === 'warn_block') {
+                showToast(`🛑 截取失敗：未找到「${btnDef.name}」目標錨點！`, true, 4000);
+            } else if (fallbackAction === 'lenient_full') {
+                const finalPayload = composeSlicePayload(safePrefix, fullText, finalSuffix);
+                copyToClipboard(finalPayload);
+                showToast(`⚠️ 未在回覆中找到目標錨點，已複製全量文本！`);
+            } else if (fallbackAction === 'custom_string') {
+                const placeholder = globalConfig.aiStudioSettings?.fallbackCustomText || '[ERROR: 錨點切片未命中]';
+                const finalPayload = composeSlicePayload(safePrefix, placeholder, safeSuffix);
+                copyToClipboard(finalPayload);
+                showToast(`⚠️ 未命中目標錨點，已複製失敗佔位字串！`);
+            }
+        }
+    }
+
+
+    // ==========================================
+    // 7.2 跨站點採集多態提取 (7 站雙軌抽屜直取與智能階梯降級)
+    // ==========================================
+    async function extractSiteTextByAction(adapter, action, meta = {}) {
+        let rawText = null;
+
+
+        if (action === 'PREVIEW' || action === 'PREVIEW_CLEAN') {
+            if (adapter.id === 'claude') {
+                const deliverableText = await getClaudeDeliverableText();
+                if (deliverableText && deliverableText.trim()) {
+                    rawText = deliverableText;
+                } else {
+                    rawText = await getAssistantMarkdownText(adapter);
+                }
+            } else if (adapter.id === 'qwen') {
+                const res = await getQwenDeliverableText();
+                if (res && res.contentText && res.contentText.trim()) {
+                    rawText = res.contentText.trim();
+                } else {
+                    rawText = await getAssistantMarkdownText(adapter);
+                }
+            } else if (adapter.id === 'zai') {
+                const deliverableText = await getZaiDeliverableText();
+                if (deliverableText && deliverableText.trim()) {
+                    rawText = deliverableText;
+                } else {
+                    rawText = await getAssistantMarkdownText(adapter);
+                }
+            } else if (adapter.id === 'minimax') {
+                const res = await getMiniMaxDeliverableText();
+                if (!res || !res.contentText || !res.contentText.trim()) {
+                    showToast('⚠️ MiniMax 成果物抽屜未開啟或加載逾時！', true);
+                    return null;
+                }
+                rawText = res.contentText.trim();
+            } else if (adapter.id === 'dola') {
+                const isOpen = await ensureDolaPreviewOpen();
+                if (!isOpen) {
+                    showToast('🛑 [9th: Dola] 無法自動展開右側報告（無卡片或載入逾時）！請手動點開卡片展開預覽，再按 F4 採集。', true, 4000);
+                    return null;
+                }
+
+
+                // 軌 1：同源 iframe React Fiber 橋接直取原文
+                const bridgeText = await extractDolaIframeFiberViaBridge();
+                if (bridgeText && bridgeText.trim()) {
+                    rawText = bridgeText;
+                } else {
+                    // 軌 2：iframe DOM 降級轉譯 / .innerText 保底
+                    const domRes = getDolaDomFallbackText();
+                    if (domRes.text && domRes.text.trim()) {
+                        rawText = domRes.text;
+                        if (domRes.isPotentiallyTruncated && meta && typeof meta === 'object') {
+                            meta.dolaDomTruncated = true;
+                        }
+                    }
+                }
+
+
+                if (!rawText || !rawText.trim()) {
+                    showToast('🛑 [9th: Dola] 右側報告提取失敗，已阻斷入庫！', true, 4000);
+                    return null;
+                }
+            } else if (adapter.id === 'grok') {
+                const res = await getGrokDeliverableText();
+                if (res && res.contentText && res.contentText.trim()) {
+                    rawText = res.contentText.trim();
+                } else {
+                    rawText = await getAssistantMarkdownText(adapter);
+                }
+            } else if (adapter.id === 'muse') {
+                const res = await getMuseDeliverableText();
+                if (res && res.contentText && res.contentText.trim()) {
+                    rawText = res.contentText.trim();
+                } else {
+                    rawText = await getAssistantMarkdownText(adapter);
+                }
+            } else {
+                rawText = await getAssistantMarkdownText(adapter);
+            }
+        } else {
+            rawText = await getAssistantMarkdownText(adapter);
+        }
+
+
+        if (!rawText || !rawText.trim()) return null;
+
+
+        if (action === 'SINGLE_CLEAN' || action === 'PREVIEW_CLEAN') {
+            return rawText.trim();
+        }
+
+
+        const activeProfile = globalConfig.profiles?.[globalConfig.activeProfileId];
+        let prefix = '';
+        let suffix = '\n\n';
+
+
+        if (activeProfile && activeProfile.enabled) {
+            if (activeProfile.enablePrefix !== false) {
+                const pText = (activeProfile.prefixes && activeProfile.prefixes[adapter.id]) || '';
+                prefix = pText ? (pText.endsWith('\n') ? pText : pText + '\n') : '';
+            }
+            if (activeProfile.enableSuffix !== false) {
+                suffix = (activeProfile.suffixes && activeProfile.suffixes[adapter.id]) ?? '\n\n';
+            }
+        }
+
+
+        return `${prefix}${rawText.trim()}${suffix}`;
+    }
+
+
+    async function handleCopyAction(mode) {
+        const adapter = getCurrentAdapter();
+        if (!adapter) {
+            showToast('⚠️ 未辨識出目前運行的 AI 平台！', true);
+            return;
+        }
+
+
+        const activeProfile = globalConfig.profiles?.[globalConfig.activeProfileId];
+        let prefix = '';
+        let suffix = '';
+
+
+        if (mode === 'SINGLE' || mode === 'FULL_THREAD') {
+            if (activeProfile && activeProfile.enabled) {
+                if (activeProfile.enablePrefix !== false) {
+                    const pText = (activeProfile.prefixes && activeProfile.prefixes[adapter.id]) || '';
+                    prefix = pText ? (pText.endsWith('\n') ? pText : pText + '\n') : '';
+                }
+                if (activeProfile.enableSuffix !== false) {
+                    suffix = (activeProfile.suffixes && activeProfile.suffixes[adapter.id]);
+                    if (typeof suffix === 'undefined') suffix = '\n\n';
+                }
+            }
+        }
+
+
+        if (mode === 'SINGLE' || mode === 'SINGLE_CLEAN') {
+            const markdownText = await getAssistantMarkdownText(adapter);
+            if (!markdownText || !markdownText.trim()) {
+                showToast(`⚠️ 未找到 ${adapter.name} 的回覆內容！`, true);
+                return;
             }
 
-            /* --- 主卡片容器本體 --- */
-            #gas-template-injector {
-                --gas-mini-btn-fs: 11px;
-                --gas-max-card-w: 450px;
-                display: flex;
-                flex-direction: column;
-                gap: 6px !important;
-                padding: 8px 10px 10px 10px !important;
-                background: #202124;
-                border: 1px solid #5f6368;
+
+            let finalText = '';
+            if (mode === 'SINGLE_CLEAN') {
+                finalText = markdownText;
+            } else {
+                finalText = `${prefix}${markdownText}${suffix}`;
+            }
+
+
+            copyToClipboard(finalText);
+            const isClean = mode === 'SINGLE_CLEAN';
+            showToast(`✅ 已複製 ${adapter.name} ${isClean ? '乾淨回覆 (無前後綴)' : '最後回覆'}！${(!isClean && (prefix || suffix)) ? ' (含自訂格式)' : ''}`);
+
+
+        } else if (mode === 'FULL_THREAD') {
+            if (adapter.id === 'aistudio' || adapter.id === 'mistral') {
+                showToast(`⚠️ ${adapter.name} 專用模式僅支援複製最後回覆！`, true);
+                return;
+            }
+
+
+            const aiNodes = adapter.getAiNodes();
+            const userNodes = adapter.getUserNodes();
+
+
+            const allMessages = [];
+            userNodes.forEach(node => allMessages.push({ node, isUser: true }));
+            aiNodes.forEach(node => allMessages.push({ node, isUser: false }));
+
+
+            allMessages.sort((a, b) => (a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
+
+
+            if (allMessages.length === 0) {
+                showToast('⚠️ 未找到對話內容！', true);
+                return;
+            }
+
+
+            let fullText = '';
+            for (const msg of allMessages) {
+                if (msg.isUser) {
+                    fullText += `### 👤 User:\n${msg.node.innerText.trim()}\n\n---\n\n`;
+                } else {
+                    let text = domToMarkdown(msg.node, adapter.cleanNode);
+                    if (!text || !text.trim()) text = adapter.cleanNode(msg.node).innerText.trim();
+                    fullText += `### 🤖 ${adapter.name}:\n${text}\n\n========================================\n\n`;
+                }
+            }
+
+
+            const body = fullText.trim();
+            const finalText = `${prefix}${body}${suffix}`;
+            copyToClipboard(finalText);
+            showToast(`✅ 已複製 ${adapter.name} 全對話歷史！${(prefix || suffix) ? ' (含自訂格式)' : ''}`);
+        }
+    }
+
+
+    // ==========================================
+    // 7.3 跨站點採集入庫、滿額自動總結與滾動更新管線
+    // ==========================================
+    async function handleCaptureAction() {
+        const adapter = getCurrentAdapter();
+        if (!adapter) {
+            showToast('⚠️ 未辨識出目前運行的 AI 平台！', true);
+            return;
+        }
+
+
+        const siteId = adapter.id;
+        const siteLabel = ALL_SITE_DEFS[siteId]?.label || adapter.name;
+        const action = globalConfig.qaQueueSettings?.siteActions?.[siteId] || 'SINGLE';
+
+
+        showToast(`⏳ 正在採集 ${siteLabel}...`);
+        const extractMeta = {};
+        const extractedText = await extractSiteTextByAction(adapter, action, extractMeta);
+
+
+        if (!extractedText || !extractedText.trim()) {
+            if (!(siteId === 'dola' && (action === 'PREVIEW' || action === 'PREVIEW_CLEAN'))) {
+                showToast(`⚠️ ${siteLabel} 提取內容為空！`, true);
+            }
+            return;
+        }
+
+
+        const activeProfile = globalConfig.profiles?.[globalConfig.activeProfileId];
+        const affixTag = (activeProfile && activeProfile.enabled && activeProfile.prefixes?.[siteId]) ? activeProfile.prefixes[siteId].trim() : action;
+
+
+        const queue = getQaQueue();
+        queue.items[siteId] = {
+            siteId: siteId,
+            siteLabel: siteLabel,
+            action: action,
+            affixTag: affixTag,
+            content: extractedText.trim() + '\n\n',
+            timestamp: Date.now()
+        };
+        queue.lastUpdated = Date.now();
+        setQaQueue(queue);
+
+
+        updateGearIndicator(true);
+
+
+        const count = Object.keys(queue.items).length;
+        const targetCount = globalConfig.qaQueueSettings?.targetCount ?? 6;
+        const keepQueue = globalConfig.qaQueueSettings?.keepQueueOnAutoSummary ?? true;
+        const truncSuffix = extractMeta.dolaDomTruncated ? ' ⚠️ 含 DOM 降級內容（可能不完整）' : '';
+
+
+        if (targetCount > 0 && count >= targetCount) {
+            const items = Object.values(queue.items || {});
+            const siteOrder = globalConfig.siteTabOrder || ['aistudio', 'deepseek', 'qwen', 'kimi', 'chatgpt', 'claude', 'perplexity', 'zhipu', 'zai', 'mistral', 'minimax', 'dola', 'mimo', 'grok', 'muse'];
+            items.sort((a, b) => {
+                let idxA = siteOrder.indexOf(a.siteId);
+                let idxB = siteOrder.indexOf(b.siteId);
+                if (idxA === -1) idxA = 999;
+                if (idxB === -1) idxB = 999;
+                return idxA - idxB;
+            });
+
+
+            const mergedText = items.map(it => it.content.trim()).join('\n\n===\n\n') + '\n\n';
+            copyToClipboard(mergedText);
+
+
+            if (keepQueue) {
+                showToast(`🎉 [滿額滾動更新] 已將 ${count} 站總結寫入剪貼簿！(佇列已保留，後續採集將自動追加)${truncSuffix}`, false, extractMeta.dolaDomTruncated ? 4200 : 3500);
+            } else {
+                clearQaQueue();
+                showToast(`🎉 [滿額自動總結] 已合併複製 ${count} 站總結至剪貼簿！佇列已清空。${truncSuffix}`, false, extractMeta.dolaDomTruncated ? 4200 : 3500);
+            }
+            return;
+        }
+
+
+        const summaryKey = globalConfig.qaQueueSettings?.summaryHotkey || 'F7';
+        showToast(`📥 [佇列已採集 ${count} 站] ${siteLabel} (${affixTag}) 已暫存！ (按 ${summaryKey} 總結複製)${truncSuffix}`, false, extractMeta.dolaDomTruncated ? 3800 : 2800);
+    }
+
+
+    function handleSummaryAction() {
+        const queue = getQaQueue();
+        const items = Object.values(queue.items || {});
+        const count = items.length;
+
+
+        if (count === 0) {
+            showToast('ℹ️ 採集佇列目前為空，請先在 AI 頁面按採集熱鍵！', true, 2500);
+            return;
+        }
+
+
+        const siteOrder = globalConfig.siteTabOrder || ['aistudio', 'deepseek', 'qwen', 'kimi', 'chatgpt', 'claude', 'perplexity', 'zhipu', 'zai', 'mistral', 'minimax', 'dola', 'mimo', 'grok', 'muse'];
+        items.sort((a, b) => {
+            let idxA = siteOrder.indexOf(a.siteId);
+            let idxB = siteOrder.indexOf(b.siteId);
+            if (idxA === -1) idxA = 999;
+            if (idxB === -1) idxB = 999;
+            return idxA - idxB;
+        });
+
+
+        const mergedText = items.map(it => it.content.trim()).join('\n\n===\n\n') + '\n\n';
+        copyToClipboard(mergedText);
+
+
+        clearQaQueue();
+        showToast(`🎉 已合併複製 ${count} 站 QA 總結至剪貼簿！佇列已清空。`, false, 3200);
+    }
+
+
+    // ==========================================
+    // 8. 模組雙向輪播與膠囊調度體系 (Carousel & Capsule)
+    // ==========================================
+    const MODULE_SEQUENCE = ['module_1', 'module_2', 'module_3'];
+    let lastWheelTimestamp = 0;
+
+
+    function switchModule(direction = 'next') {
+        const curMod = globalConfig.aiStudioSettings?.activeModuleId || 'module_1';
+        let idx = MODULE_SEQUENCE.indexOf(curMod);
+        if (idx === -1) idx = 0;
+
+
+        if (direction === 'next') {
+            idx = (idx + 1) % MODULE_SEQUENCE.length;
+        } else {
+            idx = (idx - 1 + MODULE_SEQUENCE.length) % MODULE_SEQUENCE.length;
+        }
+
+
+        const targetModId = MODULE_SEQUENCE[idx];
+        globalConfig.aiStudioSettings.activeModuleId = targetModId;
+        Storage.set(globalConfig);
+
+
+        const modDef = globalConfig.aiStudioSettings.modules[targetModId];
+        showToast(`🔄 已切換至：【${modDef.badgeText}】${modDef.name}`, false, 1800);
+        mountUI(true);
+    }
+
+
+    // ==========================================
+    // 9. UI 樣式注入 (含 Toast 定位、狀態燈號、穿透契約、微光虛線輪廓與綠鍵永駐)
+    // ==========================================
+    function injectStyles() {
+        const css = `
+            #${UI_CONTAINER_ID} {
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                font-size: 13px;
+                color: #f3f4f6;
+                z-index: 2147483640;
+                position: fixed;
+            }
+
+            /* UX 穿透契約：消除空氣牆 */
+            #${UI_CONTAINER_ID},
+            .ai-copy-btn-bar,
+            .ai-copy-btn-bar-staircase,
+            .ai-copy-left-col,
+            .ai-copy-right-col,
+            .ai-copy-main-row,
+            .ai-copy-sub-row,
+            .ai-copy-sub-row-single,
+            .ai-copy-sub-row-grid,
+            .ai-copy-grid-row {
+                pointer-events: none !important;
+            }
+            .ai-copy-btn,
+            .ai-copy-btn-docx,
+            .ai-copy-btn-purple,
+            .ai-copy-capsule-btn,
+            .ai-copy-icon-btn,
+            .ai-copy-btn-slice,
+            .ai-copy-drag-handle,
+            #${FLOATING_ORB_ID} {
+                pointer-events: auto !important;
+            }
+
+            /* 拖曳中微光輪廓樣式 */
+            .ai-copy-is-dragging {
+                outline: 1.5px dashed rgba(138, 180, 248, 0.7) !important;
+                outline-offset: 3px;
+                background: rgba(15, 23, 42, 0.25) !important;
                 border-radius: 8px;
-                box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-                z-index: 10;
-                box-sizing: border-box !important;
-                font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                box-shadow: 0 0 16px rgba(138, 180, 248, 0.15) !important;
             }
 
-            #gas-template-injector.gas-floating-mode {
-                position: fixed !important;
-                z-index: 2147483640 !important;
-                width: calc(255px + (var(--gas-mini-btn-fs) - 11px) * 8);
-                min-width: 240px !important;
-                max-width: var(--gas-max-card-w) !important;
-                height: auto !important;
-                margin: 0 !important;
-                box-shadow: 0 8px 24px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.08) !important;
-                cursor: default;
-                user-select: none;
-                box-sizing: border-box !important;
-                resize: horizontal !important;
-                overflow: hidden !important;
+            /* 齒輪佇列動態活躍燈號 */
+            .ai-copy-gear-active {
+                background: #f59e0b !important;
+                color: #ffffff !important;
+                border: 1px solid rgba(255, 255, 255, 0.4) !important;
+                box-shadow: 0 0 10px rgba(245, 158, 11, 0.7), 0 4px 12px rgba(0,0,0,0.4) !important;
+                animation: ai-copy-pulse 2s infinite ease-in-out;
+            }
+            @keyframes ai-copy-pulse {
+                0%, 100% { filter: brightness(1); }
+                50% { filter: brightness(1.2); }
             }
 
-            /* 收納態隱藏卡片主體 */
-            #gas-template-injector.gas-collapsed {
-                display: none !important;
+            /* Toast 定位按鈕長亮活躍外發光 */
+            .ai-copy-toast-btn-active {
+                background: #6b21a8 !important;
+                color: #ffffff !important;
+                border: 1px solid rgba(255, 255, 255, 0.5) !important;
+                box-shadow: 0 0 10px rgba(168, 85, 247, 0.8), 0 4px 12px rgba(0,0,0,0.4) !important;
             }
 
-            body:not([data-gas-platform="kimi"]):not([data-gas-platform="docked"]):not([data-gas-platform="sidebar-dock"]) #gas-template-injector:not(.gas-floating-mode):not(.sidebar-injector) {
-                margin: 6px 12px;
-                width: calc(100% - 24px);
-            }
-
-            /* 外側懸掛卡片強制充滿物理外殼 */
-            #gas-pplx-footer-dock #gas-template-injector,
-            #gas-kimi-wrapper #gas-template-injector:not(.gas-floating-mode),
-            .gas-dock-wrapper #gas-template-injector:not(.gas-floating-mode),
-            #gas-ais-footer-dock #gas-template-injector:not(.gas-floating-mode) {
-                width: 100% !important;
-                min-width: 200px !important;
-                max-width: 240px !important;
-                margin: 0 !important;
-                box-shadow: 0 4px 16px rgba(0,0,0,0.45) !important;
-                height: auto !important;
-                flex-shrink: 0 !important;
-                box-sizing: border-box !important;
-            }
-
-            #gas-sidebar-dock-wrapper #gas-template-injector:not(.gas-floating-mode) {
-                width: 100% !important;
-                margin: 0 !important;
-                box-shadow: 0 2px 8px rgba(0,0,0,0.35) !important;
-                height: auto !important;
-                flex-shrink: 0 !important;
-            }
-
-            /* --- 控制列 (高度收斂鎖定 28px) --- */
-            .gas-ui-row-top {
-                display: flex !important;
-                justify-content: space-between !important;
-                align-items: center !important;
-                width: 100%;
-                gap: 4px;
-                height: 28px !important;
-                flex-shrink: 0;
-            }
-            .gas-floating-mode .gas-ui-row-top {
+            #${FLOATING_ORB_ID} {
+                width: 36px;
+                height: 36px;
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
                 cursor: grab;
+                user-select: none;
+                z-index: 2147483640;
+                position: fixed;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                font-size: 11px;
+                font-weight: bold;
+                color: #ffffff;
+                text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+                border: 1.5px solid rgba(255, 255, 255, 0.8);
+                transition: transform 0.2s ease, box-shadow 0.2s ease;
             }
-            .gas-floating-mode .gas-ui-row-top:active {
+            #${FLOATING_ORB_ID}:hover {
+                transform: scale(1.08);
+            }
+            #${FLOATING_ORB_ID}:active {
                 cursor: grabbing;
             }
-            .gas-btn-gear, .gas-btn-collapse {
-                background: transparent;
-                border: none;
-                color: #9aa0a6;
-                font-size: 16px !important;
-                height: 24px !important;
-                width: 24px !important;
-                cursor: pointer;
-                padding: 0 !important;
-                border-radius: 4px;
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                flex-shrink: 0;
-                transition: background-color 0.2s, color 0.2s;
-            }
-            .gas-btn-gear:hover, .gas-btn-collapse:hover {
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-            }
-            .gas-font-size-select {
-                background: #1e1f20;
-                color: #9aa0a6;
-                border: 1px solid #5f6368;
-                border-radius: 4px;
-                padding: 2px 4px;
-                font-size: 11px !important;
-                outline: none;
-                cursor: pointer;
-                height: 24px !important;
-                box-sizing: border-box;
-            }
-            .gas-btn-insert {
-                background: #8ab4f8;
-                color: #202124;
-                border: none;
-                border-radius: 6px;
-                padding: 0 12px !important;
-                font-size: 12px !important;
-                font-weight: bold !important;
-                cursor: pointer;
-                height: 24px !important;
-                flex-shrink: 0;
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                transition: background-color 0.2s, box-shadow 0.2s;
-            }
-            .gas-btn-insert:hover {
-                background: #aecbfa;
-                box-shadow: 0 1px 4px rgba(0,0,0,0.4);
-            }
 
-            /* --- 軌道切換膠囊 (鎖定 28px 高度，嚴禁折行，文字水平置中) --- */
-            .gas-ui-row-mid {
-                display: flex;
-                gap: 6px;
-                width: 100%;
-                height: 28px !important;
-                flex-shrink: 0;
-            }
-            .gas-track-indicators {
-                display: flex;
-                gap: 6px;
-                width: 100%;
-            }
-            .gas-indicator-btn {
-                flex: 1;
-                background: #2d2f31;
-                border: 1px solid #5f6368;
-                color: #9aa0a6;
-                border-radius: 12px;
-                font-size: var(--gas-mini-btn-fs) !important;
-                font-weight: bold;
-                cursor: pointer;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                height: 28px !important;
-                padding: 0 8px !important;
-                white-space: nowrap !important;
-                box-sizing: border-box !important;
-                user-select: none;
-                transition: all 0.2s;
-            }
-            .gas-indicator-btn.active {
-                background: #1e291b; 
-                border-color: #34a853; 
-                color: #e3e3e3;
-                box-shadow: 0 0 4px rgba(52, 168, 83, 0.4);
-            }
-            .gas-led {
-                width: 6px;
-                height: 6px;
-                border-radius: 50%;
-                background: #5f6368; 
-                display: inline-block;
-                flex-shrink: 0;
-                transition: background-color 0.2s, box-shadow 0.2s;
-            }
-            .gas-indicator-btn.active .gas-led {
-                background: #34a853; 
-                box-shadow: 0 0 6px #34a853;
-            }
-
-            /* --- 分類膠囊容器 (雙排版模式支援) --- */
-            .gas-layout-wrap .gas-category-bar {
-                display: flex !important;
-                flex-wrap: wrap !important;
-                align-items: center !important;
-                gap: 5px 6px !important;
-                width: 100% !important;
-                height: auto !important;
-                min-height: 26px !important;
-                max-height: none !important;
-                overflow: visible !important;
-                box-sizing: border-box !important;
-                padding: 2px 0 4px 0 !important;
-                margin-bottom: 4px !important;
-            }
-
-            .gas-layout-scroll .gas-category-bar {
-                display: flex !important;
-                align-items: flex-start !important;
-                gap: 5px !important;
-                width: 100% !important;
-                height: 38px !important;
-                min-height: 38px !important;
-                max-height: 38px !important;
-                overflow-x: auto !important;
-                overflow-y: hidden !important;
-                white-space: nowrap !important;
-                box-sizing: border-box !important;
-                padding-top: 2px !important;
-                padding-bottom: 14px !important;
-                margin-bottom: 2px !important;
-                color-scheme: dark !important;
-                scrollbar-width: thin !important;
-                scrollbar-color: #5f6368 transparent !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar {
-                height: 4px !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar-track {
-                background: transparent !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar-thumb {
-                background: #5f6368 !important;
-                border-radius: 4px !important;
-            }
-            .gas-layout-scroll .gas-category-bar::-webkit-scrollbar-thumb:hover {
-                background: #8ab4f8 !important;
-            }
-
-            /* 分類膠囊按鈕：1:1 等比字級與彈性釋放高度 (嚴禁對 background / border / color 使用 !important) */
-            .gas-cat-btn {
-                background: #2d2f31;
-                border: 1px solid #5f6368;
-                color: #9aa0a6;
-                border-radius: 10px !important;
-                font-size: var(--gas-mini-btn-fs) !important;
-                padding: 2px 10px !important;
-                cursor: pointer;
-                outline: none;
-                flex-shrink: 0;
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                height: auto !important;
-                min-height: 26px !important;
-                max-width: 150px !important;
-                white-space: nowrap !important;
-                overflow: hidden !important;
-                text-overflow: ellipsis !important;
-                box-sizing: border-box !important;
-                transition: all 0.15s ease-in-out;
-            }
-            .gas-cat-btn:hover {
-                background: rgba(255,255,255,0.08);
-                color: #fff;
-            }
-            .gas-cat-btn.active {
-                background: #1a73e8;
-                border-color: #8ab4f8;
-                color: #fff;
-                font-weight: bold;
-            }
-            .gas-cat-btn.empty-cat {
-                opacity: 0.45;
-            }
-
-            /* 下拉選單列 */
-            .gas-ui-row-item {
-                display: flex !important;
-                width: 100% !important;
-                height: 30px !important;
-                min-height: 30px !important;
-                max-height: 30px !important;
-                flex-shrink: 0 !important;
-                box-sizing: border-box !important;
-            }
-            .gas-select {
-                background: #1e1f20;
-                color: #e3e3e3;
-                border: 1px solid #5f6368;
-                border-radius: 6px;
-                padding: 0 8px;
-                cursor: pointer;
-                outline: none;
-                width: 100%; 
-                height: 30px !important;
-                min-height: 30px !important;
-                max-height: 30px !important;
-                box-sizing: border-box;
-                transition: border-color 0.2s, font-size 0.1s;
-                appearance: none; 
-                padding-right: 22px;
-                background-image: url("data:image/svg+xml;utf8,<svg fill='%239aa0a6' height='20' viewBox='0 0 24 24' width='20' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>");
-                background-repeat: no-repeat;
-                background-position: right 4px center;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-            }
-            .gas-select:focus {
-                border-color: #8ab4f8;
-            }
-            .gas-select:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
-                border-color: #3c4043;
-            }
-
-            /* --- 懸浮小光球 (Floating Orb) --- */
-            #gas-floating-orb {
-                position: fixed !important;
-                z-index: 2147483640 !important;
-                width: 36px !important;
-                height: 36px !important;
-                border-radius: 50% !important;
-                background: #1e1f20 !important;
-                border: 1.5px solid #8ab4f8 !important;
-                box-shadow: 0 0 12px rgba(138, 180, 248, 0.6), 0 4px 10px rgba(0,0,0,0.5) !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                cursor: grab !important;
-                user-select: none !important;
-                transition: transform 0.15s, box-shadow 0.2s;
-            }
-            #gas-floating-orb:active {
-                cursor: grabbing !important;
-                transform: scale(0.92) !important;
-            }
-            #gas-floating-orb:hover {
-                box-shadow: 0 0 16px rgba(138, 180, 248, 0.9), 0 6px 14px rgba(0,0,0,0.6) !important;
-            }
-            .gas-orb-icon {
-                font-size: 16px;
-                pointer-events: none;
-            }
-
-            /* --- 側邊吸附把手 (Edge Dock) --- */
-            #gas-edge-dock {
-                position: fixed !important;
-                z-index: 2147483640 !important;
-                width: 14px !important;
-                height: 72px !important;
-                background: #1e1f20 !important;
-                border: 1.5px solid #8ab4f8 !important;
-                box-shadow: 0 0 10px rgba(138, 180, 248, 0.7), 0 2px 8px rgba(0,0,0,0.5) !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                cursor: grab !important;
-                user-select: none !important;
-                transition: width 0.2s, background-color 0.2s, box-shadow 0.2s;
-            }
-            #gas-edge-dock:hover {
-                width: 24px !important;
-                background: #2d2f31 !important;
-                box-shadow: 0 0 15px rgba(138, 180, 248, 0.95), 0 3px 10px rgba(0,0,0,0.6) !important;
-            }
-            #gas-edge-dock.dock-left {
-                left: 0 !important;
-                border-left: none !important;
-                border-radius: 0 8px 8px 0 !important;
-            }
-            #gas-edge-dock.dock-right {
-                right: 0 !important;
-                border-right: none !important;
-                border-radius: 8px 0 0 8px !important;
-            }
-            .gas-dock-handle {
-                font-size: 14px;
-                color: #8ab4f8;
-                font-weight: bold;
-                pointer-events: none;
-            }
-
-            /* 吐司通知與遮罩 */
-            #gas-toast-container {
-                position: fixed;
-                bottom: 24px;
-                right: 24px;
-                z-index: 2147483647;
+            .ai-copy-btn-bar {
                 display: flex;
                 flex-direction: column;
+                align-items: flex-end;
+                gap: 6px;
+            }
+
+            .ai-copy-btn-bar-staircase {
+                display: flex;
+                flex-direction: row;
+                align-items: flex-start;
                 gap: 8px;
-                pointer-events: none;
             }
-            .gas-toast {
-                padding: 10px 18px;
-                border-radius: 6px;
-                font-family: sans-serif;
+
+            .ai-copy-drag-handle {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 18px;
+                height: 26px;
+                color: #9ca3af;
                 font-size: 14px;
-                color: #fff;
-                box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-                opacity: 0;
-                transition: opacity 0.3s, transform 0.3s;
-                transform: translateY(20px);
-                pointer-events: auto;
+                cursor: grab;
+                user-select: none;
+                transition: color 0.15s ease;
             }
-            #gas-modal-overlay, #gas-backup-wizard-overlay, #gas-batch-overlay {
+            .ai-copy-drag-handle:hover {
+                color: #f3f4f6;
+            }
+            .ai-copy-drag-handle:active {
+                cursor: grabbing;
+            }
+
+            .ai-copy-left-col {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+                align-items: flex-end;
+            }
+            .ai-copy-right-col {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+                align-items: flex-start;
+            }
+
+            .ai-copy-main-row {
+                display: flex;
+                gap: 8px;
+                align-items: center;
+            }
+
+            .ai-copy-sub-row {
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: flex-end;
+                gap: 6px;
+                max-width: 420px;
+            }
+            .ai-copy-sub-row-single {
+                display: flex;
+                flex-direction: row;
+                flex-wrap: nowrap;
+                justify-content: flex-end;
+                gap: 6px;
+            }
+            .ai-copy-sub-row-grid {
+                display: flex;
+                flex-direction: column;
+                align-items: flex-end;
+                gap: 6px;
+            }
+            .ai-copy-grid-row {
+                display: flex;
+                flex-direction: row;
+                gap: 6px;
+                justify-content: flex-end;
+            }
+
+            .ai-copy-btn {
+                background: #2563eb;
+                color: #ffffff;
+                border: none;
+                padding: 8px 14px;
+                border-radius: 20px;
+                font-size: 13px;
+                font-weight: 600;
+                cursor: pointer;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+                transition: background 0.2s ease, opacity 0.2s ease, filter 0.2s ease;
+                user-select: none;
+                white-space: nowrap;
+            }
+            .ai-copy-btn:hover { background: #1d4ed8; }
+
+            .ai-copy-btn-docx {
+                background: #10b981 !important;
+                color: #ffffff !important;
+                border: none;
+                padding: 8px 14px;
+                border-radius: 20px;
+                font-size: 13px;
+                font-weight: 600;
+                cursor: pointer;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+                transition: background 0.2s ease, opacity 0.2s ease, filter 0.2s ease;
+                user-select: none;
+                white-space: nowrap;
+                opacity: 1 !important;
+                filter: none !important;
+            }
+            .ai-copy-btn-docx:hover { background: #059669 !important; }
+            .ai-copy-btn-docx:active { background: #047857 !important; }
+
+            .ai-copy-btn-purple {
+                background: #7c3aed;
+                color: #ffffff;
+                border: none;
+                padding: 7px 13px;
+                border-radius: 20px;
+                font-size: 12px;
+                font-weight: 600;
+                cursor: pointer;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+                transition: background 0.2s ease;
+                user-select: none;
+                white-space: nowrap;
+            }
+            .ai-copy-btn-purple:hover { background: #6d28d9; }
+
+            .ai-copy-capsule-btn {
+                border: 1px solid rgba(255,255,255,0.3);
+                padding: 4px 10px;
+                height: 26px;
+                border-radius: 13px;
+                font-size: 12px;
+                font-weight: bold;
+                color: #ffffff;
+                cursor: pointer;
+                box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+                transition: transform 0.15s ease, filter 0.15s ease;
+                user-select: none;
+                white-space: nowrap;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            .ai-copy-capsule-btn:hover {
+                filter: brightness(1.15);
+                transform: translateY(-1px);
+            }
+
+            .ai-copy-icon-btn {
+                background: #374151;
+                color: #ffffff;
+                border: none;
+                height: 28px;
+                padding: 0 9px;
+                border-radius: 14px;
+                font-size: 13px;
+                cursor: pointer;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+                transition: background 0.2s ease, box-shadow 0.2s ease;
+                user-select: none;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            .ai-copy-icon-btn:hover { background: #4b5563; }
+
+            .ai-copy-btn-slice {
+                border: none;
+                padding: 7px 12px;
+                border-radius: 20px;
+                font-size: 12px;
+                font-weight: 600;
+                color: #ffffff;
+                cursor: pointer;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+                transition: background 0.2s ease;
+                user-select: none;
+                white-space: nowrap;
+            }
+            .ai-copy-slice-0 { background: #059669; }
+            .ai-copy-slice-0:hover { background: #047857; }
+            .ai-copy-slice-1 { background: #d97706; }
+            .ai-copy-slice-1:hover { background: #b45309; }
+            .ai-copy-slice-2 { background: #0891b2; }
+            .ai-copy-slice-2:hover { background: #0e7490; }
+            .ai-copy-slice-3 { background: #e11d48; }
+            .ai-copy-slice-3:hover { background: #be123c; }
+            .ai-copy-slice-4 { background: #4f46e5; }
+            .ai-copy-slice-4:hover { background: #4338ca; }
+
+            .ai-copy-toast-node {
+                position: fixed;
+                bottom: 80px;
+                right: 24px;
+                background: linear-gradient(135deg, rgba(88, 28, 135, 0.95), rgba(124, 58, 237, 0.92));
+                color: #ffffff !important;
+                padding: 10px 18px;
+                border-radius: 8px;
+                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4), 0 0 12px rgba(124, 58, 237, 0.3) !important;
+                font-size: 18px;
+                font-weight: 600;
+                z-index: 2147483647;
+                opacity: 0;
+                transition: opacity 0.3s ease, transform 0.3s ease;
+                transform: translate(-50%, 10px);
+                pointer-events: none;
+                user-select: none;
+                white-space: nowrap;
+            }
+
+            .ai-copy-toast-node.ai-copy-toast-active {
+                pointer-events: auto !important;
+                cursor: grab !important;
+                transition: none !important;
+            }
+            .ai-copy-toast-node.ai-copy-toast-active:active {
+                cursor: grabbing !important;
+            }
+
+            /* Modal 彈窗樣式 */
+            #${MODAL_OVERLAY_ID} {
                 position: fixed;
                 top: 0;
                 left: 0;
                 width: 100vw;
                 height: 100vh;
-                background: rgba(0, 0, 0, 0.7);
-                z-index: 2147483645;
+                background: rgba(0, 0, 0, 0.75);
+                z-index: 2147483647;
                 display: flex;
                 justify-content: center;
                 align-items: center;
-                font-family: sans-serif;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             }
-            #gas-batch-overlay {
-                z-index: 2147483646 !important;
-            }
-            
-            #gas-modal {
-                --gas-modal-fs: 20px;
-                --gas-modal-inner-fs: 11px;
-                font-size: var(--gas-modal-fs) !important;
+
+            #ai-copy-modal {
+                width: 820px;
+                max-width: 95vw;
+                height: 620px;
+                max-height: 90vh;
                 background: #202124;
                 color: #e8eaed;
                 border: 1px solid #5f6368;
                 border-radius: 8px;
-                width: 820px;
-                max-width: 95%;
                 display: flex;
                 flex-direction: column;
-                box-shadow: 0 12px 24px rgba(0,0,0,0.5);
+                box-shadow: 0 12px 24px rgba(0,0,0,0.6);
                 overflow: hidden;
             }
-            .gas-modal-header {
+
+            .ai-copy-modal-header {
                 padding: 14px 16px;
                 border-bottom: 1px solid #5f6368;
-                font-size: calc(var(--gas-modal-fs) * 1.05) !important;
+                font-size: 15px;
                 font-weight: bold;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
                 background: #1e1f20;
             }
-            .gas-close-x {
+            .ai-copy-close-x {
                 background: none;
                 border: none;
                 color: #9aa0a6;
-                font-size: 22px;
+                font-size: 20px;
                 cursor: pointer;
-                padding: 0;
                 line-height: 1;
             }
-            .gas-close-x:hover { color: #fff; }
+            .ai-copy-close-x:hover { color: #fff; }
 
-            .gas-modal-two-col-body {
+            .ai-copy-modal-body {
                 display: flex;
-                height: 490px; 
+                flex: 1;
                 overflow: hidden;
             }
-            .gas-modal-sidebar-tabs {
-                width: max-content;
+
+            .ai-copy-modal-sidebar-tabs {
+                width: 165px;
                 min-width: 155px;
-                max-width: 210px;
+                background: #1e1f20;
                 border-right: 1px solid #5f6368;
                 display: flex;
                 flex-direction: column;
                 gap: 4px;
                 padding: 10px 0;
-                background: #1e1f20;
                 flex-shrink: 0;
             }
-            .gas-side-tab {
+            .ai-copy-side-tab {
                 background: transparent;
                 border: none;
                 color: #9aa0a6;
                 text-align: left;
-                padding: 12px 16px;
-                font-size: var(--gas-modal-fs) !important;
+                padding: 11px 16px;
+                font-size: 13px;
                 cursor: pointer;
                 border-left: 3px solid transparent;
                 transition: all 0.2s;
@@ -1253,5510 +6264,2785 @@
                 outline: none;
                 white-space: nowrap;
             }
-            .gas-side-tab:hover {
+            .ai-copy-side-tab:hover {
                 background: rgba(255, 255, 255, 0.04);
                 color: #fff;
             }
-            .gas-side-tab.active {
+            .ai-copy-side-tab.active {
                 color: #8ab4f8;
                 background: rgba(138, 180, 248, 0.08);
                 border-left-color: #8ab4f8;
             }
-            .gas-modal-content-pane {
+
+            .ai-copy-modal-content-pane {
                 flex: 1;
                 padding: 16px;
-                overflow-y: auto; 
-                background: #202124;
-                box-sizing: border-box;
-                font-size: var(--gas-modal-fs) !important;
-                display: flex;
-                flex-direction: column;
-            }
-            
-            #gas-modal input, #gas-modal select, #gas-modal textarea, #gas-modal button, #gas-modal span, #gas-modal div, #gas-modal p {
-                font-size: inherit;
-            }
-
-            .gas-sort-num-input {
-                width: 45px;
-                text-align: center;
-                background: #1e1f20;
-                border: 1px solid #5f6368;
-                color: #fff;
-                border-radius: 4px;
-                padding: 2px;
-                font-size: calc(var(--gas-modal-fs) * 0.85) !important;
-                outline: none;
-            }
-            .gas-sort-num-input:focus { border-color: #8ab4f8; }
-
-            .gas-pane-site {
-                display: flex;
-                flex-direction: column;
-                height: 100%;
-                box-sizing: border-box;
-            }
-            
-            #gas-modal-list-local,
-            #gas-modal-list-cloud,
-            .gas-site-list-container {
-                font-size: var(--gas-modal-inner-fs, 11px) !important;
-                flex: 1 !important; 
                 overflow-y: auto;
-                border: 1px solid #5f6368;
-                border-radius: 4px;
-                padding: 6px;
-                margin-bottom: 12px;
-            }
-            #gas-modal-list-local *,
-            #gas-modal-list-cloud *,
-            .gas-site-list-container * {
-                font-size: inherit !important;
-            }
-
-            /* 按鈕盒模型標準化 */
-            .gas-btn-action-green {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 12px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: #1e8e3e !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-action-green:hover { background: #34a853 !important; }
-
-            .gas-btn-action-outline {
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 12px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: transparent !important;
-                color: #9aa0a6 !important;
-                border: 1px solid #5f6368 !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                transition: background-color 0.2s, color 0.2s, border-color 0.2s !important;
-            }
-            .gas-btn-action-outline:hover {
-                background: rgba(255, 255, 255, 0.08) !important;
-                color: #ffffff !important;
-                border-color: #9aa0a6 !important;
-            }
-
-            .gas-btn-action-primary {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 14px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: #8ab4f8 !important;
-                color: #202124 !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-action-primary:hover { background: #aecbfa !important; }
-
-            .gas-btn-copy-json {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 10px !important;
-                font-size: 13px !important;
-                background: #1a73e8 !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                font-weight: bold !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-copy-json:hover { background: #4285f4 !important; }
-
-            .gas-btn-download-json {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 10px !important;
-                font-size: 13px !important;
-                background: #5c6bc0 !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                font-weight: bold !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-download-json:hover { background: #7986cb !important; }
-
-            .gas-btn-action-amber {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                min-height: 34px !important;
-                height: 34px !important;
-                flex-shrink: 0 !important;
-                flex-grow: 0 !important;
-                padding: 6px 12px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                background: #ea8600 !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 4px !important;
-                transition: background-color 0.2s !important;
-            }
-            .gas-btn-action-amber:hover { background: #fb8c00 !important; }
-
-            .gas-sync-btn-group {
-                display: flex !important;
-                gap: 8px !important;
-                width: 100% !important;
-                box-sizing: border-box !important;
-            }
-            .gas-sync-btn-group > button { flex: 1 !important; }
-
-            /* --- 膠囊配置頁籤專屬樣式 --- */
-            .gas-swatch-btn {
-                width: 24px !important;
-                height: 24px !important;
-                min-width: 24px !important;
-                min-height: 24px !important;
-                border-radius: 5px !important;
-                border: 1px solid rgba(255, 255, 255, 0.35) !important;
-                cursor: pointer !important;
-                padding: 0 !important;
-                flex-shrink: 0 !important;
-                transition: transform 0.12s, box-shadow 0.12s !important;
-            }
-            .gas-swatch-btn:hover {
-                transform: scale(1.1) !important;
-                box-shadow: 0 0 6px rgba(255, 255, 255, 0.5) !important;
-            }
-            .gas-capsule-mini-btn {
-                background: #2d2f31 !important;
-                color: #e8eaed !important;
-                border: 1px solid #5f6368 !important;
-                border-radius: 4px !important;
-                padding: 3px 7px !important;
-                font-size: 11px !important;
-                cursor: pointer !important;
-                white-space: nowrap !important;
-                flex-shrink: 0 !important;
-                height: 26px !important;
-                box-sizing: border-box !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-            }
-            .gas-capsule-mini-btn:hover {
-                background: rgba(255, 255, 255, 0.12) !important;
-                color: #ffffff !important;
-            }
-
-            /* --- Tab 5 佈局 --- */
-            .gas-export-top-grid {
-                display: grid !important;
-                grid-template-columns: 1fr 1fr !important;
-                gap: 12px !important;
-                width: 100% !important;
-                box-sizing: border-box !important;
-                margin-bottom: 12px !important;
-            }
-            .gas-sync-card, .gas-export-card {
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                padding: 12px !important;
-                border-radius: 6px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                justify-content: space-between !important;
-                box-sizing: border-box !important;
-            }
-            .gas-card-header {
-                font-weight: bold !important;
-                margin-bottom: 8px !important;
-                font-size: 14px !important;
-                color: #8ab4f8 !important;
-                display: flex !important;
-                justify-content: space-between !important;
-                align-items: center !important;
-            }
-            .gas-floating-link-btn {
-                color: #8ab4f8 !important;
-                font-size: 12px !important;
-                text-decoration: none !important;
-                cursor: pointer !important;
-                font-weight: normal !important;
-                padding: 2px 6px !important;
-                border-radius: 4px !important;
-                background: rgba(138, 180, 248, 0.08) !important;
-                border: 1px solid rgba(138, 180, 248, 0.3) !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                gap: 2px !important;
-                white-space: nowrap !important;
-                transition: all 0.2s !important;
-            }
-            .gas-floating-link-btn:hover {
-                background: rgba(138, 180, 248, 0.2) !important;
-                color: #aecbfa !important;
-            }
-            .gas-floating-link-btn.disabled {
-                opacity: 0.35 !important;
-                pointer-events: none !important;
-                border-color: #5f6368 !important;
-                color: #9aa0a6 !important;
-            }
-
-            #gas-json-sync-input {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                background: #1e1f20 !important;
-                border: 1px solid #5f6368 !important;
-                color: #fff !important;
-                padding: 6px 8px !important;
-                border-radius: 4px !important;
-                font-size: 13px !important;
-                margin-bottom: 8px !important;
-                outline: none !important;
-            }
-            #gas-json-sync-input:focus { border-color: #8ab4f8 !important; }
-
-            .gas-export-stacked-btns {
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 8px !important;
-                width: 100% !important;
-                box-sizing: border-box !important;
-                justify-content: center !important;
-            }
-
-            /* 常用雲端連結手風琴卡片 */
-            .gas-custom-links-card {
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                padding: 12px !important;
-                border-radius: 6px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 8px !important;
-                box-sizing: border-box !important;
-                margin-bottom: 12px !important;
-            }
-            .gas-accordion-toggle-btn {
-                background: transparent !important;
-                border: 1px solid #5f6368 !important;
-                color: #aecbfa !important;
-                padding: 2px 8px !important;
-                border-radius: 4px !important;
-                font-size: 12px !important;
-                cursor: pointer !important;
-            }
-            .gas-custom-link-slot {
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 4px !important;
-                background: #1e1f20 !important;
-                border: 1px solid rgba(255, 255, 255, 0.08) !important;
-                border-radius: 6px !important;
-                padding: 6px 8px !important;
-            }
-            .gas-slot-header-row {
-                display: flex !important;
-                justify-content: space-between !important;
-                align-items: center !important;
-                gap: 8px !important;
-                width: 100% !important;
-            }
-            .gas-link-name-input {
-                flex: 1 !important;
-                background: transparent !important;
-                border: none !important;
-                border-bottom: 1px solid #5f6368 !important;
-                color: #fff !important;
-                padding: 2px 4px !important;
-                font-size: 13px !important;
-                font-weight: bold !important;
-                outline: none !important;
-            }
-            .gas-link-name-input:focus { border-bottom-color: #8ab4f8 !important; }
-            .gas-slot-url-row {
-                width: 100% !important;
-                padding-top: 4px !important;
-            }
-            .gas-link-url-input {
-                width: 100% !important;
-                box-sizing: border-box !important;
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                color: #e8eaed !important;
-                padding: 4px 8px !important;
-                border-radius: 4px !important;
-                font-size: 12px !important;
-                outline: none !important;
-            }
-            .gas-link-url-input:focus { border-color: #8ab4f8 !important; }
-
-            /* 完整遷移卡片 */
-            .gas-wizard-card {
-                background: #2d2f31 !important;
-                border: 1px solid #5f6368 !important;
-                padding: 12px !important;
-                border-radius: 6px !important;
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 8px !important;
-                box-sizing: border-box !important;
-            }
-
-            /* 備份精靈與批次精靈彈窗 */
-            #gas-backup-wizard-modal, #gas-batch-modal {
                 background: #202124;
                 color: #e8eaed;
-                border: 1px solid #5f6368;
-                border-radius: 8px;
-                width: 480px;
-                max-width: 95%;
-                display: flex;
-                flex-direction: column;
-                box-shadow: 0 16px 32px rgba(0,0,0,0.6);
-            }
-            .gas-wizard-body, .gas-batch-body {
-                padding: 16px;
                 display: flex;
                 flex-direction: column;
                 gap: 12px;
-                font-size: 13px;
+                box-sizing: border-box;
             }
-            .gas-wizard-tip {
-                color: #9aa0a6;
-                font-size: 12px;
-                margin: 0;
-                line-height: 1.4;
+            .ai-copy-modal-content-pane::-webkit-scrollbar { width: 6px; }
+            .ai-copy-modal-content-pane::-webkit-scrollbar-thumb {
+                background: #4b5563;
+                border-radius: 3px;
             }
-            .gas-checkbox-row {
-                display: flex;
-                align-items: center;
-                gap: 8px;
-                cursor: pointer;
-            }
-            .gas-checkbox-row input[type="checkbox"] {
-                cursor: pointer;
-                width: 15px;
-                height: 15px;
-            }
-            .gas-wizard-footer, .gas-batch-footer {
-                padding: 12px 16px;
+
+            .ai-copy-modal-footer {
+                padding: 10px 16px;
                 border-top: 1px solid #5f6368;
                 display: flex;
-                gap: 10px;
                 justify-content: flex-end;
                 background: #1e1f20;
             }
 
-            /* 核心防護：嚴禁全域隱藏 #gas-template-injector，僅針對側欄掛載態生效 */
-            [data-state="collapsed"] .sidebar-injector, 
-            [data-state="closed"] .sidebar-injector, 
-            .collapsed .sidebar-injector, 
-            [data-sidebar-collapsible="icon"] .sidebar-injector { 
-                display: none !important; 
+            .ai-copy-btn-primary {
+                background: #8ab4f8;
+                color: #202124;
+                border: none;
+                padding: 6px 16px;
+                border-radius: 4px;
+                font-weight: bold;
+                font-size: 13px;
+                cursor: pointer;
+                transition: background 0.2s;
             }
+            .ai-copy-btn-primary:hover { background: #aecbfa; }
 
-            .sidebar-injector {
-                flex-shrink: 0 !important;
-                margin: 6px auto !important; 
-                width: calc(100% - 16px) !important;
-                box-sizing: border-box !important;
+            .ai-copy-btn-secondary {
+                background: #3c4043;
+                color: #e8eaed;
+                border: 1px solid #5f6368;
+                padding: 6px 12px;
+                border-radius: 4px;
+                font-size: 12px;
+                cursor: pointer;
+                transition: background 0.2s;
+            }
+            .ai-copy-btn-secondary:hover { background: #4b5563; }
+
+            .ai-copy-card-subtabs {
+                display: flex;
+                gap: 4px;
+                align-items: center;
+            }
+            .ai-copy-card-subtab-btn {
+                height: 24px;
+                border-radius: 4px;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 0 8px;
+                cursor: pointer;
+                transition: all 0.2s;
+                white-space: nowrap;
+                user-select: none;
+                background: transparent;
+                color: #9aa0a6;
+                border: 1px solid #5f6368;
+            }
+            .ai-copy-card-subtab-btn:hover {
+                color: #ffffff;
+                background: rgba(255, 255, 255, 0.05);
+            }
+            .ai-copy-card-subtab-btn.active {
+                background: rgba(138, 180, 248, 0.15);
+                color: #8ab4f8;
+                border-color: #8ab4f8;
             }
         `;
-        nativeAppend.call(document.head || document.documentElement, styleEl);
 
 
-        // --- 吐司訊息系統 (Toast) ---
-        function showToast(message, type = 'success') {
-            if (!document.body) return;
-            let toastContainer = document.getElementById('gas-toast-container');
-            if (!toastContainer) {
-                toastContainer = document.createElement('div');
-                toastContainer.id = 'gas-toast-container';
-                nativeAppend.call(document.body, toastContainer);
-            }
-            const toast = document.createElement('div');
-            toast.className = 'gas-toast';
-            toast.style.background = type === 'success' ? '#1e8e3e' : '#d93025';
-            toast.textContent = message;
+        if (typeof GM_addStyle !== 'undefined') {
+            GM_addStyle(css);
+        } else {
+            const style = document.createElement('style');
+            style.textContent = css;
+            (document.head || document.documentElement).appendChild(style);
+        }
+    }
 
 
-            nativeAppend.call(toastContainer, toast);
-            toast.offsetHeight; 
-            toast.style.opacity = '1';
-            toast.style.transform = 'translateY(0)';
+    // ==========================================
+    // 10. 座標管理、視窗邊界限制與 5px 動靜分離
+    // ==========================================
+    function clampContainerToViewport(container) {
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
 
 
-            setTimeout(() => {
-                toast.style.opacity = '0';
-                toast.style.transform = 'translateY(-20px)';
-                setTimeout(() => { safeRemove(toast); }, 300);
-            }, 2500);
+        let currentLeft = rect.left;
+        let currentTop = rect.top;
+
+
+        if (rect.bottom > vh - 10) {
+            currentTop = Math.max(10, vh - rect.height - 10);
+        }
+        if (currentTop < 10) {
+            currentTop = 10;
+        }
+        if (rect.right > vw - 10) {
+            currentLeft = Math.max(10, vw - rect.width - 10);
+        }
+        if (currentLeft < 10) {
+            currentLeft = 10;
         }
 
 
-        // --- 定位目標輸入框 (跨平台 + V3.0.6 Grok 隔離隱藏 textarea 與 Perplexity 解除 #ask-input 依賴) ---
-        function getTargetInput() {
-            const host = window.location.hostname;
-
-
-            // Grok 平台 (嚴格鎖定 [contenteditable="true"] 並經 isVisibleInput 過濾，隔離 body 隱藏 textarea 陷阱)
-            if (host.includes('grok.com')) {
-                let el = Array.from(document.querySelectorAll('div.tiptap.ProseMirror[data-query-bar-editor][contenteditable="true"]')).find(isVisibleInput);
-                if (!el) el = Array.from(document.querySelectorAll('[data-testid="chat-input"] [contenteditable="true"]')).find(isVisibleInput);
-                if (!el) el = Array.from(document.querySelectorAll('div.ProseMirror[contenteditable="true"]')).find(isVisibleInput);
-                if (!el) el = Array.from(document.querySelectorAll('div[role="textbox"][contenteditable="true"]')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // ChatGPT 平台
-            if (host.includes('chatgpt.com')) {
-                let el = document.querySelector('div.ProseMirror[contenteditable="true"]');
-                if (!el) el = document.querySelector('#prompt-textarea');
-                if (!el) el = Array.from(document.querySelectorAll('div[contenteditable="true"], textarea')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // MiniMax Agent & Code 平台 (放寬網域至 minimax.io 並強制要求 [contenteditable="true"])
-            if (host.includes('minimax.io')) {
-                let el = document.querySelector('div[data-testid="message-textarea"].tiptap.ProseMirror[contenteditable="true"]');
-                if (!el) el = document.querySelector('div[data-testid="message-textarea"][contenteditable="true"]');
-                if (!el) el = Array.from(document.querySelectorAll('.tiptap.ProseMirror[contenteditable="true"]')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Xiaomi MiMo 平台
-            if (host.includes('mimo.mi.com')) {
-                let el = document.querySelector('div.relative.rounded-2xl textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Dola AI 平台
-            if (host.includes('dola.com')) {
-                let el = document.querySelector('div.tiptap.ProseMirror[contenteditable="true"]');
-                if (!el) el = Array.from(document.querySelectorAll('.ProseMirror[contenteditable="true"], div[contenteditable="true"]')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Z.AI 平台
-            if (host.includes('chat.z.ai')) {
-                let el = document.querySelector('textarea[placeholder*="输入消息"]');
-                if (!el) el = document.querySelector('textarea[placeholder*="輸入消息"]');
-                if (!el) el = document.querySelector('.chat-input textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // Perplexity 平台定位器 (解除已移除之 #ask-input 強依賴)
-            if (host.includes('perplexity.ai')) {
-                let el = Array.from(document.querySelectorAll('div[data-lexical-editor="true"][contenteditable="true"]')).find(isVisibleInput);
-                if (!el) el = Array.from(document.querySelectorAll('div[role="textbox"][contenteditable="true"]')).find(isVisibleInput);
-                if (!el) el = Array.from(document.querySelectorAll('textarea, div[contenteditable="true"]')).find(isVisibleInput);
-                return el || null;
-            }
-
-
-            // Kimi 平台
-            if (host.includes('kimi.ai') || host.includes('moonshot.cn') || host.includes('kimi.com')) {
-                let el = document.querySelector('div.chat-input-editor[contenteditable="true"]');
-                if (!el) el = document.querySelector('.chat-editor [contenteditable="true"]');
-                if (!el) el = document.querySelector('.chat-editor textarea');
-                if (!el) el = document.querySelector('textarea[class*="chat-input"]');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // 智譜 BigModel 平台
-            if (host.includes('bigmodel.cn')) {
-                let el = document.querySelector('textarea.el-textarea__inner');
-                if (!el) el = document.querySelector('textarea[placeholder*="向我发指令"]');
-                if (!el) el = document.querySelector('.search-box-input textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // 通義千問 Qwen 平台
-            if (host.includes('chat.qwen.ai')) {
-                let el = document.querySelector('textarea.message-input-textarea');
-                if (!el) el = document.querySelector('textarea[placeholder*="Qwen"]');
-                if (!el) el = document.querySelector('.message-input-wrapper textarea');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // DeepSeek 平台
-            if (host.includes('chat.deepseek.com')) {
-                let el = document.querySelector('textarea[placeholder*="DeepSeek"]');
-                if (!el) el = document.querySelector('textarea[class*="ds-scroll-area"]');
-                if (!el) el = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return el;
-            }
-
-
-            // AI Studio
-            if (host.includes('aistudio.google.com')) {
-                let ta = document.querySelector('textarea.cdk-textarea-autosize');
-                if (!ta) ta = document.querySelector('textarea[formcontrolname="promptText"]');
-                if (!ta) ta = document.querySelector('textarea[aria-label="Enter a prompt"]');
-                if (!ta) ta = document.querySelector('ms-prompt-box textarea');
-                if (!ta) ta = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-                return ta;
-            }
-
-
-            // Mistral / HuggingFace 通用探測
-            let ta = document.querySelector('textarea[placeholder*="Type a message"]') || document.querySelector('textarea[placeholder*="Ask"]');
-            if (!ta) ta = document.querySelector('textarea[placeholder*="message"]');
-            if (!ta) ta = Array.from(document.querySelectorAll('textarea')).find(isVisibleInput) || null;
-            return ta;
-        }
-
-
-        // --- 智慧 URL 轉譯器 ---
-        function getGoogleSheetsCsvUrl(url) {
-            if (!url) return '';
-            const idMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-            if (idMatch && idMatch[1]) {
-                const spreadsheetId = idMatch[1];
-                const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
-                const gid = (gidMatch && gidMatch[1]) ? gidMatch[1] : '0';
-                return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
-            }
-            return url;
-        }
-
-
-        function getGoogleDriveRawUrl(url) {
-            if (!url) return '';
-            const fileIdMatch = url.match(/\/file\/d\/([a-zA-Z0-9-_]+)/);
-            if (fileIdMatch && fileIdMatch[1]) {
-                return `https://drive.google.com/uc?export=download&id=${fileIdMatch[1]}`;
-            }
-            return url;
-        }
-
-
-        function getGoogleDocRawUrl(url) {
-            if (!url) return '';
-            const docMatch = url.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
-            if (docMatch && docMatch[1]) {
-                return `https://docs.google.com/document/d/${docMatch[1]}/export?format=txt`;
-            }
-            return url;
-        }
-
-
-        function isHtmlResponse(text) {
-            if (!text) return false;
-            const lower = text.toLowerCase();
-            return lower.includes('<!doctype html>') || lower.includes('<html') || lower.includes('id="login-form"') || lower.includes('accounts.google.com');
-        }
-
-
-        function sanitizeJsonString(text) {
-            if (!text) return '';
-            return text
-                .trimEnd()
-                .replace(/^\uFEFF/, '')
-                .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
-                .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'")
-                .replace(/\u2014/g, '--')
-                .replace(/\u00a0/g, ' ');
-        }
-
-
-        function ensureUrlContextEnabled() {
-            let btn = document.querySelector('button[role="switch"][aria-label="Browse the url context"]');
-            if (!btn) {
-                const h3s = Array.from(document.querySelectorAll('h3'));
-                const urlContextH3 = h3s.find(el => el.textContent.trim() === 'URL context');
-                if (urlContextH3) {
-                    const parent = urlContextH3.closest('.settings-tool') || urlContextH3.parentElement;
-                    if (parent) {
-                        btn = parent.querySelector('button[role="switch"]');
-                    }
-                }
-            }
-
-
-            if (btn) {
-                const isChecked = btn.getAttribute('aria-checked') === 'true' || btn.classList.contains('mdc-switch--selected');
-                if (!isChecked) {
-                    btn.click();
-                    showToast('已自動開啟右側 URL context 工具！', 'success');
-                }
-            }
-        }
-
-
-        // --- 跨框架字串寫入器 (非同步後驗降級 + 瞬態單節點 MutationObserver + defaultPrevented 感知) ---
-        async function writeToTargetInput(textToInsert) {
-            const target = getTargetInput();
-            if (!target) {
-                showToast('找不到輸入框，請確認對話區塊存在。', 'error');
-                return false;
-            }
-
-
-            const tagName = (target.tagName || '').toUpperCase();
-            const isTextField = tagName === 'TEXTAREA' || tagName === 'INPUT';
-            const isEditable = target.isContentEditable === true || (typeof target.getAttribute === 'function' && target.getAttribute('contenteditable') === 'true');
-
-
-            if (!isTextField && !isEditable) {
-                showToast('目標元素不可寫入，已取消插入。', 'error');
-                return false;
-            }
-
-
-            target.focus();
-
-
-            if (isEditable) {
-                // 統一將 CRLF 正規化為 LF，避免富文本編輯器殘留孤立 \r 或雙重斷行
-                const editableText = typeof textToInsert === 'string' ? textToInsert.replace(/\r\n/g, '\n') : String(textToInsert || '');
-
-
-                // 失焦且無有效選區時確保選區落於編輯器內部末文字節點 / <p>
-                const initSel = typeof window.getSelection === 'function' ? window.getSelection() : null;
-                const selInsideTarget = !!(
-                    initSel &&
-                    initSel.rangeCount > 0 &&
-                    target.contains(initSel.getRangeAt(0).commonAncestorContainer)
-                );
-                if (!selInsideTarget && initSel) {
-                    try {
-                        const fallbackRange = document.createRange();
-                        const paragraphs = target.querySelectorAll('p');
-                        const lastBlock = paragraphs.length > 0 ? paragraphs[paragraphs.length - 1] : target.lastElementChild;
-                        if (lastBlock && target.contains(lastBlock)) {
-                            fallbackRange.selectNodeContents(lastBlock);
-                            fallbackRange.collapse(lastBlock.textContent.length === 0);
-                        } else {
-                            fallbackRange.selectNodeContents(target);
-                            fallbackRange.collapse(target.textContent.length === 0);
-                        }
-                        initSel.removeAllRanges();
-                        initSel.addRange(fallbackRange);
-                    } catch (selErr) {}
-                }
-
-
-                const beforeText = target.textContent || '';
-                const selForSnap = typeof window.getSelection === 'function' ? window.getSelection() : null;
-                const hadReplacingSelection = !!(
-                    selForSnap &&
-                    selForSnap.rangeCount > 0 &&
-                    !selForSnap.isCollapsed &&
-                    target.contains(selForSnap.getRangeAt(0).commonAncestorContainer)
-                );
-
-
-                // 瞬態單節點 MutationObserver (生命週期 < 50ms，finally 確保 disconnect)
-                let mutationObserved = false;
-                const observer = new MutationObserver((mutations) => {
-                    if (mutations && mutations.length > 0) {
-                        mutationObserved = true;
-                    }
-                });
-                observer.observe(target, { childList: true, characterData: true, subtree: true });
-
-
-                const isWriteSucceeded = (evDefaultPrevented = false) => {
-                    const curText = target.textContent || '';
-                    if (curText !== beforeText) return true;
-                    if (mutationObserved) return true;
-                    if (hadReplacingSelection && evDefaultPrevented) {
-                        const curSel = typeof window.getSelection === 'function' ? window.getSelection() : null;
-                        if (!curSel || curSel.rangeCount === 0 || curSel.isCollapsed) {
-                            return true;
-                        }
-                    }
-                    return false;
-                };
-
-
-                const waitAndVerifyWrite = async (evDefaultPrevented, allowAsyncWait) => {
-                    await Promise.resolve();
-                    if (isWriteSucceeded(evDefaultPrevented)) return true;
-
-
-                    await new Promise((resolve) => requestAnimationFrame(resolve));
-                    if (isWriteSucceeded(evDefaultPrevented)) return true;
-
-
-                    if (allowAsyncWait) {
-                        await new Promise((resolve) => setTimeout(resolve, 30));
-                        if (isWriteSucceeded(evDefaultPrevented)) return true;
-                    }
-                    return false;
-                };
-
-
-                try {
-                    const isLexical = typeof target.getAttribute === 'function' && target.getAttribute('data-lexical-editor') === 'true';
-
-
-                    // 階段 1：Lexical 前置攔截 + 非同步後驗
-                    if (isLexical) {
-                        let lexicalPrevented = false;
-                        try {
-                            mutationObserved = false;
-                            const dt = new DataTransfer();
-                            dt.setData('text/plain', editableText);
-                            const pasteEv = new ClipboardEvent('paste', {
-                                bubbles: true,
-                                cancelable: true,
-                                clipboardData: dt
-                            });
-                            const dispatchOk = target.dispatchEvent(pasteEv);
-                            lexicalPrevented = pasteEv.defaultPrevented || dispatchOk === false;
-                        } catch (err) {
-                            lexicalPrevented = false;
-                        }
-                        if (await waitAndVerifyWrite(lexicalPrevented, isLexical || lexicalPrevented)) {
-                            return true;
-                        }
-                        console.warn('[GAS Quick Insert] Lexical paste 事件後文字狀態未變化，自動降級至通用三防線...');
-                    }
-
-
-                    // 階段 2：通用第一防線 execCommand('insertText')
-                    let execSuccess = false;
-                    let beforeInputPrevented = false;
-                    const onBeforeInput = (biEv) => {
-                        if (biEv.defaultPrevented) {
-                            beforeInputPrevented = true;
-                        }
-                    };
-                    mutationObserved = false;
-                    document.addEventListener('beforeinput', onBeforeInput, { once: true });
-                    try {
-                        execSuccess = document.execCommand('insertText', false, editableText);
-                    } catch (err) {
-                        execSuccess = false;
-                    } finally {
-                        document.removeEventListener('beforeinput', onBeforeInput);
-                    }
-
-
-                    if (await waitAndVerifyWrite(beforeInputPrevented, execSuccess || beforeInputPrevented || isLexical)) {
-                        return true;
-                    }
-
-
-                    // 階段 3：通用第二防線 DataTransfer 合成剪貼簿 paste 事件
-                    let pastePrevented = false;
-                    try {
-                        mutationObserved = false;
-                        const dt = new DataTransfer();
-                        dt.setData('text/plain', editableText);
-                        const pasteEvent = new ClipboardEvent('paste', {
-                            bubbles: true,
-                            cancelable: true,
-                            clipboardData: dt
-                        });
-                        const dispatchOk = target.dispatchEvent(pasteEvent);
-                        pastePrevented = pasteEvent.defaultPrevented || dispatchOk === false;
-                    } catch (e) {
-                        pastePrevented = false;
-                    }
-
-
-                    if (await waitAndVerifyWrite(pastePrevented, pastePrevented || isLexical)) {
-                        return true;
-                    }
-
-
-                    // 階段 4：通用第三防線 Selection / Range 物理節點插入 (強制校驗 Range 歸屬 target 內部)
-                    const sel = window.getSelection();
-                    let range = null;
-                    if (sel && sel.rangeCount > 0) {
-                        const candidate = sel.getRangeAt(0);
-                        if (candidate && target.contains(candidate.commonAncestorContainer)) {
-                            range = candidate;
-                        }
-                    }
-                    if (!range) {
-                        range = document.createRange();
-                        range.selectNodeContents(target);
-                        range.collapse(false);
-                    }
-                    range.deleteContents();
-                    const textNode = document.createTextNode(editableText);
-                    range.insertNode(textNode);
-                    range.setStartAfter(textNode);
-                    range.setEndAfter(textNode);
-                    if (sel) {
-                        sel.removeAllRanges();
-                        sel.addRange(range);
-                    }
-
-
-                    target.dispatchEvent(new Event('input', { bubbles: true }));
-                    return true;
-                } finally {
-                    observer.disconnect();
-                    target.focus();
-                }
-            } else {
-                const originalValue = target.value || '';
-                const start = (typeof target.selectionStart === 'number') ? target.selectionStart : originalValue.length;
-                const end = (typeof target.selectionEnd === 'number') ? target.selectionEnd : originalValue.length;
-                const newValue = originalValue.substring(0, start) + textToInsert + originalValue.substring(end);
-
-
-                // React 16+ / Vue / Svelte 原型鏈原生 Setter 調用
-                const proto = tagName === 'INPUT' ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
-                const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-                if (nativeSetter) {
-                    nativeSetter.call(target, newValue);
-                } else {
-                    target.value = newValue;
-                }
-
-
-                try {
-                    target.selectionStart = target.selectionEnd = start + textToInsert.length;
-                } catch (e) {}
-
-
-                // 連續派發合成事件保證狀態同調
-                target.dispatchEvent(new Event('input', { bubbles: true }));
-                target.dispatchEvent(new Event('change', { bubbles: true }));
-                target.dispatchEvent(new Event('keyup', { bubbles: true }));
-
-
-                target.focus();
-                return true;
-            }
-        }
-
-
-        // --- 一鍵插入總分配器 (互斥防重入鎖 + 外層例外保護) ---
-        async function performInsert() {
-            if (isInserting) return;
-            isInserting = true;
-            try {
-                const isLocal = sessionActiveTrack === 'local';
-
-
-                if (isLocal) {
-                    const select = document.getElementById('gas-select-local');
-                    if (!select) return;
-                    const id = select.value;
-                    if (!id) {
-                        showToast('目前分類無符合短語！', 'error');
-                        return;
-                    }
-                    const tmpl = config.templates.find(t => t.id === id);
-                    if (!tmpl) {
-                        showToast('無效的範本選擇！', 'error');
-                        return;
-                    }
-                    if (await writeToTargetInput(tmpl.content)) {
-                        showToast(`已插入本機短語："${tmpl.title}"`);
-                        if (config.autoCollapseOnInsert && isEffectivelyFloating()) {
-                            setCurrentCollapsed(true);
-                        }
-                    }
-                } else {
-                    const select = document.getElementById('gas-select-cloud');
-                    if (!select) return;
-                    const idx = parseInt(select.value);
-                    if (isNaN(idx) || idx < 0 || idx >= config.cloudTemplates.length) {
-                        showToast('目前分類無符合雲端範本！', 'error');
-                        return;
-                    }
-                    const tmpl = config.cloudTemplates[idx];
-
-
-                    if (tmpl.mode === 'url_context') {
-                        if (await writeToTargetInput(tmpl.url)) {
-                            showToast(`已插入雲端網址："${tmpl.title}"`);
-                            ensureUrlContextEnabled();
-                            if (config.autoCollapseOnInsert && isEffectivelyFloating()) {
-                                setCurrentCollapsed(true);
-                            }
-                        }
-                    } else {
-                        showToast('正在從雲端抓取文字...', 'success');
-                        try {
-                            const rawUrl = tmpl.url.includes('/document/d/') ? getGoogleDocRawUrl(tmpl.url) : getGoogleDriveRawUrl(tmpl.url);
-                            const text = await fetchCloudData(rawUrl);
-                            if (isHtmlResponse(text)) {
-                                showToast('此字串於雲端非共享狀態，請至雲端確認檔案狀態。', 'error');
-                                alert('⚠️ 下載失敗！\n此字串於雲端非共享狀態，請至雲端確認檔案共享狀態。');
-                                return;
-                            }
-                            if (text) {
-                                if (await writeToTargetInput(text)) {
-                                    showToast(`已下載並插入長篇："${tmpl.title}"`);
-                                    if (config.autoCollapseOnInsert && isEffectivelyFloating()) {
-                                        setCurrentCollapsed(true);
-                                    }
-                                }
-                            } else {
-                                throw new Error('未獲取到任何純文字內容。');
-                            }
-                        } catch (err) {
-                            console.error(err);
-                            showToast('雲端下載失敗，請檢查網路或共享權限。', 'error');
-                        }
-                    }
-                }
-            } catch (err) {
-                console.error('[GAS Quick Insert] 插入執行異常:', err);
-                showToast('寫入輸入框時發生異常，請確認目標輸入框狀態。', 'error');
-            } finally {
-                isInserting = false;
-            }
-        }
-
-
-        // --- 指針捕捉拖曳引擎與邊界約束 (5px 動靜分離防誤觸 + clickKiller 超時保險) ---
-        function clampContainerToViewport(x, y, w, h) {
-            const minX = 10;
-            const maxX = Math.max(10, window.innerWidth - w - 10);
-            const minY = 10;
-            const maxY = Math.max(10, window.innerHeight - h - 10);
-            return {
-                x: Math.max(minX, Math.min(x, maxX)),
-                y: Math.max(minY, Math.min(y, maxY))
-            };
-        }
-
-
-        function makeDraggable(element, handle, onDragEnd) {
-            let isTracking = false;
-            let isDragging = false;
-            let startX = 0;
-            let startY = 0;
-            let origX = 0;
-            let origY = 0;
-
-
-            handle.addEventListener('pointerdown', (e) => {
-                if (e.target.tagName === 'BUTTON' || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') {
-                    return;
-                }
-                isTracking = true;
-                isDragging = false;
-                startX = e.clientX;
-                startY = e.clientY;
-
-
-                const rect = element.getBoundingClientRect();
-                origX = rect.left;
-                origY = rect.top;
-
-
-                handle.setPointerCapture(e.pointerId);
+        container.style.left = `${currentLeft}px`;
+        container.style.top = `${currentTop}px`;
+        container.style.right = 'auto';
+        container.style.bottom = 'auto';
+    }
+
+
+    function applySavedPosition(container, adapter, isOrb = false) {
+        const savedPos = isOrb ? globalConfig.orbPosition : globalConfig.uiPosition;
+        if (savedPos && savedPos.left && savedPos.top) {
+            Object.assign(container.style, {
+                position: 'fixed',
+                left: savedPos.left,
+                top: savedPos.top,
+                right: 'auto',
+                bottom: 'auto'
             });
+            requestAnimationFrame(() => clampContainerToViewport(container));
+        } else {
+            const isAiStudio = adapter && adapter.id === 'aistudio';
+            const isMistral = adapter && adapter.id === 'mistral';
 
 
-            handle.addEventListener('pointermove', (e) => {
-                if (!isTracking) return;
-                const dx = e.clientX - startX;
-                const dy = e.clientY - startY;
+            let defaultBottom = '24px';
+            let defaultRight = '24px';
 
 
-                if (!isDragging && Math.hypot(dx, dy) > 5) {
-                    isDragging = true;
+            if (isAiStudio) {
+                defaultBottom = '80px';
+                defaultRight = '24px';
+            } else if (isMistral) {
+                defaultBottom = '90px';
+                defaultRight = '28px';
+            }
+
+
+            Object.assign(container.style, {
+                position: 'fixed',
+                bottom: defaultBottom,
+                right: defaultRight,
+                left: 'auto',
+                top: 'auto'
+            });
+        }
+    }
+
+
+    function resetUiPosition() {
+        delete globalConfig.uiPosition;
+        delete globalConfig.orbPosition;
+        delete globalConfig.toastPosition;
+        Storage.set(globalConfig);
+
+
+        const container = document.getElementById(UI_CONTAINER_ID);
+        const orb = document.getElementById(FLOATING_ORB_ID);
+        const toast = document.getElementById('ai-copy-toast');
+        const adapter = getCurrentAdapter();
+
+
+        if (container) applySavedPosition(container, adapter, false);
+        if (orb) applySavedPosition(orb, adapter, true);
+        if (toast) {
+            applyToastPosition(toast);
+            toast.style.transform = 'none';
+        }
+
+
+        showToast('📍 浮動列、小光球與 Toast 位置已完全重置！');
+    }
+
+
+    let isPointerDragging = false;
+
+
+    function setupDraggableUI(container, dragHandle, isOrb = false, onClickCallback = null, isToast = false) {
+        let isMoving = false;
+        let startX = 0, startY = 0;
+        let initialLeft = 0, initialTop = 0;
+
+
+        function onMouseMove(moveEvent) {
+            const dx = moveEvent.clientX - startX;
+            const dy = moveEvent.clientY - startY;
+
+
+            if (!isMoving && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+                isMoving = true;
+                isPointerDragging = true;
+                container.classList.add('ai-copy-is-dragging');
+            }
+
+
+            if (isMoving) {
+                let newLeft = initialLeft + dx;
+                let newTop = initialTop + dy;
+
+
+                container.style.left = `${newLeft}px`;
+                container.style.top = `${newTop}px`;
+                container.style.right = 'auto';
+                container.style.bottom = 'auto';
+
+
+                clampContainerToViewport(container);
+            }
+        }
+
+
+        function onMouseUp() {
+            if (!isToast) {
+                container.classList.remove('ai-copy-is-dragging');
+            }
+
+
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+
+
+            setTimeout(() => { isPointerDragging = false; }, 50);
+
+
+            if (isMoving) {
+                const preventClickOnce = (clickEvent) => {
+                    clickEvent.stopPropagation();
+                    clickEvent.preventDefault();
+                };
+                window.addEventListener('click', preventClickOnce, { capture: true, once: true });
+
+
+                clampContainerToViewport(container);
+
+
+                const finalRect = container.getBoundingClientRect();
+                const newPos = {
+                    left: `${finalRect.left}px`,
+                    top: `${finalRect.top}px`
+                };
+
+
+                if (isOrb) {
+                    globalConfig.orbPosition = newPos;
+                } else if (isToast) {
+                    globalConfig.toastPosition = newPos;
+                } else {
+                    globalConfig.uiPosition = newPos;
                 }
+                Storage.set(globalConfig);
+                if (!isToast) showToast('📍 位置已儲存！');
+            } else {
+                if (typeof onClickCallback === 'function' && isOrb) {
+                    onClickCallback();
+                }
+            }
+        }
 
 
-                if (isDragging) {
-                    const rect = element.getBoundingClientRect();
-                    const clamped = clampContainerToViewport(origX + dx, origY + dy, rect.width, rect.height);
-                    element.style.left = `${clamped.x}px`;
-                    element.style.top = `${clamped.y}px`;
-                    element.style.right = 'auto';
-                    element.style.bottom = 'auto';
+        dragHandle.addEventListener('mousedown', (e) => {
+            if (['INPUT', 'TEXTAREA', 'SELECT', 'OPTION'].includes(e.target.tagName)) return;
+            if (e.button !== 0) return;
+
+
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+
+
+            isMoving = false;
+            isPointerDragging = false;
+            startX = e.clientX;
+            startY = e.clientY;
+
+
+            if (isToast) {
+                container.style.transform = 'none';
+            }
+
+
+            const rect = container.getBoundingClientRect();
+            initialLeft = rect.left;
+            initialTop = rect.top;
+
+
+            container.style.left = `${initialLeft}px`;
+            container.style.top = `${initialTop}px`;
+            container.style.right = 'auto';
+            container.style.bottom = 'auto';
+
+
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mouseup', onMouseUp);
+        });
+    }
+
+
+    // ==========================================
+    // 11. 自包含居中 7 分頁雙欄 Modal 管理器
+    // ==========================================
+    let currentPrefixTab = 'aistudio';
+    let currentSuffixTab = 'aistudio';
+    let currentModuleTab = 'module_1';
+
+
+    function openManager() {
+        if (document.getElementById(MODAL_OVERLAY_ID)) return;
+
+
+        const overlay = document.createElement('div');
+        overlay.id = MODAL_OVERLAY_ID;
+
+
+        const modal = document.createElement('div');
+        modal.id = 'ai-copy-modal';
+
+
+        // 1. Header
+        const header = document.createElement('div');
+        header.className = 'ai-copy-modal-header';
+
+
+        const title = document.createElement('span');
+        title.textContent = '⚙️ AI 雙模式乾淨複製器 - 參數設定管理器 v4.3.10';
+
+
+        const btnCloseX = document.createElement('button');
+        btnCloseX.className = 'ai-copy-close-x';
+        btnCloseX.textContent = '✕';
+        btnCloseX.title = '關閉';
+        btnCloseX.onclick = () => overlay.remove();
+
+
+        header.appendChild(title);
+        header.appendChild(btnCloseX);
+
+
+        // 2. Body (雙欄)
+        const body = document.createElement('div');
+        body.className = 'ai-copy-modal-body';
+
+
+        const sidebar = document.createElement('div');
+        sidebar.className = 'ai-copy-modal-sidebar-tabs';
+
+
+        const contentPane = document.createElement('div');
+        contentPane.className = 'ai-copy-modal-content-pane';
+
+
+        const menuTabs = [
+            { id: 'pane_prefix', label: '🏷️ 前綴設定' },
+            { id: 'pane_suffix', label: '🔚 後綴封尾' },
+            { id: 'pane_reorder', label: '🔢 站點排序' },
+            { id: 'pane_rules', label: '🧹 排除規則' },
+            { id: 'pane_ui', label: '🎨 介面排版' },
+            { id: 'pane_aistudio', label: '⚡ AI Studio 專用' },
+            { id: 'pane_cloud', label: '🌐 雲端匯出' }
+        ];
+
+
+        let activePaneId = 'pane_prefix';
+        const sideTabBtns = {};
+
+
+        function renderActivePane() {
+            menuTabs.forEach(t => {
+                if (sideTabBtns[t.id]) {
+                    if (t.id === activePaneId) sideTabBtns[t.id].classList.add('active');
+                    else sideTabBtns[t.id].classList.remove('active');
                 }
             });
 
 
-            const endHandler = (e) => {
-                if (!isTracking) return;
-                try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
-                isTracking = false;
+            while (contentPane.firstChild) contentPane.removeChild(contentPane.firstChild);
 
 
-                if (isDragging) {
-                    isDragging = false;
-                    const clickKiller = (clickEvent) => {
-                        clickEvent.stopImmediatePropagation();
-                        clickEvent.preventDefault();
-                    };
-                    window.addEventListener('click', clickKiller, { capture: true, once: true });
-                    setTimeout(() => {
-                        window.removeEventListener('click', clickKiller, { capture: true });
-                    }, 100);
+            if (activePaneId === 'pane_prefix') renderPanePrefix(contentPane);
+            else if (activePaneId === 'pane_suffix') renderPaneSuffix(contentPane);
+            else if (activePaneId === 'pane_reorder') renderPaneReorder(contentPane);
+            else if (activePaneId === 'pane_rules') renderPaneRules(contentPane);
+            else if (activePaneId === 'pane_ui') renderPaneUI(contentPane);
+            else if (activePaneId === 'pane_aistudio') renderPaneAiStudio(contentPane);
+            else if (activePaneId === 'pane_cloud') renderPaneCloud(contentPane);
+        }
 
 
-                    const rect = element.getBoundingClientRect();
-                    if (typeof onDragEnd === 'function') {
-                        onDragEnd(rect.left, rect.top);
-                    }
-                }
+        menuTabs.forEach(t => {
+            const btn = document.createElement('button');
+            btn.className = 'ai-copy-side-tab';
+            btn.textContent = t.label;
+            btn.onclick = () => {
+                activePaneId = t.id;
+                renderActivePane();
             };
-
-
-            handle.addEventListener('pointerup', endHandler);
-            handle.addEventListener('pointercancel', endHandler);
-        }
-
-
-        // 局部更新單站懸浮子座標 (card / orb / dock) 防同站覆蓋
-        function persistFloatingSubPos(subKey, coords) {
-            mutateAndPersistConfig((latest) => {
-                if (!latest.siteFloatingPositions || typeof latest.siteFloatingPositions !== 'object') {
-                    latest.siteFloatingPositions = {};
-                }
-                const prevHostPos = (latest.siteFloatingPositions[currentHost] && typeof latest.siteFloatingPositions[currentHost] === 'object')
-                    ? latest.siteFloatingPositions[currentHost]
-                    : {};
-                latest.siteFloatingPositions[currentHost] = {
-                    ...prevHostPos,
-                    [subKey]: coords
-                };
-            });
-        }
-
-
-        // --- 萃取分類與計數 ---
-        function extractCategories() {
-            const catSet = new Set();
-            catSet.add('全部');
-            config.templates.forEach(t => catSet.add(t.category || '一般'));
-            config.cloudTemplates.forEach(t => catSet.add(t.category || '一般'));
-            return Array.from(catSet);
-        }
-
-
-        function getCategoryCounts(category, track) {
-            if (category === '全部') {
-                return track === 'local' ? config.templates.length : config.cloudTemplates.length;
-            }
-            if (track === 'local') {
-                return config.templates.filter(t => (t.category || '一般') === category).length;
-            } else {
-                return config.cloudTemplates.filter(t => (t.category || '一般') === category).length;
-            }
-        }
-
-
-        // --- 膠囊文字格式化演算法 ---
-        function formatCategoryButtonText(categoryName, count, showCount) {
-            if (showCount) {
-                return `${categoryName} (${count})`;
-            }
-            return categoryName;
-        }
-
-
-        // --- 建立主卡片 DOM 實體 ---
-        function createInjectorCardDOM() {
-            const injector = document.createElement('div');
-            injector.id = 'gas-template-injector';
-
-
-            const effectiveFloating = isEffectivelyFloating();
-
-
-            // 佈局模式 Class 標記
-            const layoutMode = config.categoryLayoutMode || 'wrap';
-            injector.classList.add(layoutMode === 'wrap' ? 'gas-layout-wrap' : 'gas-layout-scroll');
-
-
-            // 容器 CSS 變數掛載
-            const miniFs = getMiniBtnFontSize();
-            injector.style.setProperty('--gas-mini-btn-fs', `${miniFs}px`);
-
-
-            if (effectiveFloating) {
-                injector.classList.add('gas-floating-mode');
-
-
-                // 手動拉伸記憶寬度套用 (240 ~ 450)
-                if (config.siteCardWidths && config.siteCardWidths[currentHost]) {
-                    const savedW = config.siteCardWidths[currentHost];
-                    if (savedW >= MIN_CARD_WIDTH && savedW <= MAX_CARD_WIDTH) {
-                        injector.style.setProperty('width', `${savedW}px`, 'important');
-                    }
-                }
-
-
-                // 監聽手動拉伸寬度並定點合併持久化記憶
-                let preResizeWidth = 0;
-                injector.addEventListener('pointerdown', () => {
-                    preResizeWidth = Math.round(injector.getBoundingClientRect().width);
-                });
-                injector.addEventListener('pointerup', () => {
-                    setTimeout(() => {
-                        const newW = Math.round(injector.getBoundingClientRect().width);
-                        if (Math.abs(newW - preResizeWidth) > 3) {
-                            const clampedW = Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, newW));
-                            injector.style.setProperty('width', `${clampedW}px`, 'important');
-                            persistSiteDictPatch('siteCardWidths', currentHost, clampedW);
-                        }
-                    }, 50);
-                });
-            }
-
-
-            // Row 1: ⚙️ | [🗕] | Font size | [插入]
-            const rowTop = document.createElement('div');
-            rowTop.className = 'gas-ui-row-top';
-
-
-            const btnManage = document.createElement('button');
-            btnManage.className = 'gas-btn-gear';
-            btnManage.textContent = '⚙️';
-            btnManage.title = '管理快速範本';
-            btnManage.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                openManager();
-            };
-            nativeAppend.call(rowTop, btnManage);
-
-
-            if (effectiveFloating && config.collapseMode !== 'disabled') {
-                const btnCollapse = document.createElement('button');
-                btnCollapse.className = 'gas-btn-collapse';
-                btnCollapse.textContent = '🗕';
-                btnCollapse.title = '收納為捷徑';
-                btnCollapse.onclick = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setCurrentCollapsed(true);
-                };
-                nativeAppend.call(rowTop, btnCollapse);
-            }
-
-
-            const titleSpan = document.createElement('span');
-            titleSpan.className = 'gas-ui-title';
-            titleSpan.style.flexGrow = '1';
-            nativeAppend.call(rowTop, titleSpan);
-
-
-            const fontSizeSelect = document.createElement('select');
-            fontSizeSelect.className = 'gas-font-size-select';
-            const currentSize = getSiteFontSize();
-            const standardSizes = [10, 12, 14, 16, 17, 18];
-            const isCustom = !standardSizes.includes(currentSize);
-
-
-            standardSizes.forEach(size => {
-                const opt = document.createElement('option');
-                opt.value = size;
-                opt.textContent = `${size}px`;
-                if (size === currentSize) opt.selected = true;
-                nativeAppend.call(fontSizeSelect, opt);
-            });
-
-
-            const customOpt = document.createElement('option');
-            customOpt.value = 'custom';
-            customOpt.textContent = isCustom ? `${currentSize}px` : '自訂...';
-            if (isCustom) customOpt.selected = true;
-            nativeAppend.call(fontSizeSelect, customOpt);
-
-
-            fontSizeSelect.onchange = (e) => {
-                const val = e.target.value;
-                let parsed;
-                if (val === 'custom') {
-                    const promptVal = prompt('請輸入自訂字型大小 (px)：', currentSize);
-                    parsed = parseInt(promptVal);
-                    if (isNaN(parsed) || parsed <= 0) {
-                        fontSizeSelect.value = isCustom ? 'custom' : currentSize.toString();
-                        return;
-                    }
-                } else {
-                    parsed = parseInt(val);
-                }
-                mutateAndPersistConfig((latest) => {
-                    if (!latest.siteFontSizes || typeof latest.siteFontSizes !== 'object') latest.siteFontSizes = {};
-                    latest.siteFontSizes[currentHost] = parsed;
-                    latest.fontSize = parsed;
-                });
-                injectUI(true);
-            };
-            nativeAppend.call(rowTop, fontSizeSelect);
-
-
-            const btnInsert = document.createElement('button');
-            btnInsert.className = 'gas-btn-insert';
-            btnInsert.textContent = '插入';
-            btnInsert.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                performInsert();
-            };
-            nativeAppend.call(rowTop, btnInsert);
-
-
-            // Row 2: 膠囊指示器
-            const rowMid = document.createElement('div');
-            rowMid.className = 'gas-ui-row-mid';
-
-
-            const indicatorsWrapper = document.createElement('div');
-            indicatorsWrapper.className = 'gas-track-indicators';
-
-
-            const indLocal = document.createElement('button');
-            indLocal.id = 'gas-indicator-local';
-            indLocal.className = 'gas-indicator-btn';
-            const ledLocal = document.createElement('span');
-            ledLocal.className = 'gas-led';
-            nativeAppend.call(indLocal, ledLocal);
-            nativeAppend.call(indLocal, document.createTextNode(' 本機'));
-
-
-            const indCloud = document.createElement('button');
-            indCloud.id = 'gas-indicator-cloud';
-            indCloud.className = 'gas-indicator-btn';
-            const ledCloud = document.createElement('span');
-            ledCloud.className = 'gas-led';
-            nativeAppend.call(indCloud, ledCloud);
-            nativeAppend.call(indCloud, document.createTextNode(' 雲端'));
-
-
-            nativeAppend.call(indicatorsWrapper, indLocal);
-            nativeAppend.call(indicatorsWrapper, indCloud);
-            nativeAppend.call(rowMid, indicatorsWrapper);
-
-
-            // Row 3: 分類膠囊列
-            const catBar = document.createElement('div');
-            catBar.className = 'gas-category-bar';
-
-
-            if (layoutMode === 'scroll') {
-                catBar.addEventListener('wheel', (e) => {
-                    if (e.deltaY !== 0) {
-                        e.preventDefault();
-                        catBar.scrollLeft += e.deltaY;
-                    }
-                }, { passive: false });
-            }
-
-
-            // Row 4: A 軌下拉選單容器
-            const rowItemA = document.createElement('div');
-            rowItemA.className = 'gas-ui-row-item';
-
-
-            const selectLocal = document.createElement('select');
-            selectLocal.id = 'gas-select-local';
-            selectLocal.className = 'gas-select';
-            selectLocal.style.fontSize = `${getSiteFontSize()}px`;
-            nativeAppend.call(rowItemA, selectLocal);
-
-
-            // Row 5: B 軌下拉選單容器
-            const rowItemB = document.createElement('div');
-            rowItemB.className = 'gas-ui-row-item';
-
-
-            const selectCloud = document.createElement('select');
-            selectCloud.id = 'gas-select-cloud';
-            selectCloud.className = 'gas-select';
-            selectCloud.style.fontSize = `${getSiteFontSize()}px`;
-            nativeAppend.call(rowItemB, selectCloud);
-
-
-            // 下拉選單滑鼠滾輪項次切換與循環演算法通用綁定器
-            function attachSelectWheelNavigation(selectEl) {
-                selectEl.addEventListener('wheel', (e) => {
-                    if (selectEl.disabled || selectEl.options.length <= 1) return;
-                    if (selectEl.value === '' || (selectEl.selectedOptions[0] && selectEl.selectedOptions[0].disabled)) return;
-
-
-                    e.preventDefault();
-                    e.stopPropagation();
-
-
-                    const step = e.deltaY > 0 ? 1 : (e.deltaY < 0 ? -1 : 0);
-                    if (step === 0) return;
-
-
-                    const len = selectEl.options.length;
-                    const cur = selectEl.selectedIndex;
-                    const enableLoop = config.enableSelectLoop !== false;
-                    let next = cur;
-
-
-                    if (enableLoop) {
-                        next = (cur + step + len) % len;
-                    } else {
-                        next = Math.max(0, Math.min(len - 1, cur + step));
-                    }
-
-
-                    if (next !== cur) {
-                        selectEl.selectedIndex = next;
-                        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-                }, { passive: false });
-            }
-
-
-            attachSelectWheelNavigation(selectLocal);
-            attachSelectWheelNavigation(selectCloud);
-
-
-            // 【P0 物理紅線】：僅更新膠囊標籤按鈕的文字、高對比動態色彩與分組預設軌道！
-            function updateCategoryBarOnly() {
-                catBar.textContent = '';
-                const allCategories = extractCategories();
-                const showCount = config.showCategoryCount !== false;
-                const colors = config.categoryColors || {};
-
-
-                allCategories.forEach(cat => {
-                    const count = getCategoryCounts(cat, sessionActiveTrack);
-                    const btn = document.createElement('button');
-                    const isActive = cat === currentSelectedCategory;
-                    btn.className = 'gas-cat-btn' + (isActive ? ' active' : '') + (count === 0 ? ' empty-cat' : '');
-                    
-                    btn.textContent = formatCategoryButtonText(cat, count, showCount);
-                    btn.title = count === 0 ? '當前軌道此分類無內容' : `分類：${cat} (${count} 筆)`;
-
-
-                    // 行內樣式動態級聯著色 (YIQ 亮度自適應對比度文字色)
-                    const customColor = normalizeHexColor(colors[cat]);
-                    if (customColor) {
-                        if (isActive) {
-                            btn.style.backgroundColor = customColor;
-                            btn.style.borderColor = customColor;
-                            btn.style.color = getContrastTextColor(customColor);
-                            btn.style.fontWeight = 'bold';
-                        } else {
-                            btn.style.border = `1px solid ${customColor}`;
-                            btn.style.backgroundColor = `${customColor}22`;
-                            btn.style.color = '#ffffff';
-                        }
-                    }
-
-
-                    btn.onclick = (e) => {
-                        e.preventDefault();
-                        currentSelectedCategory = cat;
-
-
-                        // 分類預設軌道決策 + 無項目智慧尋優補底
-                        const preset = (cat !== '全部' && config.categoryDefaultTracks && config.categoryDefaultTracks[cat])
-                            ? config.categoryDefaultTracks[cat]
-                            : '';
-                        let nextTrack = (preset === 'local' || preset === 'cloud') ? preset : sessionActiveTrack;
-                        const altTrack = nextTrack === 'local' ? 'cloud' : 'local';
-                        const curCount = getCategoryCounts(cat, nextTrack);
-                        const altCount = getCategoryCounts(cat, altTrack);
-
-
-                        if (curCount === 0 && altCount > 0) {
-                            nextTrack = altTrack;
-                        }
-
-
-                        if (nextTrack !== sessionActiveTrack) {
-                            hasManualTrackSwitch = true;
-                            setTrackState(nextTrack);
-                        }
-
-
-                        refreshSelectDropdowns();
-                    };
-                    nativeAppend.call(catBar, btn);
-                });
-            }
-
-
-            // 【P0 物理紅線】：僅在真正切換分類標籤時才執行下拉選單重建，且記住原先選取的項目
-            function refreshSelectDropdowns() {
-                const prevLocalVal = selectLocal.value;
-                const prevCloudVal = selectCloud.value;
-
-
-                // 1. 刷新 Local Select
-                selectLocal.textContent = '';
-                const ordered = getOrderedTemplates();
-                const filteredLocal = ordered.filter(t => currentSelectedCategory === '全部' || (t.category || '一般') === currentSelectedCategory);
-
-
-                if (filteredLocal.length === 0) {
-                    const opt = document.createElement('option');
-                    opt.disabled = true;
-                    opt.selected = true;
-                    opt.textContent = '(無符合項目)';
-                    nativeAppend.call(selectLocal, opt);
-                    selectLocal.disabled = true;
-                } else {
-                    selectLocal.disabled = false;
-                    let foundPrevious = false;
-                    filteredLocal.forEach((item) => {
-                        const opt = document.createElement('option');
-                        opt.value = item.id;
-                        opt.textContent = config.showPrefix ? `[本機] ${item.title}` : item.title;
-                        if (item.id === prevLocalVal) {
-                            opt.selected = true;
-                            foundPrevious = true;
-                        }
-                        nativeAppend.call(selectLocal, opt);
-                    });
-                    if (!foundPrevious && filteredLocal.length > 0) {
-                        selectLocal.selectedIndex = 0;
-                    }
-                }
-
-
-                // 2. 刷新 Cloud Select
-                selectCloud.textContent = '';
-                const filteredCloud = [];
-                config.cloudTemplates.forEach((t, idx) => {
-                    if (currentSelectedCategory === '全部' || (t.category || '一般') === currentSelectedCategory) {
-                        filteredCloud.push({ item: t, originalIdx: idx });
-                    }
-                });
-
-
-                if (filteredCloud.length === 0) {
-                    const opt = document.createElement('option');
-                    opt.disabled = true;
-                    opt.selected = true;
-                    opt.textContent = '(無符合項目)';
-                    nativeAppend.call(selectCloud, opt);
-                    selectCloud.disabled = true;
-                } else {
-                    selectCloud.disabled = false;
-                    let foundPrevious = false;
-                    filteredCloud.forEach(({ item, originalIdx }) => {
-                        const opt = document.createElement('option');
-                        opt.value = originalIdx.toString();
-                        opt.textContent = config.showPrefix ? `[雲端] ${item.title}` : item.title;
-                        if (originalIdx.toString() === prevCloudVal) {
-                            opt.selected = true;
-                            foundPrevious = true;
-                        }
-                        nativeAppend.call(selectCloud, opt);
-                    });
-                    if (!foundPrevious && filteredCloud.length > 0) {
-                        selectCloud.selectedIndex = 0;
-                    }
-                }
-
-
-                // 3. 同步更新膠囊按鈕狀態
-                updateCategoryBarOnly();
-            }
-
-
-            // 【P0 物理紅線】：設定軌道狀態時，僅更新分頁記憶體 sessionActiveTrack、外觀與計數，嚴禁寫入 Storage 或清空 Select Dropdown！
-            const setTrackState = (track) => {
-                sessionActiveTrack = track === 'cloud' ? 'cloud' : 'local';
-
-
-                if (sessionActiveTrack === 'local') {
-                    indLocal.classList.add('active');
-                    indCloud.classList.remove('active');
-                } else {
-                    indCloud.classList.add('active');
-                    indLocal.classList.remove('active');
-                }
-
-
-                updateCategoryBarOnly();
-            };
-
-
-            // 初次裝配：構建選單
-            refreshSelectDropdowns();
-
-
-            // 初始高亮
-            if (sessionActiveTrack === 'local') {
-                indLocal.classList.add('active');
-                indCloud.classList.remove('active');
-            } else {
-                indCloud.classList.add('active');
-                indLocal.classList.remove('active');
-            }
-
-
-            indLocal.onclick = (e) => { e.preventDefault(); hasManualTrackSwitch = true; setTrackState('local'); };
-            indCloud.onclick = (e) => { e.preventDefault(); hasManualTrackSwitch = true; setTrackState('cloud'); };
-
-
-            selectLocal.onchange = () => {
-                if (sessionActiveTrack !== 'local') { hasManualTrackSwitch = true; setTrackState('local'); }
-            };
-            selectLocal.onclick = () => {
-                if (sessionActiveTrack !== 'local') { hasManualTrackSwitch = true; setTrackState('local'); }
-            };
-            selectCloud.onchange = () => {
-                if (sessionActiveTrack !== 'cloud') { hasManualTrackSwitch = true; setTrackState('cloud'); }
-            };
-            selectCloud.onclick = () => {
-                if (sessionActiveTrack !== 'cloud') { hasManualTrackSwitch = true; setTrackState('cloud'); }
-            };
-
-
-            nativeAppend.call(injector, rowTop);
-            nativeAppend.call(injector, rowMid);
-            nativeAppend.call(injector, catBar);
-            nativeAppend.call(rowItemA, selectLocal);
-            nativeAppend.call(rowItemB, selectCloud);
-            nativeAppend.call(injector, rowItemA);
-            nativeAppend.call(injector, rowItemB);
-
-
-            if (effectiveFloating) {
-                makeDraggable(injector, rowTop, (x, y) => {
-                    persistFloatingSubPos('card', { left: x, top: y });
-                });
-            }
-
-
-            return injector;
-        }
-
-
-        // --- 建立收納態組件 (dockUp clickKiller 超時保險) ---
-        function createCollapsedComponentDOM() {
-            if (config.collapseMode === 'orb') {
-                const orb = document.createElement('div');
-                orb.id = 'gas-floating-orb';
-                const icon = document.createElement('span');
-                icon.className = 'gas-orb-icon';
-                icon.textContent = '🎯';
-                nativeAppend.call(orb, icon);
-
-
-                orb.onclick = () => setCurrentCollapsed(false);
-
-
-                makeDraggable(orb, orb, (x, y) => {
-                    persistFloatingSubPos('orb', { left: x, top: y });
-                });
-
-
-                return orb;
-            } else if (config.collapseMode === 'dock') {
-                const dock = document.createElement('div');
-                dock.id = 'gas-edge-dock';
-                dock.className = config.dockSide === 'right' ? 'dock-right' : 'dock-left';
-                const handle = document.createElement('div');
-                handle.className = 'gas-dock-handle';
-                handle.textContent = config.dockSide === 'right' ? '‹' : '›';
-                nativeAppend.call(dock, handle);
-
-
-                dock.onclick = () => setCurrentCollapsed(false);
-
-
-                let isTracking = false;
-                let isDragging = false;
-                let startY = 0;
-                let origY = 0;
-
-
-                dock.addEventListener('pointerdown', (e) => {
-                    isTracking = true;
-                    isDragging = false;
-                    startY = e.clientY;
-                    origY = dock.getBoundingClientRect().top;
-                    dock.setPointerCapture(e.pointerId);
-                });
-
-
-                dock.addEventListener('pointermove', (e) => {
-                    if (!isTracking) return;
-                    const dy = e.clientY - startY;
-                    if (!isDragging && Math.abs(dy) > 5) isDragging = true;
-                    if (isDragging) {
-                        const clampedY = Math.max(10, Math.min(origY + dy, window.innerHeight - 80));
-                        dock.style.top = `${clampedY}px`;
-                    }
-                });
-
-
-                const dockUp = (e) => {
-                    if (!isTracking) return;
-                    try { dock.releasePointerCapture(e.pointerId); } catch (err) {}
-                    isTracking = false;
-                    if (isDragging) {
-                        isDragging = false;
-                        const clickKiller = (ev) => {
-                            ev.stopImmediatePropagation();
-                            ev.preventDefault();
-                        };
-                        window.addEventListener('click', clickKiller, { capture: true, once: true });
-                        setTimeout(() => {
-                            window.removeEventListener('click', clickKiller, { capture: true });
-                        }, 100);
-
-
-                        persistFloatingSubPos('dock', { top: dock.getBoundingClientRect().top });
-                    }
-                };
-
-
-                dock.addEventListener('pointerup', dockUp);
-                dock.addEventListener('pointercancel', dockUp);
-
-
-                return dock;
-            }
-            return null;
-        }
-
-
-        // --- 渲染懸浮模式位置與展開/收納狀態 (納入降級懸浮態) ---
-        function renderFloatingState() {
-            const injector = document.getElementById('gas-template-injector');
-            let orb = document.getElementById('gas-floating-orb');
-            let dock = document.getElementById('gas-edge-dock');
-
-
-            if (!isEffectivelyFloating()) {
-                safeRemove(orb);
-                safeRemove(dock);
-                if (injector) injector.classList.remove('gas-collapsed');
-                return;
-            }
-
-
-            const collapsed = isCurrentCollapsed();
-            const hostPositions = (config.siteFloatingPositions && config.siteFloatingPositions[currentHost]) || {};
-
-
-            if (collapsed) {
-                if (injector) injector.classList.add('gas-collapsed');
-
-
-                if (config.collapseMode === 'orb') {
-                    safeRemove(dock);
-                    if (!orb) {
-                        orb = createCollapsedComponentDOM();
-                        if (orb) nativeAppend.call(document.body, orb);
-                    }
-                    if (orb) {
-                        const pos = hostPositions.orb || { left: 24, top: Math.max(10, window.innerHeight - 120) };
-                        const clamped = clampContainerToViewport(pos.left, pos.top, 36, 36);
-                        orb.style.left = `${clamped.x}px`;
-                        orb.style.top = `${clamped.y}px`;
-                        orb.style.right = 'auto';
-                        orb.style.bottom = 'auto';
-                    }
-                } else if (config.collapseMode === 'dock') {
-                    safeRemove(orb);
-                    if (!dock) {
-                        dock = createCollapsedComponentDOM();
-                        if (dock) nativeAppend.call(document.body, dock);
-                    }
-                    if (dock) {
-                        const top = (hostPositions.dock && hostPositions.dock.top) || 200;
-                        const clampedY = Math.max(10, Math.min(top, window.innerHeight - 80));
-                        dock.style.top = `${clampedY}px`;
-                    }
-                } else {
-                    safeRemove(orb);
-                    safeRemove(dock);
-                }
-            } else {
-                safeRemove(orb);
-                safeRemove(dock);
-                if (injector) {
-                    injector.classList.remove('gas-collapsed');
-                    const pos = hostPositions.card || { left: 24, top: Math.max(10, window.innerHeight - 250) };
-
-
-                    const cardW = injector.offsetWidth || (config.siteCardWidths && config.siteCardWidths[currentHost]) || 255;
-                    const cardH = injector.offsetHeight || 220;
-
-
-                    const clamped = clampContainerToViewport(pos.left, pos.top, cardW, cardH);
-                    injector.style.left = `${clamped.x}px`;
-                    injector.style.top = `${clamped.y}px`;
-                    injector.style.right = 'auto';
-                    injector.style.bottom = 'auto';
-                }
-            }
-        }
-
-
-        // --- AI Studio footer 左側可用淨寬動態計算與節點同步 (FIX-AIS-LEFT-DOCK) ---
-        function disconnectAisResizeObserver() {
-            if (aisResizeObserver) {
-                try { aisResizeObserver.disconnect(); } catch (e) {}
-                aisResizeObserver = null;
-            }
-            aisObservedEl = null;
-        }
-
-
-        function findAiStudioFooterAnchor() {
-            let footerAnchor = document.querySelector('ms-prompt-box div.prompt-box-container');
-            if (!footerAnchor) footerAnchor = document.querySelector('ms-prompt-box');
-            if (!footerAnchor) footerAnchor = document.querySelector('footer.ng-star-inserted');
-            if (!footerAnchor) footerAnchor = document.querySelector('section.chunk-editor-main');
-            return footerAnchor;
-        }
-
-
-        function measureAiStudioFooterLayout(footerAnchor) {
-            const pbR = footerAnchor.getBoundingClientRect();
-            if (!pbR || pbR.width === 0) {
-                return { widthZero: true, availW: 0, clipEl: null };
-            }
-            let clipL = 0;
-            let clipEl = null;
-            let anc = footerAnchor.parentElement;
-            while (anc && anc !== document.body && anc !== document.documentElement) {
-                const st = window.getComputedStyle(anc);
-                const ox = st ? st.overflowX : '';
-                if (ox === 'hidden' || ox === 'clip' || ox === 'auto') {
-                    clipEl = anc;
-                    const ar = anc.getBoundingClientRect();
-                    if (ar && ar.left > clipL) {
-                        clipL = ar.left;
-                    }
-                    break;
-                }
-                anc = anc.parentElement;
-            }
-            const navList = document.querySelectorAll('ms-navbar, nav');
-            navList.forEach((navEl) => {
-                const st = window.getComputedStyle(navEl);
-                if (!st || st.display === 'none' || st.visibility === 'hidden') return;
-                const nr = navEl.getBoundingClientRect();
-                if (nr && nr.height > 200 && nr.width > 0 && nr.left < pbR.left && nr.right <= pbR.left + 20) {
-                    if (nr.right > clipL) {
-                        clipL = nr.right;
-                    }
-                }
-            });
-            return { widthZero: false, availW: pbR.left - clipL, clipEl };
-        }
-
-
-        function syncAiStudioFooterDock(footerAnchor, forceRebuild = false) {
-            const metrics = measureAiStudioFooterLayout(footerAnchor);
-            if (metrics.widthZero) return false;
-
-
-            const existing = document.getElementById('gas-template-injector');
-            let dockWrapper = document.getElementById('gas-ais-footer-dock');
-
-
-            // 掛載單節點 ResizeObserver 追蹤 layout-main / footerAnchor 寬度變化
-            const observeTarget = metrics.clipEl || footerAnchor;
-            if (typeof ResizeObserver === 'function' && aisObservedEl !== observeTarget) {
-                disconnectAisResizeObserver();
-                aisObservedEl = observeTarget;
-                aisResizeObserver = new ResizeObserver(() => {
-                    if (currentHost.includes('aistudio.google.com') && getEffectivePosition() === 'footer' && !isEffectivelyFloating()) {
-                        const liveAnchor = findAiStudioFooterAnchor();
-                        if (liveAnchor && liveAnchor.parentNode) {
-                            syncAiStudioFooterDock(liveAnchor, false);
-                        }
-                    }
-                });
-                aisResizeObserver.observe(observeTarget);
-            }
-
-
-            if (metrics.availW >= 210) {
-                const dockW = Math.min(220, Math.floor(metrics.availW - 7));
-                document.body.setAttribute('data-gas-platform', 'docked');
-
-
-                if (!forceRebuild && dockWrapper && footerAnchor.contains(dockWrapper) && existing && dockWrapper.contains(existing)) {
-                    dockWrapper.style.width = `${dockW}px`;
-                    return true;
-                }
-
-
-                if (window.getComputedStyle(footerAnchor).position === 'static') {
-                    footerAnchor.style.position = 'relative';
-                }
-                if (!dockWrapper) {
-                    dockWrapper = document.createElement('div');
-                    dockWrapper.id = 'gas-ais-footer-dock';
-                }
-                dockWrapper.style.width = `${dockW}px`;
-
-
-                let card = null;
-                if (!forceRebuild && existing) {
-                    card = existing;
-                } else {
-                    if (existing) safeRemove(existing);
-                    card = createInjectorCardDOM();
-                }
-                card.classList.remove('sidebar-injector', 'gas-floating-mode', 'gas-collapsed');
-                if (!dockWrapper.contains(card)) {
-                    nativeAppend.call(dockWrapper, card);
-                }
-                if (!footerAnchor.contains(dockWrapper)) {
-                    nativeAppend.call(footerAnchor, dockWrapper);
-                }
-                return true;
-            } else {
-                // 窄屏平滑退回輸入框上方流式定位，搬移既有卡片保留選單選中項
-                document.body.removeAttribute('data-gas-platform');
-                let card = null;
-                if (!forceRebuild && existing) {
-                    card = existing;
-                }
-                if (forceRebuild && existing) {
-                    safeRemove(existing);
-                }
-                if (!card) {
-                    card = createInjectorCardDOM();
-                }
-                card.classList.remove('sidebar-injector', 'gas-floating-mode', 'gas-collapsed');
-
-
-                if (dockWrapper) {
-                    if (dockWrapper.contains(card)) {
-                        try { nativeRemoveChild.call(dockWrapper, card); } catch (e) {}
-                    }
-                    safeRemove(dockWrapper);
-                }
-
-
-                if (card.parentNode !== footerAnchor.parentNode || card.nextSibling !== footerAnchor) {
-                    nativeInsertBefore.call(footerAnchor.parentNode, card, footerAnchor);
-                }
-                return true;
-            }
-        }
-
-
-        window.addEventListener('resize', () => {
-            if (isEffectivelyFloating()) {
-                renderFloatingState();
-            } else if (currentHost.includes('aistudio.google.com') && getEffectivePosition() === 'footer') {
-                const liveAnchor = findAiStudioFooterAnchor();
-                if (liveAnchor && liveAnchor.parentNode) {
-                    syncAiStudioFooterDock(liveAnchor, false);
-                }
-            }
+            sideTabBtns[t.id] = btn;
+            sidebar.appendChild(btn);
         });
 
 
-        // --- DeepSeek 導覽列四防線混合防禦錨點檢索器 ---
-        function getDeepSeekSidebarAnchor() {
-            // 防線 0：側欄收折守衛
-            const sidebarContainer = document.querySelector('aside') ||
-                                     document.querySelector('nav') ||
-                                     document.querySelector('div[class*="sidebar"]') ||
-                                     document.body.firstElementChild;
-            if (sidebarContainer) {
-                const sRect = sidebarContainer.getBoundingClientRect();
-                if (sRect.width > 0 && sRect.width < 60) {
-                    return null; // 收折窄條態，平滑降級至 Footer
-                }
-            }
+        // 3. Footer
+        const footer = document.createElement('div');
+        footer.className = 'ai-copy-modal-footer';
 
 
-            // 防線 1：結構特徵優先末端過濾
-            const candidateNodes = Array.from(document.querySelectorAll('div[tabindex="0"], div[role="button"], button'));
-            const bottomCandidates = candidateNodes.filter(el => {
-                const r = el.getBoundingClientRect();
-                return r.left >= 0 && r.left < 280 && r.bottom > (window.innerHeight - 120) && r.height >= 36;
+        const btnDone = document.createElement('button');
+        btnDone.className = 'ai-copy-btn-primary';
+        btnDone.textContent = '完成並關閉';
+        btnDone.onclick = () => overlay.remove();
+
+
+        footer.appendChild(btnDone);
+
+
+        body.appendChild(sidebar);
+        body.appendChild(contentPane);
+        modal.appendChild(header);
+        modal.appendChild(body);
+        modal.appendChild(footer);
+        overlay.appendChild(modal);
+        document.body.appendChild(overlay);
+
+
+        overlay.onclick = (e) => {
+            if (e.target === overlay) overlay.remove();
+        };
+
+
+        renderActivePane();
+    }
+
+
+    function createProfileSelectorRow(onProfileChangeCallback) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; gap: 8px; align-items: center; justify-content: space-between;';
+
+
+        const select = document.createElement('select');
+        Object.assign(select.style, {
+            flex: '1',
+            backgroundColor: '#2d2f31',
+            color: '#8ab4f8',
+            border: '1px solid #5f6368',
+            borderRadius: '4px',
+            padding: '6px 8px',
+            fontSize: '13px',
+            fontWeight: '600',
+            cursor: 'pointer'
+        });
+
+
+        function populateOptions() {
+            while (select.firstChild) select.removeChild(select.firstChild);
+            Object.values(globalConfig.profiles || {}).forEach(p => {
+                if (!p) return;
+                const opt = document.createElement('option');
+                opt.value = p.id;
+                opt.textContent = p.name || p.id;
+                if (p.id === globalConfig.activeProfileId) opt.selected = true;
+                select.appendChild(opt);
             });
-
-
-            if (bottomCandidates.length > 0) {
-                const lastNode = bottomCandidates[bottomCandidates.length - 1];
-                let curr = lastNode;
-                while (curr && curr !== document.body) {
-                    const r = curr.getBoundingClientRect();
-                    const p = curr.parentElement;
-                    const pr = p ? p.getBoundingClientRect() : null;
-                    if (r.height >= 40 && r.height <= 90 && pr && pr.height > 150) {
-                        return curr;
-                    }
-                    curr = curr.parentElement;
-                }
-                return lastNode;
-            }
-
-
-            // 防線 2：幾何座標保底採樣
-            const hitEl = document.elementFromPoint(50, window.innerHeight - 30);
-            if (hitEl && hitEl !== document.body && hitEl !== document.documentElement) {
-                let curr = hitEl;
-                while (curr && curr !== document.body) {
-                    const r = curr.getBoundingClientRect();
-                    const p = curr.parentElement;
-                    const pr = p ? p.getBoundingClientRect() : null;
-                    if (r.height >= 40 && r.height <= 90 && pr && pr.height > 150) {
-                        return curr;
-                    }
-                    curr = curr.parentElement;
-                }
-            }
-
-
-            return null; // 防線 3：皆未命中，降級至 Footer
         }
+        populateOptions();
 
 
-        // Perplexity 側邊欄常駐錨點檢索器 (精確鎖定升級列上方)
-        function getPerplexitySidebarAnchor() {
-            const upgradeBtn = Array.from(document.querySelectorAll('button, a, div[role="button"]')).find(el => {
-                const t = el.textContent || '';
-                return t.includes('升級') || t.includes('Upgrade');
-            });
+        select.onchange = () => {
+            globalConfig.activeProfileId = select.value;
+            Storage.set(globalConfig);
+            if (typeof onProfileChangeCallback === 'function') onProfileChangeCallback();
+        };
 
 
-            let bottomWrapper = null;
-            if (upgradeBtn) {
-                bottomWrapper = upgradeBtn.closest('div.empty\\:hidden') ||
-                                upgradeBtn.closest('div[class*="py-"]') ||
-                                upgradeBtn.parentElement?.parentElement;
+        const btnRename = document.createElement('button');
+        btnRename.textContent = '✏️ 重命名';
+        btnRename.className = 'ai-copy-btn-secondary';
+        btnRename.onclick = () => {
+            const activeP = globalConfig.profiles?.[globalConfig.activeProfileId];
+            if (!activeP) return;
+            const newName = prompt('請輸入此模式的新名稱：', activeP.name);
+            if (newName && newName.trim()) {
+                activeP.name = newName.trim();
+                Storage.set(globalConfig);
+                populateOptions();
+                showToast('✅ 模式名稱已更新！');
             }
-            if (!bottomWrapper) {
-                const acc = document.querySelector('div.flex.h-10');
-                if (acc) bottomWrapper = acc.parentElement;
-            }
-            if (bottomWrapper && bottomWrapper.parentNode) {
-                return bottomWrapper;
-            }
-            return null;
-        }
+        };
 
 
-        // --- UI 注入器分配與掛載 (含 SPA 異步水合延遲防早產降級機制) ---
-        function injectUI(forceRebuild = false) {
-            if (!document.body) return;
-            const existing = document.getElementById('gas-template-injector');
-            const existingOrb = document.getElementById('gas-floating-orb');
-            const existingDock = document.getElementById('gas-edge-dock');
+        row.appendChild(select);
+        row.appendChild(btnRename);
+        return row;
+    }
 
 
-            const host = window.location.hostname;
-            const effectivePos = getEffectivePosition();
+    function renderPanePrefix(container) {
+        const profileRow = createProfileSelectorRow(() => renderPanePrefix(container));
+        container.appendChild(profileRow);
 
 
-            if (existing && !forceRebuild) {
-                if (document.body.contains(existing)) {
-                    if (isEffectivelyFloating()) {
-                        renderFloatingState();
-                        return;
-                    }
-                    if (host.includes('aistudio.google.com') && effectivePos === 'footer') {
-                        const liveAnchor = findAiStudioFooterAnchor();
-                        if (liveAnchor && liveAnchor.parentNode) {
-                            syncAiStudioFooterDock(liveAnchor, false);
-                            return;
-                        }
-                        if (existing.classList.contains('sidebar-injector')) {
-                            disconnectAisResizeObserver();
-                            return;
-                        }
-                        disconnectAisResizeObserver();
-                        safeRemove(existing);
-                        safeRemove(document.getElementById('gas-ais-footer-dock'));
+        const curP = globalConfig.profiles[globalConfig.activeProfileId];
+
+
+        const enableLabel = document.createElement('label');
+        enableLabel.style.cssText = 'display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-size: 13px; color: #e8eaed;';
+        const enableCheck = document.createElement('input');
+        enableCheck.type = 'checkbox';
+        enableCheck.checked = curP.enablePrefix !== false;
+        enableCheck.onchange = () => {
+            curP.enablePrefix = enableCheck.checked;
+            Storage.set(globalConfig);
+            showToast(enableCheck.checked ? '✅ 已啟用前綴功能' : '⏸️ 已停用前綴功能');
+        };
+        const enableTxt = document.createElement('span');
+        enableTxt.textContent = '啟用此模式之前綴 (Prefix)';
+        enableLabel.appendChild(enableCheck);
+        enableLabel.appendChild(enableTxt);
+        container.appendChild(enableLabel);
+
+
+        const tabsRow = document.createElement('div');
+        tabsRow.style.cssText = 'display: flex; flex-wrap: wrap; gap: 4px; background: #1e1f20; padding: 6px; border-radius: 6px; border: 1px solid #5f6368; box-sizing: border-box;';
+
+
+        const tabBtns = {};
+        const siteOrder = globalConfig.siteTabOrder || ['aistudio', 'deepseek', 'qwen', 'kimi', 'chatgpt', 'claude', 'perplexity', 'zhipu', 'zai', 'mistral', 'minimax', 'dola', 'mimo', 'grok', 'muse'];
+        if (!siteOrder.includes(currentPrefixTab)) currentPrefixTab = siteOrder[0];
+
+
+        const textarea = document.createElement('textarea');
+        textarea.rows = 4;
+        textarea.placeholder = '請輸入前綴字串，支援換行 (如: 1st)';
+        Object.assign(textarea.style, {
+            width: '100%',
+            backgroundColor: '#2d2f31',
+            color: '#f9fafb',
+            border: '1px solid #5f6368',
+            borderRadius: '4px',
+            padding: '8px',
+            fontSize: '12px',
+            resize: 'vertical',
+            boxSizing: 'border-box',
+            fontFamily: 'monospace'
+        });
+
+
+        function refreshActiveSiteData() {
+            textarea.value = (curP.prefixes && curP.prefixes[currentPrefixTab]) || '';
+            siteOrder.forEach(siteId => {
+                const btn = tabBtns[siteId];
+                if (btn) {
+                    if (siteId === currentPrefixTab) {
+                        btn.style.background = '#8ab4f8';
+                        btn.style.color = '#202124';
                     } else {
-                        return;
+                        btn.style.background = 'transparent';
+                        btn.style.color = '#9aa0a6';
                     }
-                } else {
-                    safeRemove(existing);
                 }
-            } else if (!forceRebuild && isEffectivelyFloating() && isCurrentCollapsed() && (existingOrb || existingDock)) {
-                renderFloatingState();
-                return;
-            } else if (existing && forceRebuild) {
-                safeRemove(existing);
-            }
+            });
+        }
 
 
-            // 若強制重建或宿主節點曾卸載重試，清除降級旗標以重新探測正常錨點
-            runtimeFallbackFloatingHost = null;
-
-
-            // 優先支援懸浮模式 (含 ChatGPT / MiMo / Dola / Grok 預設 floating)
-            if (effectivePos === 'floating') {
-                disconnectAisResizeObserver();
-                mountRetryMap[currentHost] = 0;
-                document.body.removeAttribute('data-gas-platform');
-                safeRemove(document.getElementById('gas-kimi-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                safeRemove(document.getElementById('gas-ais-footer-dock'));
-                safeRemove(document.getElementById('gas-mistral-wrapper'));
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                const injector = createInjectorCardDOM();
-                nativeAppend.call(document.body, injector);
-                renderFloatingState();
-                return;
-            }
-
-
-            safeRemove(document.getElementById('gas-floating-orb'));
-            safeRemove(document.getElementById('gas-edge-dock'));
-
-
-            // 輔助函式：失聯自動降級懸浮保底 (連動 runtimeFallbackFloatingHost 與收納/拖拽)
-            const fallbackToFloating = (reason) => {
-                disconnectAisResizeObserver();
-                runtimeFallbackFloatingHost = currentHost;
-                document.body.removeAttribute('data-gas-platform');
-                safeRemove(document.getElementById('gas-kimi-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                safeRemove(document.getElementById('gas-ais-footer-dock'));
-                safeRemove(document.getElementById('gas-mistral-wrapper'));
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                const injector = createInjectorCardDOM();
-                nativeAppend.call(document.body, injector);
-                renderFloatingState();
-                showToast('⚠️ 未偵測到側欄或輸入框錨點，已自動切換為左側自由懸浮保底！', 'error');
+        siteOrder.forEach(siteId => {
+            const def = ALL_SITE_DEFS[siteId] || { id: siteId, label: siteId };
+            const btn = document.createElement('button');
+            btn.textContent = def.label;
+            btn.style.cssText = 'flex: 1 1 calc(20% - 4px); min-width: 68px; height: 28px; border: none; padding: 0 4px; font-size: 11px; font-weight: bold; border-radius: 4px; cursor: pointer; transition: all 0.2s; white-space: nowrap; text-align: center;';
+            btn.onclick = () => {
+                currentPrefixTab = siteId;
+                refreshActiveSiteData();
             };
-
-
-            // 輔助函式：SPA 水合延遲閘門決策 (4 次輪詢約 6 秒窗口)
-            const handleMountMissing = (reason) => {
-                const currentRetries = mountRetryMap[currentHost] || 0;
-                if (currentRetries < 4) {
-                    mountRetryMap[currentHost] = currentRetries + 1;
-                    return; // 靜默返回，等待下次輪詢
-                }
-                mountRetryMap[currentHost] = 0;
-                fallbackToFloating(reason);
-            };
-
-
-            // 輔助函式：外側懸掛掛載
-            const mountDockedWrapper = (anchor, isKimiPlatform = false) => {
-                disconnectAisResizeObserver();
-                mountRetryMap[currentHost] = 0;
-                runtimeFallbackFloatingHost = null;
-                document.body.setAttribute('data-gas-platform', isKimiPlatform ? 'kimi' : 'docked');
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                safeRemove(document.getElementById('gas-ais-footer-dock'));
-                safeRemove(document.getElementById('gas-mistral-wrapper'));
-
-
-                if (window.getComputedStyle(anchor).position === 'static') {
-                    anchor.style.position = 'relative';
-                }
-
-
-                let kimiWrapper = document.getElementById('gas-kimi-wrapper');
-                if (!kimiWrapper) {
-                    kimiWrapper = document.createElement('div');
-                    kimiWrapper.id = 'gas-kimi-wrapper';
-                    kimiWrapper.className = 'gas-dock-wrapper';
-                }
-
-
-                const injector = createInjectorCardDOM();
-                nativeAppend.call(kimiWrapper, injector);
-                nativeAppend.call(anchor, kimiWrapper);
-            };
-
-
-            // 1. Google AI Studio 平台 (預設 sidebar；footer 左側動態外掛)
-            if (host.includes('aistudio.google.com')) {
-                safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                safeRemove(document.getElementById('gas-kimi-wrapper'));
-                safeRemove(document.getElementById('gas-pplx-footer-dock'));
-
-
-                if (effectivePos === 'sidebar') {
-                    disconnectAisResizeObserver();
-                    safeRemove(document.getElementById('gas-ais-footer-dock'));
-                    const nav = document.querySelector('nav') || document.querySelector('ms-navbar');
-                    const bottomActions = nav ? (nav.querySelector('.bottom-actions') || nav.querySelector('div[class*="empty-space"]') || nav.lastElementChild) : null;
-                    if (nav && bottomActions && bottomActions.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(bottomActions.parentNode, injector, bottomActions);
-                        return;
-                    }
-                    handleMountMissing('AI Studio sidebar bottom-actions not found');
-                    return;
-                } else {
-                    // footer 模式左側動態外掛優先檢索鏈
-                    const footerAnchor = findAiStudioFooterAnchor();
-                    if (footerAnchor && footerAnchor.parentNode) {
-                        if (syncAiStudioFooterDock(footerAnchor, forceRebuild)) {
-                            mountRetryMap[currentHost] = 0;
-                            return;
-                        }
-                        handleMountMissing('AI Studio footerAnchor width is 0');
-                        return;
-                    }
-
-
-                    disconnectAisResizeObserver();
-                    safeRemove(document.getElementById('gas-ais-footer-dock'));
-
-
-                    // 次級智慧駐留機制 (/library 等無輸入框路由)
-                    const nav = document.querySelector('nav') || document.querySelector('ms-navbar');
-                    const bottomActions = nav ? (nav.querySelector('.bottom-actions') || nav.querySelector('div[class*="empty-space"]') || nav.lastElementChild) : null;
-                    if (nav && bottomActions && bottomActions.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(bottomActions.parentNode, injector, bottomActions);
-                        return;
-                    }
-
-
-                    handleMountMissing('AI Studio prompt-box & secondary nav retention not found');
-                    return;
-                }
-            }
-
-
-            disconnectAisResizeObserver();
-            safeRemove(document.getElementById('gas-ais-footer-dock'));
-
-
-            // 2. DeepSeek 平台
-            if (host.includes('chat.deepseek.com')) {
-                if (effectivePos === 'sidebar') {
-                    const anchor = getDeepSeekSidebarAnchor();
-                    if (anchor && anchor.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(anchor.parentNode, injector, anchor);
-                        return;
-                    }
-                }
-
-
-                // footer 模式 (或 sidebar 降級)
-                const target = getTargetInput();
-                let anchor = null;
-                if (target) {
-                    anchor = target.parentElement?.parentElement?.parentElement?.parentElement ||
-                             target.parentElement?.parentElement?.parentElement;
-                }
-                if (anchor) {
-                    mountDockedWrapper(anchor, false);
-                    return;
-                }
-                handleMountMissing('DeepSeek input wrapper anchor not found');
-                return;
-            }
-
-
-            // 3. Z.AI 平台
-            if (host.includes('chat.z.ai')) {
-                if (effectivePos === 'sidebar') {
-                    const aside = document.querySelector('aside') || document.querySelector('#sidebar');
-                    if (aside) {
-                        const settingBtn = aside.querySelector('button[aria-label*="Setting"]') ||
-                                           aside.querySelector('button[aria-label*="setting"]') ||
-                                           aside.querySelector('button[aria-label*="设置"]');
-                        const userBarAnchor = settingBtn ?
-                            (settingBtn.closest('div[class*="user-bar"]') || settingBtn.closest('div.mt-auto') || settingBtn.closest('div[class*="border-t"]') || settingBtn.parentElement) :
-                            aside.lastElementChild;
-                        if (userBarAnchor && userBarAnchor.parentNode) {
-                            mountRetryMap[currentHost] = 0;
-                            document.body.removeAttribute('data-gas-platform');
-                            safeRemove(document.getElementById('gas-kimi-wrapper'));
-                            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                            const injector = createInjectorCardDOM();
-                            injector.classList.add('sidebar-injector');
-                            nativeInsertBefore.call(userBarAnchor.parentNode, injector, userBarAnchor);
-                            return;
-                        }
-                    }
-                    handleMountMissing('Z.AI sidebar anchor not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const anchor = target ? (target.closest('div.rounded-xl') || target.parentElement?.parentElement) : null;
-                    if (anchor) {
-                        mountDockedWrapper(anchor, false);
-                        return;
-                    }
-                    handleMountMissing('Z.AI chat input card anchor not found');
-                    return;
-                }
-            }
-
-
-            // 4. MiniMax Agent & Code 平台 (放寬至 minimax.io 同源復用)
-            if (host.includes('minimax.io')) {
-                if (effectivePos === 'sidebar') {
-                    const baseCard = document.querySelector('div[data-testid="sidebar-base-card"]');
-                    if (baseCard) {
-                        const bottomCardAnchor = baseCard.querySelector('div.relative.flex-shrink-0') || baseCard.lastElementChild;
-                        if (bottomCardAnchor && bottomCardAnchor.parentNode) {
-                            mountRetryMap[currentHost] = 0;
-                            document.body.removeAttribute('data-gas-platform');
-                            safeRemove(document.getElementById('gas-kimi-wrapper'));
-                            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                            const injector = createInjectorCardDOM();
-                            injector.classList.add('sidebar-injector');
-                            nativeInsertBefore.call(bottomCardAnchor.parentNode, injector, bottomCardAnchor);
-                            return;
-                        }
-                    }
-                    handleMountMissing('MiniMax sidebar base card not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const anchor = target ? (target.closest('.rich-text-wrapper')?.parentElement?.parentElement || target.closest('div[data-testid="message-textarea"]')?.parentElement) : null;
-                    if (anchor) {
-                        mountDockedWrapper(anchor, false);
-                        return;
-                    }
-                    handleMountMissing('MiniMax message textarea outer card not found');
-                    return;
-                }
-            }
-
-
-            // 5. 通義千問 Qwen 平台
-            if (host.includes('chat.qwen.ai')) {
-                if (effectivePos === 'sidebar') {
-                    const sidebarSide = document.querySelector('div.sidebar-side') || document.querySelector('aside');
-                    if (sidebarSide) {
-                        const bottomUserBar = sidebarSide.lastElementChild;
-                        if (bottomUserBar && bottomUserBar.parentNode) {
-                            mountRetryMap[currentHost] = 0;
-                            document.body.removeAttribute('data-gas-platform');
-                            safeRemove(document.getElementById('gas-kimi-wrapper'));
-                            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                            const injector = createInjectorCardDOM();
-                            injector.classList.add('sidebar-injector');
-                            nativeInsertBefore.call(bottomUserBar.parentNode, injector, bottomUserBar);
-                            return;
-                        }
-                    }
-                    handleMountMissing('Qwen sidebar-side not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const anchor = document.querySelector('.message-input-wrapper') ||
-                                   document.querySelector('.message-input') ||
-                                   (target ? (target.closest('.message-input-wrapper') || target.closest('.message-input')) : null);
-                    if (anchor) {
-                        mountDockedWrapper(anchor, false);
-                        return;
-                    }
-                    handleMountMissing('Qwen message input wrapper not found');
-                    return;
-                }
-            }
-
-
-            // 6. Kimi 平台 (雙態兼顧)
-            if (host.includes('kimi.ai') || host.includes('moonshot.cn') || host.includes('kimi.com')) {
-                if (effectivePos === 'sidebar') {
-                    const aside = document.querySelector('aside');
-                    const nextSidebarFooter = aside ? (aside.querySelector('.next-sidebar__footer') || document.querySelector('.next-sidebar__footer') || aside.lastElementChild) : null;
-                    if (aside && nextSidebarFooter && nextSidebarFooter.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(nextSidebarFooter.parentNode, injector, nextSidebarFooter);
-                        return;
-                    }
-                    handleMountMissing('Kimi sidebar footer not found');
-                    return;
-                } else {
-                    let anchor = document.querySelector('.chat-editor-wrap') ||
-                                 document.querySelector('.chat-editor') ||
-                                 document.querySelector('.chat-action .chat-editor') ||
-                                 document.querySelector('.chat-action') ||
-                                 document.querySelector('#chat-container .chat-editor');
-                    if (anchor) {
-                        mountDockedWrapper(anchor, true);
-                        return;
-                    }
-                    handleMountMissing('Kimi chat editor wrapper not found');
-                    return;
-                }
-            }
-
-
-            // 7. Perplexity 平台 (雙態精確掛載：完全杜絕 Radix 誤殺與內層裁切)
-            if (host.includes('perplexity.ai')) {
-                if (effectivePos === 'sidebar') {
-                    const bottomCardAnchor = getPerplexitySidebarAnchor();
-                    if (bottomCardAnchor && bottomCardAnchor.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-
-
-                        const injector = createInjectorCardDOM();
-                        injector.classList.add('sidebar-injector');
-                        nativeInsertBefore.call(bottomCardAnchor.parentNode, injector, bottomCardAnchor);
-                        return;
-                    }
-                    handleMountMissing('Perplexity sidebar bottom wrapper not found');
-                    return;
-                } else {
-                    const target = getTargetInput();
-                    const chatCard = target ? (
-                        target.closest('div[class*="rounded-[20px]"]') ||
-                        target.closest('form') ||
-                        target.parentElement?.parentElement?.parentElement
-                    ) : null;
-
-
-                    if (chatCard && chatCard.parentNode) {
-                        mountRetryMap[currentHost] = 0;
-                        document.body.removeAttribute('data-gas-platform');
-                        safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                        safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-                        safeRemove(document.getElementById('gas-kimi-wrapper'));
-
-
-                        if (window.getComputedStyle(chatCard).position === 'static') {
-                            chatCard.style.position = 'relative';
-                        }
-
-
-                        let dockWrapper = document.getElementById('gas-pplx-footer-dock');
-                        if (!dockWrapper) {
-                            dockWrapper = document.createElement('div');
-                            dockWrapper.id = 'gas-pplx-footer-dock';
-                            dockWrapper.className = 'gas-dock-wrapper';
-                            dockWrapper.style.cssText = 'position: absolute !important; right: 100% !important; bottom: 0px !important; margin-right: 12px !important; width: 220px !important; z-index: 1000 !important;';
-                        }
-
-
-                        const injector = createInjectorCardDOM();
-                        nativeAppend.call(dockWrapper, injector);
-                        nativeAppend.call(chatCard, dockWrapper);
-                        return;
-                    }
-                    handleMountMissing('Perplexity chat card anchor not found');
-                    return;
-                }
-            }
-
-
-            // 8. Mistral Console 畫布與 Playground 容錯掛載
-            if (host.includes('console.mistral.ai') && effectivePos === 'footer') {
-                const instTextarea = document.querySelector('textarea#instructions') || 
-                                     document.querySelector('textarea[name="instructions"]') ||
-                                     document.querySelector('textarea[placeholder*="system" i]') ||
-                                     document.querySelector('textarea[placeholder*="Type a message"]') ||
-                                     document.querySelector('textarea');
-
-
-                const instCard = instTextarea ? (instTextarea.closest('div[class*="rounded"]') || instTextarea.parentElement) : null;
-
-
-                if (instCard) {
-                    mountRetryMap[currentHost] = 0;
-                    document.body.removeAttribute('data-gas-platform');
-                    safeRemove(document.getElementById('gas-mistral-wrapper'));
-                    safeRemove(document.getElementById('gas-kimi-wrapper'));
-                    safeRemove(document.getElementById('gas-pplx-footer-dock'));
-                    safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-
-
-                    if (window.getComputedStyle(instCard).position === 'static') {
-                        instCard.style.position = 'relative';
-                    }
-                    instCard.style.setProperty('overflow', 'visible', 'important');
-
-
-                    let mistralWrapper = document.getElementById('gas-mistral-wrapper');
-                    if (!mistralWrapper) {
-                        mistralWrapper = document.createElement('div');
-                        mistralWrapper.id = 'gas-mistral-wrapper';
-                        mistralWrapper.style.cssText = 'position: absolute !important; right: 12px !important; bottom: 12px !important; z-index: 50 !important; width: 220px !important; display: flex !important; flex-direction: column-reverse !important; align-items: flex-end !important; user-select: none !important;';
-                    }
-
-
-                    const injector = createInjectorCardDOM();
-                    nativeAppend.call(mistralWrapper, injector);
-                    nativeAppend.call(instCard, mistralWrapper);
-                    return;
-                }
-                handleMountMissing('Mistral canvas instructions/chat card anchor not found');
-                return;
-            }
-
-
-            // 9. 智譜 BigModel 平台
-            if (host.includes('bigmodel.cn')) {
-                const target = getTargetInput();
-                const anchor = document.querySelector('.search-box') ||
-                               document.querySelector('.search-box-container') ||
-                               (target ? (target.closest('.search-box') || target.closest('.search-box-container')) : null);
-                if (anchor) {
-                    mountDockedWrapper(anchor, false);
-                    return;
-                }
-                handleMountMissing('BigModel search box anchor not found');
-                return;
-            }
-
-
-            // 10. 傳統流式嵌入群 (Mistral 側欄 / Hugging Face)
-            safeRemove(document.getElementById('gas-sidebar-dock-wrapper'));
-            safeRemove(document.getElementById('gas-kimi-wrapper'));
-            safeRemove(document.getElementById('gas-pplx-footer-dock'));
-            safeRemove(document.getElementById('gas-mistral-wrapper'));
-
-
-            let target = null;
-            let insertBeforeRef = null;
-
-
-            if (host.includes('console.mistral.ai')) {
-                const aside = document.querySelector('aside') || document.querySelector('div[class*="sidebar-wrapper"]');
-                const userWorkspace = aside ? (aside.querySelector('div[class*="mt-auto"]') || aside.querySelector('div[class*="border-t"]') || aside.lastElementChild) : null;
-                if (userWorkspace && userWorkspace.parentNode) {
-                    target = userWorkspace.parentNode;
-                    insertBeforeRef = userWorkspace;
-                } else {
-                    const scrollContainer = document.querySelector('div.-mx-3.min-h-0.overflow-y-auto') || document.querySelector('div[class*="overflow-y-auto"]');
-                    if (scrollContainer && scrollContainer.parentNode) {
-                        target = scrollContainer.parentNode;
-                        insertBeforeRef = scrollContainer.nextSibling;
+            tabBtns[siteId] = btn;
+            tabsRow.appendChild(btn);
+        });
+
+
+        textarea.oninput = () => {
+            if (!curP.prefixes) curP.prefixes = {};
+            curP.prefixes[currentPrefixTab] = textarea.value;
+            Storage.set(globalConfig);
+        };
+
+
+        refreshActiveSiteData();
+        container.appendChild(tabsRow);
+        container.appendChild(textarea);
+    }
+
+
+    function renderPaneSuffix(container) {
+        const profileRow = createProfileSelectorRow(() => renderPaneSuffix(container));
+        container.appendChild(profileRow);
+
+
+        const curP = globalConfig.profiles[globalConfig.activeProfileId];
+
+
+        const enableLabel = document.createElement('label');
+        enableLabel.style.cssText = 'display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-size: 13px; color: #e8eaed;';
+        const enableCheck = document.createElement('input');
+        enableCheck.type = 'checkbox';
+        enableCheck.checked = curP.enableSuffix !== false;
+        enableCheck.onchange = () => {
+            curP.enableSuffix = enableCheck.checked;
+            Storage.set(globalConfig);
+            showToast(enableCheck.checked ? '✅ 已啟用後綴功能' : '⏸️ 已停用後綴功能');
+        };
+        const enableTxt = document.createElement('span');
+        enableTxt.textContent = '啟用此模式之後綴 (Suffix - 預設雙換行防粘黏)';
+        enableLabel.appendChild(enableCheck);
+        enableLabel.appendChild(enableTxt);
+        container.appendChild(enableLabel);
+
+
+        const tabsRow = document.createElement('div');
+        tabsRow.style.cssText = 'display: flex; flex-wrap: wrap; gap: 4px; background: #1e1f20; padding: 6px; border-radius: 6px; border: 1px solid #5f6368; box-sizing: border-box;';
+
+
+        const tabBtns = {};
+        const siteOrder = globalConfig.siteTabOrder || ['aistudio', 'deepseek', 'qwen', 'kimi', 'chatgpt', 'claude', 'perplexity', 'zhipu', 'zai', 'mistral', 'minimax', 'dola', 'mimo', 'grok', 'muse'];
+        if (!siteOrder.includes(currentSuffixTab)) currentSuffixTab = siteOrder[0];
+
+
+        const textarea = document.createElement('textarea');
+        textarea.rows = 4;
+        textarea.placeholder = '請輸入後綴字串，支援換行 (預設為 \\n\\n)';
+        Object.assign(textarea.style, {
+            width: '100%',
+            backgroundColor: '#2d2f31',
+            color: '#f9fafb',
+            border: '1px solid #5f6368',
+            borderRadius: '4px',
+            padding: '8px',
+            fontSize: '12px',
+            resize: 'vertical',
+            boxSizing: 'border-box',
+            fontFamily: 'monospace'
+        });
+
+
+        function refreshActiveSiteData() {
+            textarea.value = (curP.suffixes && curP.suffixes[currentSuffixTab]) ?? '\n\n';
+            siteOrder.forEach(siteId => {
+                const btn = tabBtns[siteId];
+                if (btn) {
+                    if (siteId === currentSuffixTab) {
+                        btn.style.background = '#8ab4f8';
+                        btn.style.color = '#202124';
                     } else {
-                        target = document.querySelector('aside nav') || document.querySelector('aside');
+                        btn.style.background = 'transparent';
+                        btn.style.color = '#9aa0a6';
                     }
                 }
-            } else if (host.includes('huggingface.co')) {
-                const scrollContainer = document.querySelector('nav div.scrollbar-custom');
-                if (scrollContainer && scrollContainer.parentNode) {
-                    target = scrollContainer.parentNode;
-                    insertBeforeRef = scrollContainer.nextSibling;
-                } else {
-                    target = document.querySelector('nav');
-                }
-            }
-
-
-            if (!target) {
-                handleMountMissing('traditional stream target not found');
-                return;
-            }
-
-
-            mountRetryMap[currentHost] = 0;
-            document.body.removeAttribute('data-gas-platform');
-
-
-            const injector = createInjectorCardDOM();
-            injector.classList.add('sidebar-injector');
-
-
-            if (insertBeforeRef) {
-                nativeInsertBefore.call(target, injector, insertBeforeRef);
-            } else {
-                nativeAppend.call(target, injector);
-            }
+            });
         }
 
 
-        // --- 跨網域抓取資料 ---
-        function fetchCloudData(url) {
-            return fetch(url, { credentials: 'omit' })
-                .then(res => {
-                    if (!res.ok) throw new Error("HTTP 狀態碼: " + res.status);
-                    return res.text();
-                })
-                .catch(err => {
-                    console.warn("優先匿名 fetch 失敗，自動啟用備用 GM_xmlhttpRequest 管道...", err);
-                    return new Promise((resolve, reject) => {
-                        if (typeof GM_xmlhttpRequest !== 'undefined') {
-                            GM_xmlhttpRequest({
-                                method: "GET",
-                                url: url,
-                                anonymous: true,
-                                onload: function(response) {
-                                    if (response.status >= 200 && response.status < 300) {
-                                        resolve(response.responseText);
-                                    } else {
-                                        reject(new Error("備用管道回應狀態碼: " + response.status));
-                                    }
-                                },
-                                onerror: function(xhrErr) {
-                                    reject(new Error("備用連線失敗，請確認共享設定。"));
-                                }
-                            });
-                        } else {
-                            reject(err);
-                        }
-                    });
-                });
-        }
+        siteOrder.forEach(siteId => {
+            const def = ALL_SITE_DEFS[siteId] || { id: siteId, label: siteId };
+            const btn = document.createElement('button');
+            btn.textContent = def.label;
+            btn.style.cssText = 'flex: 1 1 calc(20% - 4px); min-width: 68px; height: 28px; border: none; padding: 0 4px; font-size: 11px; font-weight: bold; border-radius: 4px; cursor: pointer; transition: all 0.2s; white-space: nowrap; text-align: center;';
+            btn.onclick = () => {
+                currentSuffixTab = siteId;
+                refreshActiveSiteData();
+            };
+            tabBtns[siteId] = btn;
+            tabsRow.appendChild(btn);
+        });
 
 
-        // --- CSV 解析器 (自動感應 2 欄與 3 欄雙軌相容) ---
-        function parseCSV(text) {
-            if (!text) return [];
-            const cleanText = text.trim().replace(/^\uFEFF/, '');
-            const lines = [];
-            let row = [""];
-            lines.push(row);
-            let inQuotes = false;
-            for (let i = 0; i < cleanText.length; i++) {
-                const c = cleanText[i];
-                const next = cleanText[i+1];
-                if (c === '"') {
-                    if (inQuotes && next === '"') {
-                        row[row.length - 1] += '"';
-                        i++;
-                    } else {
-                        inQuotes = !inQuotes;
-                    }
-                } else if (c === ',' && !inQuotes) {
-                    row.push("");
-                } else if ((c === '\r' || c === '\n') && !inQuotes) {
-                    if (c === '\r' && next === '\n') {
-                        i++;
-                    }
-                    row = [""];
-                    lines.push(row);
-                } else {
-                    row[row.length - 1] += c;
-                }
-            }
+        textarea.oninput = () => {
+            if (!curP.suffixes) curP.suffixes = {};
+            curP.suffixes[currentSuffixTab] = textarea.value;
+            Storage.set(globalConfig);
+        };
 
 
-            if (lines.length === 0) return [];
+        refreshActiveSiteData();
+        container.appendChild(tabsRow);
+        container.appendChild(textarea);
+    }
 
 
-            let titleCol = 0;
-            let contentCol = 1;
-            let categoryCol = -1;
-            let startIndex = 0;
+    function renderPaneReorder(container) {
+        while (container.firstChild) container.removeChild(container.firstChild);
 
 
-            const header = lines[0].map(c => c.trim().toLowerCase());
-            const hasHeader = header.some(h => ['title', 'name', '名稱', '範本', 'content', '內容', 'category', 'tag', '分類', '標籤', '分組'].includes(h));
+        const desc = document.createElement('div');
+        desc.style.cssText = 'font-size: 12px; color: #9aa0a6; line-height: 1.4;';
+        const capKey = globalConfig.qaQueueSettings?.captureHotkey || 'F4';
+        desc.textContent = `請設定 15 大站點之權重序號與【${capKey} 快捷採集模式】。點擊下方按鈕後，前後綴與總結匯出順序將依序號嚴格排列：`;
+        container.appendChild(desc);
 
 
-            if (hasHeader) {
-                startIndex = 1;
-                header.forEach((h, idx) => {
-                    if (/^(title|name|名稱|範本)$/i.test(h)) titleCol = idx;
-                    else if (/^(content|內容)$/i.test(h)) contentCol = idx;
-                    else if (/^(category|tag|分類|標籤|分組)$/i.test(h)) categoryCol = idx;
-                });
-            } else {
-                if (lines[0].length >= 3) categoryCol = 2;
-            }
+        const listContainer = document.createElement('div');
+        listContainer.style.cssText = 'display: flex; flex-direction: column; gap: 8px; margin-top: 4px;';
 
 
-            const templates = [];
-            for (let i = startIndex; i < lines.length; i++) {
-                const r = lines[i];
-                if (r.length >= 2) {
-                    const title = r[titleCol] ? r[titleCol].trim() : '';
-                    const content = r[contentCol] !== undefined ? r[contentCol] : '';
-                    let category = '一般';
-                    if (categoryCol !== -1 && r[categoryCol] && r[categoryCol].trim() !== '') {
-                        category = r[categoryCol].trim();
-                    }
-                    if (title) {
-                        templates.push({ id: generateId(), title, content, category });
-                    }
-                }
-            }
-            return templates;
-        }
+        const inputsMap = [];
+        const siteOrder = globalConfig.siteTabOrder || ['aistudio', 'deepseek', 'qwen', 'kimi', 'chatgpt', 'claude', 'perplexity', 'zhipu', 'zai', 'mistral', 'minimax', 'dola', 'mimo', 'grok', 'muse'];
+        const siteActions = globalConfig.qaQueueSettings?.siteActions || {};
 
 
-        // --- 快取與寫前合併粒度分離儲存發送 ---
-        function saveAllDataExternally(localTemplates, cloudTemplates, localSheetUrl, localJsonSyncUrl, localShowPrefix, localCustomLinks, newPrefs = {}, scopeOpts = {}) {
-            mutateAndPersistConfig((latest) => {
-                if (scopeOpts.updateLocal) {
-                    latest.templates = JSON.parse(JSON.stringify(localTemplates));
-                }
-                if (scopeOpts.updateCloud) {
-                    latest.cloudTemplates = JSON.parse(JSON.stringify(cloudTemplates));
-                }
-                if (scopeOpts.updateMeta) {
-                    latest.sheetUrl = localSheetUrl;
-                    latest.jsonSyncUrl = localJsonSyncUrl;
-                    latest.showPrefix = localShowPrefix;
-                    if (localCustomLinks) {
-                        latest.customLinks = JSON.parse(JSON.stringify(localCustomLinks.slice(0, 3)));
-                    }
+        siteOrder.forEach((siteId, index) => {
+            const def = ALL_SITE_DEFS[siteId] || { id: siteId, label: siteId };
+            const row = document.createElement('div');
+            row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; background: #1e1f20; padding: 6px 12px; border-radius: 6px; border: 1px solid #3c4043; gap: 8px;';
 
 
-                    if (newPrefs.collapseMode) latest.collapseMode = newPrefs.collapseMode;
-                    if (newPrefs.dockSide) latest.dockSide = newPrefs.dockSide;
-                    if (typeof newPrefs.globalCollapseSync === 'boolean') latest.globalCollapseSync = newPrefs.globalCollapseSync;
-                    if (typeof newPrefs.autoCollapseOnInsert === 'boolean') latest.autoCollapseOnInsert = newPrefs.autoCollapseOnInsert;
+            const label = document.createElement('span');
+            label.style.cssText = 'font-weight: 600; font-size: 13px; min-width: 110px;';
+            label.textContent = `${def.label} (${siteId})`;
 
 
-                    if (typeof newPrefs.showCategoryCount === 'boolean') latest.showCategoryCount = newPrefs.showCategoryCount;
-                    if (typeof newPrefs.enableSelectLoop === 'boolean') latest.enableSelectLoop = newPrefs.enableSelectLoop;
-                    if (newPrefs.categoryLayoutMode) latest.categoryLayoutMode = newPrefs.categoryLayoutMode;
-                    if (newPrefs.categoryColors) latest.categoryColors = JSON.parse(JSON.stringify(newPrefs.categoryColors));
-                    if (newPrefs.defaultTrack === 'local' || newPrefs.defaultTrack === 'cloud') latest.defaultTrack = newPrefs.defaultTrack;
-                    if (newPrefs.categoryDefaultTracks) latest.categoryDefaultTracks = JSON.parse(JSON.stringify(newPrefs.categoryDefaultTracks));
-                }
+            const actionSelect = document.createElement('select');
+            actionSelect.style.cssText = 'height: 26px; font-size: 11px; background: #2d2f31; color: #8ab4f8; border: 1px solid #5f6368; border-radius: 4px; padding: 2px 6px; cursor: pointer; flex: 1;';
 
 
-                if (scopeOpts && Array.isArray(scopeOpts.siteOrder)) {
-                    if (!latest.siteOrders || typeof latest.siteOrders !== 'object') latest.siteOrders = {};
-                    latest.siteOrders[currentHost] = [...scopeOpts.siteOrder];
-                }
+            const optSingle = document.createElement('option');
+            optSingle.value = 'SINGLE';
+            optSingle.textContent = '📋 複製最後回覆 (含前後綴)';
+            const optClean = document.createElement('option');
+            optClean.value = 'SINGLE_CLEAN';
+            optClean.textContent = '🧹 乾淨最後回覆 (無前後綴)';
+            const optPreview = document.createElement('option');
+            optPreview.value = 'PREVIEW';
+            optPreview.textContent = '📄 複製右側預覽 (含前後綴)';
+            const optPreviewClean = document.createElement('option');
+            optPreviewClean.value = 'PREVIEW_CLEAN';
+            optPreviewClean.textContent = '📄 乾淨右側預覽 (無前後綴)';
 
 
-                ensureIdsAndOrdersOnConfig(latest);
+            actionSelect.appendChild(optSingle);
+            actionSelect.appendChild(optClean);
+            actionSelect.appendChild(optPreview);
+            actionSelect.appendChild(optPreviewClean);
+
+
+            const curAct = siteActions[siteId] || ((siteId === 'minimax' || siteId === 'zai' || siteId === 'dola' || siteId === 'grok' || siteId === 'muse') ? 'PREVIEW' : 'SINGLE');
+            actionSelect.value = curAct;
+
+
+            actionSelect.onchange = () => {
+                if (!globalConfig.qaQueueSettings) globalConfig.qaQueueSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.qaQueueSettings));
+                if (!globalConfig.qaQueueSettings.siteActions) globalConfig.qaQueueSettings.siteActions = {};
+                globalConfig.qaQueueSettings.siteActions[siteId] = actionSelect.value;
+                Storage.set(globalConfig);
+            };
+
+
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.value = index + 1;
+            input.min = '1';
+            input.max = '99';
+            Object.assign(input.style, {
+                width: '50px',
+                backgroundColor: '#2d2f31',
+                color: '#8ab4f8',
+                border: '1px solid #5f6368',
+                borderRadius: '4px',
+                padding: '4px 6px',
+                textAlign: 'center',
+                fontWeight: 'bold'
             });
 
 
-            injectUI(true);
-        }
+            inputsMap.push({ siteId, inputEl: input, originalIndex: index });
 
 
-        // Google AI Studio 與 Perplexity 歸位重置鎖定為 sidebar (清零降級旗標)
-        function resetUiPosition() {
-            runtimeFallbackFloatingHost = null;
-            mutateAndPersistConfig((latest) => {
-                if (!latest.siteFloatingPositions) latest.siteFloatingPositions = {};
-                delete latest.siteFloatingPositions[currentHost];
-                if (!latest.siteCollapsed) latest.siteCollapsed = {};
-                delete latest.siteCollapsed[currentHost];
-                if (!latest.siteCardWidths) latest.siteCardWidths = {};
-                delete latest.siteCardWidths[currentHost];
+            row.appendChild(label);
+            row.appendChild(actionSelect);
+            row.appendChild(input);
+            listContainer.appendChild(row);
+        });
 
 
-                if (!latest.sitePositions) latest.sitePositions = {};
-                if (currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai')) {
-                    latest.sitePositions[currentHost] = 'sidebar';
-                } else {
-                    delete latest.sitePositions[currentHost];
-                }
-                latest.globalIsCollapsed = false;
-            });
+        container.appendChild(listContainer);
 
 
-            mountRetryMap[currentHost] = 0;
-            injectUI(true);
-            const isSidebarDefault = currentHost.includes('aistudio.google.com') || currentHost.includes('perplexity.ai');
-            showToast(isSidebarDefault ? 
-                '已成功為此站點歸位至左側導覽列！' : 
-                '已成功為此站點重置懸浮座標至安全區間並展開！'
-            );
-        }
-
-
-        // --- 管理面板 UI (6 頁籤結構) ---
-        function openManager() {
-            if (!document.body || document.getElementById('gas-modal-overlay')) return;
-
-
-            let localTemplates = JSON.parse(JSON.stringify(config.templates || []));
-            let cloudTemplates = JSON.parse(JSON.stringify(config.cloudTemplates || []));
-            cloudTemplates.forEach(t => {
-                if (!t.mode) t.mode = 'text';
-                if (!t.category) t.category = '一般';
-            });
-
-
-            let localPosition = getEffectivePosition();
-            let localSheetUrl = config.sheetUrl || '';
-            let localJsonSyncUrl = config.jsonSyncUrl || '';
-            let localShowPrefix = config.showPrefix !== false;
-            let localCustomLinks = JSON.parse(JSON.stringify(config.customLinks || DEFAULT_CONFIG.customLinks)).slice(0, 3);
-            while (localCustomLinks.length < 3) {
-                localCustomLinks.push({ name: `自訂連結 ${localCustomLinks.length + 1}`, url: "" });
-            }
-
-
-            let localCollapseMode = config.collapseMode || 'orb';
-            let localDockSide = config.dockSide || 'left';
-            let localGlobalCollapseSync = !!config.globalCollapseSync;
-            let localAutoCollapseOnInsert = !!config.autoCollapseOnInsert;
-
-
-            let localShowCategoryCount = !!config.showCategoryCount;
-            let localMiniBtnFontSize = getMiniBtnFontSize();
-            let localEnableSelectLoop = config.enableSelectLoop !== false;
-            let localCategoryLayoutMode = config.categoryLayoutMode || 'wrap';
-            let localCategoryColors = JSON.parse(JSON.stringify(config.categoryColors || {}));
-            let localDefaultTrack = config.defaultTrack === 'cloud' ? 'cloud' : 'local';
-            let localCategoryDefaultTracks = JSON.parse(JSON.stringify(config.categoryDefaultTracks || {}));
-            let sharedPaletteHex = '#1a73e8';
-
-
-            const modalOverlay = document.createElement('div');
-            modalOverlay.id = 'gas-modal-overlay';
-
-
-            const closeModalWithBlurGuard = () => {
-                onRemoteConfigHydrated = null;
-                if (document.activeElement && typeof document.activeElement.blur === 'function') {
-                    try { document.activeElement.blur(); } catch (e) {}
-                }
-                safeRemove(modalOverlay);
-            };
-
-
-            const modalContainer = document.createElement('div');
-            modalContainer.id = 'gas-modal';
-
-
-            // Header (V3.0.6)
-            const modalHeader = document.createElement('div');
-            modalHeader.className = 'gas-modal-header';
-            
-            const headerTitle = document.createElement('span');
-            headerTitle.textContent = '⚙️ 快速字串插入工具管理器 (V3.0.6.1)';
-            nativeAppend.call(modalHeader, headerTitle);
-
-
-            const headerSpacer = document.createElement('div');
-            headerSpacer.style.cssText = 'flex-grow: 1;';
-            nativeAppend.call(modalHeader, headerSpacer);
-
-
-            const bigUiSizeLabel = document.createElement('span');
-            bigUiSizeLabel.style.cssText = 'font-size:14px; font-weight:normal; color:#9aa0a6; display:inline-flex; align-items:center; gap:4px; margin-right:16px; flex-shrink: 0;';
-            bigUiSizeLabel.textContent = '大UI:';
-            
-            const bigUiInput = document.createElement('input');
-            bigUiInput.type = 'number';
-            bigUiInput.style.cssText = 'width:55px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:2px; border-radius:4px; text-align:center; font-size:14px; outline:none;';
-            bigUiInput.value = getSiteModalFontSize();
-
-
-            let modalSizeInput = null;
-
-
-            function previewModalFontSize(val) {
-                const parsed = parseInt(val);
-                if (!isNaN(parsed) && parsed > 0) {
-                    bigUiInput.value = parsed;
-                    if (modalSizeInput) modalSizeInput.value = parsed;
-                    modalContainer.style.setProperty('--gas-modal-fs', `${parsed}px`);
-                }
-            }
-
-
-            function saveModalFontSize(val) {
-                const parsed = parseInt(val);
-                if (!isNaN(parsed) && parsed > 0) {
-                    mutateAndPersistConfig((latest) => {
-                        latest.siteModalFontSize = parsed;
-                        if (!latest.siteModalFontSizes || typeof latest.siteModalFontSizes !== 'object') latest.siteModalFontSizes = {};
-                        latest.siteModalFontSizes[currentHost] = parsed;
-                    });
-                    previewModalFontSize(parsed);
-                }
-            }
-
-
-            bigUiInput.oninput = (e) => previewModalFontSize(e.target.value);
-            bigUiInput.onchange = (e) => saveModalFontSize(e.target.value);
-            
-            nativeAppend.call(bigUiSizeLabel, bigUiInput);
-            nativeAppend.call(bigUiSizeLabel, document.createTextNode('px'));
-            nativeAppend.call(modalHeader, bigUiSizeLabel);
-
-
-            const closeX = document.createElement('button');
-            closeX.className = 'gas-close-x';
-            closeX.textContent = '×';
-            closeX.onclick = closeModalWithBlurGuard;
-            nativeAppend.call(modalHeader, closeX);
-            nativeAppend.call(modalContainer, modalHeader);
-
-
-            modalContainer.style.setProperty('--gas-modal-fs', `${getSiteModalFontSize()}px`);
-            modalContainer.style.setProperty('--gas-modal-inner-fs', `${getSiteInnerFontSize()}px`);
-
-
-            // Body
-            const modalBody = document.createElement('div');
-            modalBody.className = 'gas-modal-two-col-body';
-
-
-            const paneSite = document.createElement('div');
-            const paneLocal = document.createElement('div');
-            const paneCloud = document.createElement('div');
-            const paneCapsule = document.createElement('div');
-            const paneInterface = document.createElement('div');
-            const paneExport = document.createElement('div');
-
-
-            paneSite.style.display = 'none';
-            paneLocal.style.display = 'none';
-            paneCloud.style.display = 'none';
-            paneCapsule.style.display = 'none';
-            paneInterface.style.display = 'block';
-            paneExport.style.display = 'none';
-
-
-            const sideTabsDiv = document.createElement('div');
-            sideTabsDiv.className = 'gas-modal-sidebar-tabs';
-
-
-            const contentPane = document.createElement('div');
-            contentPane.className = 'gas-modal-content-pane';
-
-
-            nativeAppend.call(contentPane, paneSite);
-            nativeAppend.call(contentPane, paneLocal);
-            nativeAppend.call(contentPane, paneCloud);
-            nativeAppend.call(contentPane, paneCapsule);
-            nativeAppend.call(contentPane, paneInterface);
-            nativeAppend.call(contentPane, paneExport);
-
-
-            const tabNames = [
-                { id: 'tab-site', text: '📍 本站專屬', pane: paneSite },
-                { id: 'tab-local', text: '💻 本機短語', pane: paneLocal },
-                { id: 'tab-cloud', text: '☁️ 雲端長篇', pane: paneCloud },
-                { id: 'tab-capsule', text: '🏷️ 膠囊配置', pane: paneCapsule },
-                { id: 'tab-interface', text: '🎨 介面設定', pane: paneInterface },
-                { id: 'tab-export', text: '📤 雙向匯出', pane: paneExport }
-            ];
-
-
-            const tabButtons = [];
-            tabNames.forEach((t, i) => {
-                const btn = document.createElement('button');
-                btn.className = 'gas-side-tab' + (i === 4 ? ' active' : ''); // 預設聚焦 🎨 介面設定
-                btn.textContent = t.text;
-                btn.setAttribute('data-tab', t.id);
-                btn.onclick = () => {
-                    tabButtons.forEach(b => b.classList.remove('active'));
-                    btn.classList.add('active');
-
-
-                    paneSite.style.display = 'none';
-                    paneLocal.style.display = 'none';
-                    paneCloud.style.display = 'none';
-                    paneCapsule.style.display = 'none';
-                    paneInterface.style.display = 'none';
-                    paneExport.style.display = 'none';
-
-
-                    t.pane.style.display = 'block';
-
-
-                    if (t.id === 'tab-site') renderListSite();
-                    else if (t.id === 'tab-capsule') renderPaneCapsule();
-                    else if (t.id === 'tab-interface') renderPaneInterface();
-                    else if (t.id === 'tab-export') renderPaneExport();
-                };
-                nativeAppend.call(sideTabsDiv, btn);
-                tabButtons.push(btn);
-            });
-
-
-            nativeAppend.call(modalBody, sideTabsDiv);
-            nativeAppend.call(modalBody, contentPane);
-            nativeAppend.call(modalContainer, modalBody);
-
-
-            // 粒度分離存檔輔助函式
-            function saveAllData(scopeOpts = {}) {
-                saveAllDataExternally(
-                    localTemplates,
-                    cloudTemplates,
-                    localSheetUrl,
-                    localJsonSyncUrl,
-                    localShowPrefix,
-                    localCustomLinks,
-                    {
-                        collapseMode: localCollapseMode,
-                        dockSide: localDockSide,
-                        globalCollapseSync: localGlobalCollapseSync,
-                        autoCollapseOnInsert: localAutoCollapseOnInsert,
-                        showCategoryCount: localShowCategoryCount,
-                        enableSelectLoop: localEnableSelectLoop,
-                        categoryLayoutMode: localCategoryLayoutMode,
-                        categoryColors: localCategoryColors,
-                        defaultTrack: localDefaultTrack,
-                        categoryDefaultTracks: localCategoryDefaultTracks
-                    },
-                    scopeOpts
-                );
-            }
-
-
-            // --- 批次分類管理精靈彈窗 ---
-            function openBatchCategoryWizard(targetTrack) {
-                const isLocal = targetTrack === 'local';
-                const items = isLocal ? localTemplates : cloudTemplates;
-
-
-                if (items.length === 0) {
-                    showToast('目前無任何項目可進行批次分類！', 'error');
-                    return;
-                }
-
-
-                const batchOverlay = document.createElement('div');
-                batchOverlay.id = 'gas-batch-overlay';
-
-
-                const batchModal = document.createElement('div');
-                batchModal.id = 'gas-batch-modal';
-
-
-                const bHeader = document.createElement('div');
-                bHeader.className = 'gas-modal-header';
-                bHeader.textContent = `🏷️ 批次修改分類標籤 (${isLocal ? '本機短語' : '雲端長篇'})`;
-
-
-                const bClose = document.createElement('button');
-                bClose.className = 'gas-close-x';
-                bClose.textContent = '×';
-                bClose.onclick = () => safeRemove(batchOverlay);
-                nativeAppend.call(bHeader, bClose);
-                nativeAppend.call(batchModal, bHeader);
-
-
-                const bBody = document.createElement('div');
-                bBody.className = 'gas-batch-body';
-
-
-                const bInputRow = document.createElement('div');
-                bInputRow.style.cssText = 'display:flex; flex-direction:column; gap:6px;';
-
-
-                const bInputLabel = document.createElement('span');
-                bInputLabel.textContent = '新分類標籤名稱：';
-                bInputLabel.style.cssText = 'font-weight:bold; font-size:12px; color:#aecbfa;';
-                nativeAppend.call(bInputRow, bInputLabel);
-
-
-                const bCatInput = document.createElement('input');
-                bCatInput.type = 'text';
-                bCatInput.placeholder = '請輸入分類名稱 (如: 系統提示、PM專用，空白則為「一般」)';
-                bCatInput.style.cssText = 'width:100%; box-sizing:border-box; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:6px 8px; border-radius:4px; font-size:12px; outline:none;';
-                nativeAppend.call(bInputRow, bCatInput);
-                nativeAppend.call(bBody, bInputRow);
-
-
-                const bToolbar = document.createElement('div');
-                bToolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0;';
-
-
-                const bToolLeft = document.createElement('div');
-                bToolLeft.style.cssText = 'display:flex; gap:6px; align-items:center;';
-
-
-                const btnSelectAll = document.createElement('button');
-                btnSelectAll.className = 'gas-btn-action-outline';
-                btnSelectAll.style.cssText = 'width:auto !important; height:24px !important; min-height:24px !important; font-size:11px !important; padding:2px 8px !important;';
-                btnSelectAll.textContent = '全選';
-
-
-                const btnSelectNone = document.createElement('button');
-                btnSelectNone.className = 'gas-btn-action-outline';
-                btnSelectNone.style.cssText = 'width:auto !important; height:24px !important; min-height:24px !important; font-size:11px !important; padding:2px 8px !important;';
-                btnSelectNone.textContent = '全不選';
-
-
-                nativeAppend.call(bToolLeft, btnSelectAll);
-                nativeAppend.call(bToolLeft, btnSelectNone);
-                nativeAppend.call(bToolbar, bToolLeft);
-
-
-                const bCountSpan = document.createElement('span');
-                bCountSpan.style.cssText = 'font-size:12px; color:#8ab4f8; font-weight:bold;';
-                bCountSpan.textContent = '(已勾選 0 筆)';
-                nativeAppend.call(bToolbar, bCountSpan);
-                nativeAppend.call(bBody, bToolbar);
-
-
-                const bListBox = document.createElement('div');
-                bListBox.style.cssText = 'height:220px; overflow-y:auto; border:1px solid #5f6368; border-radius:4px; padding:6px; background:#1e1f20; display:flex; flex-direction:column; gap:4px; box-sizing:border-box;';
-
-
-                const checkboxes = [];
-
-
-                function updateCount() {
-                    const cnt = checkboxes.filter(cb => cb.checked).length;
-                    bCountSpan.textContent = `(已勾選 ${cnt} 筆)`;
-                }
-
-
-                items.forEach((item, idx) => {
-                    const row = document.createElement('label');
-                    row.className = 'gas-checkbox-row';
-                    row.style.cssText = 'display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:4px; cursor:pointer; user-select:none; border-bottom:1px solid rgba(255,255,255,0.04);';
-                    row.onmouseenter = () => row.style.background = 'rgba(255,255,255,0.05)';
-                    row.onmouseleave = () => row.style.background = 'transparent';
-
-
-                    const cb = document.createElement('input');
-                    cb.type = 'checkbox';
-                    cb.setAttribute('data-id', isLocal ? item.id : idx.toString());
-                    cb.onchange = updateCount;
-                    checkboxes.push(cb);
-
-
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; color:#aecbfa; padding:1px 6px; border-radius:4px; font-size:10px; flex-shrink:0;';
-                    catBadge.textContent = item.category || '一般';
-
-
-                    const titleSpan = document.createElement('span');
-                    titleSpan.textContent = item.title;
-                    titleSpan.style.cssText = 'font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; text-align:left;';
-
-
-                    nativeAppend.call(row, cb);
-                    nativeAppend.call(row, catBadge);
-                    nativeAppend.call(row, titleSpan);
-                    nativeAppend.call(bListBox, row);
-                });
-
-
-                btnSelectAll.onclick = () => {
-                    checkboxes.forEach(cb => cb.checked = true);
-                    updateCount();
-                };
-
-
-                btnSelectNone.onclick = () => {
-                    checkboxes.forEach(cb => cb.checked = false);
-                    updateCount();
-                };
-
-
-                nativeAppend.call(bBody, bListBox);
-                nativeAppend.call(batchModal, bBody);
-
-
-                const bFooter = document.createElement('div');
-                bFooter.className = 'gas-batch-footer';
-
-
-                const cancelBtn = document.createElement('button');
-                cancelBtn.className = 'gas-btn-action-outline';
-                cancelBtn.style.cssText = 'width:auto !important; padding:4px 14px !important;';
-                cancelBtn.textContent = '取消';
-                cancelBtn.onclick = () => safeRemove(batchOverlay);
-
-
-                const applyBtn = document.createElement('button');
-                applyBtn.className = 'gas-btn-action-primary';
-                applyBtn.style.cssText = 'width:auto !important; padding:4px 18px !important;';
-                applyBtn.textContent = '確認套用變更';
-                applyBtn.onclick = () => {
-                    const selectedBoxes = checkboxes.filter(cb => cb.checked);
-                    if (selectedBoxes.length === 0) {
-                        showToast('請至少勾選一筆項目！', 'error');
-                        return;
-                    }
-
-
-                    const finalCategory = bCatInput.value.trim() || '一般';
-                    const selectedKeys = new Set(selectedBoxes.map(cb => cb.getAttribute('data-id')));
-
-
-                    if (isLocal) {
-                        localTemplates.forEach(t => {
-                            if (selectedKeys.has(t.id)) {
-                                t.category = finalCategory;
-                            }
-                        });
-                        saveAllData({ updateLocal: true });
-                        renderListA();
-                    } else {
-                        selectedKeys.forEach(idxStr => {
-                            const i = parseInt(idxStr);
-                            if (!isNaN(i) && i >= 0 && i < cloudTemplates.length) {
-                                cloudTemplates[i].category = finalCategory;
-                            }
-                        });
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    }
-
-
-                    safeRemove(batchOverlay);
-                    showToast(`已成功將 ${selectedBoxes.length} 筆項目分類變更為 [${finalCategory}]！`);
-                };
-
-
-                nativeAppend.call(bFooter, cancelBtn);
-                nativeAppend.call(bFooter, applyBtn);
-                nativeAppend.call(batchModal, bFooter);
-
-
-                nativeAppend.call(batchOverlay, batchModal);
-                nativeAppend.call(document.body, batchOverlay);
-            }
-
-
-            // --- Tab 1: 本站專屬 ---
-            function renderListSite() {
-                paneSite.textContent = '';
-                paneSite.className = 'gas-pane-site';
-
-
-                const headerRow = document.createElement('div');
-                headerRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;';
-
-
-                const siteHeader = document.createElement('div');
-                siteHeader.style.cssText = 'font-weight: bold; color: #8ab4f8;';
-                siteHeader.textContent = `📍 當前活躍站點: ${currentHost}`;
-                nativeAppend.call(headerRow, siteHeader);
-
-
-                const smallUiSizeDiv = document.createElement('div');
-                smallUiSizeDiv.style.cssText = 'display: flex; align-items: center; gap: 6px; background: #2d2f31; border: 1px solid #5f6368; padding: 4px 8px; border-radius: 6px;';
-                
-                const smallUiLabel = document.createElement('span');
-                smallUiLabel.style.cssText = 'font-size: 11px; font-weight: bold; color: #aecbfa;';
-                smallUiLabel.textContent = '小UI字型:';
-                
-                const smallUiInput = document.createElement('input');
-                smallUiInput.type = 'number';
-                smallUiInput.style.cssText = 'width: 50px; background: #1e1f20; border: 1px solid #5f6368; color: #fff; padding: 2px; border-radius: 4px; text-align: center; font-size: 11px; outline: none;';
-                smallUiInput.value = getSiteFontSize();
-                smallUiInput.onchange = (e) => {
-                    const parsed = parseInt(e.target.value);
-                    if (!isNaN(parsed) && parsed > 0) {
-                        mutateAndPersistConfig((latest) => {
-                            if (!latest.siteFontSizes || typeof latest.siteFontSizes !== 'object') latest.siteFontSizes = {};
-                            latest.siteFontSizes[currentHost] = parsed;
-                            latest.fontSize = parsed;
-                        });
-                        injectUI(true);
-                    }
-                };
-
-
-                nativeAppend.call(smallUiSizeDiv, smallUiLabel);
-                nativeAppend.call(smallUiSizeDiv, smallUiInput);
-                nativeAppend.call(smallUiSizeDiv, document.createTextNode('px'));
-                nativeAppend.call(headerRow, smallUiSizeDiv);
-                nativeAppend.call(paneSite, headerRow);
-
-
-                const desc = document.createElement('p');
-                desc.style.cssText = 'font-size: 12px; color: #9aa0a6; margin-bottom: 12px; line-height: 1.4;';
-                desc.textContent = '此處排序決定主頁面「本機選單」在此站點的先後順序。更改前方數字並點擊重排按鈕即可生效。';
-                nativeAppend.call(paneSite, desc);
-
-
-                const listContainer = document.createElement('div');
-                listContainer.className = 'gas-site-list-container';
-                nativeAppend.call(paneSite, listContainer);
-
-
-                const ordered = getOrderedTemplates();
-                if (ordered.length === 0) {
-                    const noData = document.createElement('div');
-                    noData.style.cssText = 'color:#9aa0a6; text-align:center; padding:10px;';
-                    noData.textContent = '本機無短語可排序。';
-                    nativeAppend.call(listContainer, noData);
-                    return;
-                }
-
-
-                const inputsMap = [];
-                ordered.forEach((item, index) => {
-                    const row = document.createElement('div');
-                    row.style.cssText = 'display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.05);';
-
-
-                    const input = document.createElement('input');
-                    input.type = 'number';
-                    input.className = 'gas-sort-num-input';
-                    input.value = index + 1;
-
-
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background: #1e1f20; border: 1px solid #5f6368; color: #aecbfa; padding: 1px 6px; border-radius: 4px; font-size: 10px;';
-                    catBadge.textContent = item.category || '一般';
-
-
-                    const name = document.createElement('span');
-                    name.textContent = item.title;
-                    name.style.cssText = 'font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;';
-
-
-                    nativeAppend.call(row, input);
-                    nativeAppend.call(row, catBadge);
-                    nativeAppend.call(row, name);
-                    nativeAppend.call(listContainer, row);
-
-
-                    inputsMap.push({ id: item.id, inputEl: input, originalIndex: index });
-                });
-
-
-                const reorderBtn = document.createElement('button');
-                reorderBtn.className = 'gas-btn-action-green';
-                reorderBtn.style.cssText = 'margin-top: auto;';
-                reorderBtn.textContent = '🔢 依照數值重排';
-                reorderBtn.onclick = () => {
-                    const sortedData = inputsMap.map(item => {
-                        const valStr = item.inputEl.value.trim();
-                        let parsedVal = parseInt(valStr);
-                        if (isNaN(parsedVal)) parsedVal = 999;
-                        return { id: item.id, typedValue: parsedVal, originalIndex: item.originalIndex };
-                    });
-
-
-                    sortedData.sort((a, b) => {
-                        if (a.typedValue !== b.typedValue) return a.typedValue - b.typedValue;
-                        return a.originalIndex - b.originalIndex;
-                    });
-
-
-                    saveAllData({ siteOrder: sortedData.map(d => d.id) });
-                    renderListSite();
-                    showToast('順序已更新！');
-                };
-                nativeAppend.call(paneSite, reorderBtn);
-            }
-
-
-            // --- Tab 2: 本機短語 ---
-            const syncSection = document.createElement('div');
-            syncSection.style.cssText = 'background:#2d2f31; border:1px dashed #5f6368; padding:12px; border-radius:6px; margin-bottom:12px;';
-
-
-            const syncHeader = document.createElement('div');
-            syncHeader.style.cssText = 'font-weight:bold; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; font-size:13px;';
-
-
-            const syncTitle = document.createElement('span');
-            syncTitle.textContent = '☁️ 試算表 CSV 同步 (自動感應 2 欄或 3 欄分類)';
-            nativeAppend.call(syncHeader, syncTitle);
-
-
-            const syncLink = document.createElement('a');
-            syncLink.target = '_blank';
-            syncLink.rel = 'noopener noreferrer';
-            syncLink.style.cssText = 'color:#8ab4f8; font-size:12px; text-decoration:none; font-weight:normal; cursor:pointer;';
-            syncLink.textContent = '🔗 試算表編輯 ↗';
-            const updateSyncLink = () => {
-                const candidate = (localSheetUrl || DEFAULT_CONFIG.sheetUrl || '').trim();
-                if (isSafeHttpUrl(candidate)) {
-                    syncLink.href = candidate;
-                    syncLink.classList.remove('disabled');
-                } else {
-                    syncLink.href = '#';
-                    syncLink.classList.add('disabled');
-                }
-            };
-            updateSyncLink();
-
-
-            nativeAppend.call(syncHeader, syncLink);
-            nativeAppend.call(syncSection, syncHeader);
-
-
-            const sheetInput = document.createElement('input');
-            sheetInput.type = 'text';
-            sheetInput.placeholder = '貼上個人 Google 試算表共用連結';
-            sheetInput.value = localSheetUrl;
-            sheetInput.style.cssText = 'width:100%; box-sizing:border-box; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:6px 10px; border-radius:4px; font-size:12px; margin-bottom:10px;';
-            sheetInput.onchange = (e) => {
-                localSheetUrl = e.target.value.trim();
-                updateSyncLink();
-                persistConfigPatch({ sheetUrl: localSheetUrl });
-            };
-            nativeAppend.call(syncSection, sheetInput);
-
-
-            const syncBtnGroup = document.createElement('div');
-            syncBtnGroup.className = 'gas-sync-btn-group';
-
-
-            const syncBtn = document.createElement('button');
-            syncBtn.className = 'gas-btn-action-green';
-            syncBtn.textContent = '🔄 雲端覆蓋';
-            syncBtn.onclick = () => syncFromSheets(false);
-
-
-            const appendBtn = document.createElement('button');
-            appendBtn.className = 'gas-btn-action-outline';
-            appendBtn.textContent = '➕ 雲端追加';
-            appendBtn.onclick = () => syncFromSheets(true);
-
-
-            nativeAppend.call(syncBtnGroup, syncBtn);
-            nativeAppend.call(syncBtnGroup, appendBtn);
-            nativeAppend.call(syncSection, syncBtnGroup);
-            nativeAppend.call(paneLocal, syncSection);
-
-
-            const batchBarA = document.createElement('div');
-            batchBarA.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;';
-
-
-            const listTitleA = document.createElement('span');
-            listTitleA.style.cssText = 'font-weight:bold; font-size:12px; color:#8ab4f8;';
-            listTitleA.textContent = '📋 本機短語清單：';
-
-
-            const batchBtnA = document.createElement('button');
-            batchBtnA.className = 'gas-btn-action-outline';
-            batchBtnA.style.cssText = 'width:auto !important; height:26px !important; min-height:26px !important; font-size:11px !important; padding:2px 10px !important;';
-            batchBtnA.textContent = '🏷️ 批次分類管理...';
-            batchBtnA.onclick = () => openBatchCategoryWizard('local');
-
-
-            nativeAppend.call(batchBarA, listTitleA);
-            nativeAppend.call(batchBarA, batchBtnA);
-            nativeAppend.call(paneLocal, batchBarA);
-
-
-            const listA = document.createElement('div');
-            listA.id = 'gas-modal-list-local';
-            listA.style.cssText = 'max-height:140px; overflow-y:auto; border:1px solid #5f6368; border-radius:4px; padding:6px; margin-bottom:10px;';
-            nativeAppend.call(paneLocal, listA);
-
-
-            const addTitleA = document.createElement('h5');
-            addTitleA.textContent = '新增/編輯本機短語：';
-            addTitleA.style.margin = '10px 0 5px 0';
-            nativeAppend.call(paneLocal, addTitleA);
-
-
-            const rowFormA = document.createElement('div');
-            rowFormA.style.cssText = 'display: flex; gap: 8px; margin-bottom: 6px;';
-
-
-            const formTitleA = document.createElement('input');
-            formTitleA.placeholder = '短語名稱';
-            formTitleA.style.cssText = 'flex: 2; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            const formCategoryA = document.createElement('input');
-            formCategoryA.placeholder = '分類標籤 (預設: 一般)';
-            formCategoryA.style.cssText = 'flex: 1; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            nativeAppend.call(rowFormA, formTitleA);
-            nativeAppend.call(rowFormA, formCategoryA);
-            nativeAppend.call(paneLocal, rowFormA);
-
-
-            const formContentA = document.createElement('textarea');
-            formContentA.placeholder = '欲插入的文字內容';
-            formContentA.rows = 3;
-            formContentA.style.cssText = 'width:100%; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; margin-bottom:8px; font-size:12px; resize:vertical;';
-            nativeAppend.call(paneLocal, formContentA);
-
-
-            const submitA = document.createElement('button');
-            submitA.className = 'gas-btn-action-primary';
-            submitA.textContent = '新增本機短語';
-            let editingIdxA = -1;
-            submitA.onclick = () => {
-                const title = formTitleA.value.trim();
-                const content = formContentA.value;
-                const category = formCategoryA.value.trim() || '一般';
-                if (!title) { showToast('請輸入名稱', 'error'); return; }
-                if (editingIdxA === -1) {
-                    localTemplates.push({ id: generateId(), title, content, category });
-                } else {
-                    const originalId = localTemplates[editingIdxA] ? localTemplates[editingIdxA].id : null;
-                    localTemplates[editingIdxA] = { id: originalId || generateId(), title, content, category };
-                    editingIdxA = -1;
-                    submitA.textContent = '新增本機短語';
-                }
-                formTitleA.value = '';
-                formCategoryA.value = '';
-                formContentA.value = '';
-                saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                renderListA();
-            };
-            nativeAppend.call(paneLocal, submitA);
-
-
-            // --- Tab 3: 雲端長篇 ---
-            const batchBarB = document.createElement('div');
-            batchBarB.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;';
-
-
-            const listTitleB = document.createElement('span');
-            listTitleB.style.cssText = 'font-weight:bold; font-size:12px; color:#8ab4f8;';
-            listTitleB.textContent = '☁️ 雲端長篇對照清單：';
-
-
-            const batchBtnB = document.createElement('button');
-            batchBtnB.className = 'gas-btn-action-outline';
-            batchBtnB.style.cssText = 'width:auto !important; height:26px !important; min-height:26px !important; font-size:11px !important; padding:2px 10px !important;';
-            batchBtnB.textContent = '🏷️ 批次分類管理...';
-            batchBtnB.onclick = () => openBatchCategoryWizard('cloud');
-
-
-            nativeAppend.call(batchBarB, listTitleB);
-            nativeAppend.call(batchBarB, batchBtnB);
-            nativeAppend.call(paneCloud, batchBarB);
-
-
-            const listB = document.createElement('div');
-            listB.id = 'gas-modal-list-cloud';
-            listB.style.cssText = 'max-height:140px; overflow-y:auto; border:1px solid #5f6368; border-radius:4px; padding:6px; margin-bottom:10px;';
-            nativeAppend.call(paneCloud, listB);
-
-
-            const cloudFormHeader = document.createElement('div');
-            cloudFormHeader.className = 'gas-card-header';
-            cloudFormHeader.style.cssText = 'margin-top: 10px; margin-bottom: 6px;';
-
-
-            const addTitleB = document.createElement('span');
-            addTitleB.textContent = '新增/編輯雲端長篇對照：';
-            addTitleB.style.cssText = 'font-weight: bold; font-size: 13px; color: #8ab4f8;';
-
-
-            const cloudDirectLink = document.createElement('a');
-            cloudDirectLink.className = 'gas-floating-link-btn disabled';
-            cloudDirectLink.target = '_blank';
-            cloudDirectLink.rel = 'noopener noreferrer';
-            cloudDirectLink.href = '#';
-            cloudDirectLink.textContent = '🔗 雲端直達 ↗';
-            cloudDirectLink.title = '請先輸入或載入有效連結';
-
-
-            nativeAppend.call(cloudFormHeader, addTitleB);
-            nativeAppend.call(cloudFormHeader, cloudDirectLink);
-            nativeAppend.call(paneCloud, cloudFormHeader);
-
-
-            const rowFormB = document.createElement('div');
-            rowFormB.style.cssText = 'display: flex; gap: 8px; margin-bottom: 6px;';
-
-
-            const formTitleB = document.createElement('input');
-            formTitleB.placeholder = '名稱 (如: 浮動按鈕UI指令)';
-            formTitleB.style.cssText = 'flex: 2; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            const formCategoryB = document.createElement('input');
-            formCategoryB.placeholder = '分類 (預設: 一般)';
-            formCategoryB.style.cssText = 'flex: 1; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; font-size:13px;';
-
-
-            nativeAppend.call(rowFormB, formTitleB);
-            nativeAppend.call(rowFormB, formCategoryB);
-            nativeAppend.call(paneCloud, rowFormB);
-
-
-            const formUrlB = document.createElement('input');
-            formUrlB.placeholder = 'Google Drive / Doc 可共享連結';
-            formUrlB.style.cssText = 'width:100%; box-sizing:border-box; background:#3c4043; border:1px solid #5f6368; color:#fff; padding:6px; border-radius:4px; margin-bottom:6px; font-size:13px;';
-
-
-            const updateCloudDirectLink = () => {
-                const urlVal = formUrlB.value.trim();
-                if (isSafeHttpUrl(urlVal)) {
-                    cloudDirectLink.href = urlVal;
-                    cloudDirectLink.classList.remove('disabled');
-                    cloudDirectLink.title = '於新分頁開啟此雲端文件 ↗';
-                } else {
-                    cloudDirectLink.href = '#';
-                    cloudDirectLink.classList.add('disabled');
-                    cloudDirectLink.title = urlVal ? '網址協定不安全，僅支援 http/https' : '請先輸入或載入有效連結';
-                }
-            };
-            formUrlB.oninput = updateCloudDirectLink;
-            formUrlB.onchange = updateCloudDirectLink;
-            nativeAppend.call(paneCloud, formUrlB);
-
-
-            const formModeB = document.createElement('select');
-            formModeB.className = 'gas-select';
-            formModeB.style.cssText = 'width:100%; margin-bottom:10px; font-size:13px;';
-            const optMode1 = document.createElement('option');
-            optMode1.value = 'text';
-            optMode1.textContent = '📥 下載並直接插入文字';
-            const optMode2 = document.createElement('option');
-            optMode2.value = 'url_context';
-            optMode2.textContent = '🔗 插入網址 + 自動開啟 URL Context 側邊欄';
-            nativeAppend.call(formModeB, optMode1);
-            nativeAppend.call(formModeB, optMode2);
-            nativeAppend.call(paneCloud, formModeB);
-
-
-            const submitB = document.createElement('button');
-            submitB.className = 'gas-btn-action-primary';
-            submitB.textContent = '新增雲端對照';
-            let editingIdxB = -1;
-            submitB.onclick = () => {
-                const title = formTitleB.value.trim();
-                const url = formUrlB.value.trim();
-                const mode = formModeB.value;
-                const category = formCategoryB.value.trim() || '一般';
-                if (!title || !url) { showToast('請填寫完整資訊', 'error'); return; }
-                if (editingIdxB === -1) {
-                    cloudTemplates.push({ title, url, mode, category });
-                } else {
-                    cloudTemplates[editingIdxB] = { title, url, mode, category };
-                    editingIdxB = -1;
-                    submitB.textContent = '新增雲端對照';
-                }
-                formTitleB.value = '';
-                formCategoryB.value = '';
-                formUrlB.value = '';
-                formModeB.value = 'text';
-                updateCloudDirectLink();
-                saveAllData({ updateCloud: true });
-                renderListB();
-            };
-            nativeAppend.call(paneCloud, submitB);
-
-
-            // --- Tab 4 (新增): 🏷️ 膠囊配置 ---
-            function renderPaneCapsule() {
-                paneCapsule.textContent = '';
-                const container = document.createElement('div');
-                container.style.cssText = 'display:flex; flex-direction:column; gap:12px;';
-
-
-                // 卡片一：預設軌道設定
-                const trackCard = document.createElement('div');
-                trackCard.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-
-
-                const trackHeader = document.createElement('div');
-                trackHeader.style.cssText = 'font-weight:bold; font-size:14px; color:#8ab4f8;';
-                trackHeader.textContent = '🧭 預設軌道設定';
-                nativeAppend.call(trackCard, trackHeader);
-
-
-                const trackRow = document.createElement('div');
-                trackRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px;';
-
-
-                const trackLabel = document.createElement('span');
-                trackLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-                trackLabel.textContent = '開頁／F5 預設起始軌道：';
-
-
-                const trackSelect = document.createElement('select');
-                trackSelect.className = 'gas-select';
-                trackSelect.style.width = '185px';
-                const optTrLocal = document.createElement('option');
-                optTrLocal.value = 'local';
-                optTrLocal.textContent = '本機短語 (local)';
-                const optTrCloud = document.createElement('option');
-                optTrCloud.value = 'cloud';
-                optTrCloud.textContent = '雲端長篇 (cloud)';
-                nativeAppend.call(trackSelect, optTrLocal);
-                nativeAppend.call(trackSelect, optTrCloud);
-                trackSelect.value = localDefaultTrack;
-                trackSelect.onchange = (e) => {
-                    localDefaultTrack = e.target.value === 'cloud' ? 'cloud' : 'local';
-                    persistConfigPatch({ defaultTrack: localDefaultTrack });
-                    if (!hasManualTrackSwitch) {
-                        sessionActiveTrack = localDefaultTrack;
-                        injectUI(true);
-                    }
-                    showToast(`已更新開頁預設起始軌道為：${localDefaultTrack === 'cloud' ? '雲端長篇' : '本機短語'}`);
-                };
-
-
-                nativeAppend.call(trackRow, trackLabel);
-                nativeAppend.call(trackRow, trackSelect);
-                nativeAppend.call(trackCard, trackRow);
-                nativeAppend.call(container, trackCard);
-
-
-                // 卡片二：頂部共用調色盤與 9 顆預設高對比快選色票
-                const paletteCard = document.createElement('div');
-                paletteCard.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-
-
-                const paletteHeader = document.createElement('div');
-                paletteHeader.style.cssText = 'font-weight:bold; font-size:14px; color:#8ab4f8;';
-                paletteHeader.textContent = '🎨 頂部共用調色盤與預設高對比色票';
-                nativeAppend.call(paletteCard, paletteHeader);
-
-
-                // 列 1：共用調色盤控制列
-                const sharedRow = document.createElement('div');
-                sharedRow.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
-
-
-                const sharedLbl = document.createElement('span');
-                sharedLbl.style.cssText = 'font-size:13px; font-weight:bold; flex-shrink:0;';
-                sharedLbl.textContent = '共用調色盤';
-
-
-                const sharedPicker = document.createElement('input');
-                sharedPicker.type = 'color';
-                sharedPicker.value = sharedPaletteHex;
-                sharedPicker.style.cssText = 'width:34px; height:26px; padding:0; border:1px solid #5f6368; border-radius:4px; background:#1e1f20; cursor:pointer; flex-shrink:0;';
-
-
-                const sharedHexInput = document.createElement('input');
-                sharedHexInput.type = 'text';
-                sharedHexInput.value = sharedPaletteHex;
-                sharedHexInput.placeholder = '#1a73e8';
-                sharedHexInput.style.cssText = 'width:86px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:3px 6px; border-radius:4px; font-size:12px; font-family:monospace; outline:none;';
-
-
-                sharedPicker.oninput = () => {
-                    sharedPaletteHex = sharedPicker.value;
-                    sharedHexInput.value = sharedPaletteHex;
-                };
-                sharedPicker.onchange = () => {
-                    sharedPaletteHex = sharedPicker.value;
-                    sharedHexInput.value = sharedPaletteHex;
-                };
-                const commitSharedHexInput = () => {
-                    const norm = normalizeHexColor(sharedHexInput.value);
-                    if (!norm) {
-                        showToast('無效的 Hex 色碼格式（例：#1a73e8）', 'error');
-                        sharedHexInput.value = sharedPaletteHex;
-                        return;
-                    }
-                    sharedPaletteHex = norm;
-                    sharedHexInput.value = norm;
-                    sharedPicker.value = norm;
-                };
-                sharedHexInput.onchange = commitSharedHexInput;
-                sharedHexInput.addEventListener('keydown', (ev) => {
-                    if (ev.key === 'Enter') {
-                        ev.preventDefault();
-                        commitSharedHexInput();
-                    }
-                });
-
-
-                const copySharedBtn = document.createElement('button');
-                copySharedBtn.className = 'gas-capsule-mini-btn';
-                copySharedBtn.textContent = '📋 複製';
-                copySharedBtn.onclick = () => copyToClipboard(sharedPaletteHex);
-
-
-                nativeAppend.call(sharedRow, sharedLbl);
-                nativeAppend.call(sharedRow, sharedPicker);
-                nativeAppend.call(sharedRow, sharedHexInput);
-                nativeAppend.call(sharedRow, copySharedBtn);
-                nativeAppend.call(paletteCard, sharedRow);
-
-
-                // 列 2：9 顆常用預設高對比色票按鈕列
-                const swatchesRow = document.createElement('div');
-                swatchesRow.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
-
-
-                const presetSwatches = [
-                    { name: '科技藍 (#1a73e8)', hex: '#1a73e8' },
-                    { name: '翡翠綠 (#1e8e3e)', hex: '#1e8e3e' },
-                    { name: '琥珀橙 (#e37400)', hex: '#e37400' },
-                    { name: '赤焰紅 (#d93025)', hex: '#d93025' },
-                    { name: '紫羅蘭 (#8430ce)', hex: '#8430ce' },
-                    { name: '極光青 (#007b83)', hex: '#007b83' },
-                    { name: '洋紅玫瑰 (#c2185b)', hex: '#c2185b' },
-                    { name: '暖棕咖啡 (#5d4037)', hex: '#5d4037' },
-                    { name: '石板灰藍 (#455a64)', hex: '#455a64' }
-                ];
-
-
-                presetSwatches.forEach((sw) => {
-                    const swBtn = document.createElement('button');
-                    swBtn.className = 'gas-swatch-btn';
-                    swBtn.style.backgroundColor = sw.hex;
-                    swBtn.title = sw.name;
-                    swBtn.onclick = (e) => {
-                        e.preventDefault();
-                        sharedPaletteHex = sw.hex;
-                        sharedPicker.value = sw.hex;
-                        sharedHexInput.value = sw.hex;
-                    };
-                    nativeAppend.call(swatchesRow, swBtn);
-                });
-
-
-                nativeAppend.call(paletteCard, swatchesRow);
-                nativeAppend.call(container, paletteCard);
-
-
-                // 卡片三：逐分類軌道與色彩配置列表
-                const catListCard = document.createElement('div');
-                catListCard.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-
-
-                const catListHeader = document.createElement('div');
-                catListHeader.style.cssText = 'font-weight:bold; font-size:14px; color:#8ab4f8;';
-                catListHeader.textContent = '🏷️ 逐分類軌道與色彩配置列表';
-                nativeAppend.call(catListCard, catListHeader);
-
-
-                const catListTip = document.createElement('p');
-                catListTip.style.cssText = 'color:#9aa0a6; font-size:12px; margin:0; line-height:1.4;';
-                catListTip.textContent = '設定各分類點擊時的預設軌道，並可自由指定 #RRGGBB 或 3 碼 Hex 色碼（亮色底將自動切換深色字以確保對比度）：';
-                nativeAppend.call(catListCard, catListTip);
-
-
-                const categories = extractCategories().filter(c => c !== '全部');
-                if (categories.length === 0) {
-                    const noCat = document.createElement('span');
-                    noCat.style.cssText = 'font-size:12px; color:#9aa0a6;';
-                    noCat.textContent = '(目前無自訂分類標籤)';
-                    nativeAppend.call(catListCard, noCat);
-                } else {
-                    const grid = document.createElement('div');
-                    grid.style.cssText = 'display:flex; flex-direction:column; gap:6px; max-height:210px; overflow-y:auto; padding:6px; border:1px solid #5f6368; border-radius:4px; background:#1e1f20;';
-
-
-                    categories.forEach((cat) => {
-                        const row = document.createElement('div');
-                        row.style.cssText = 'display:flex; align-items:center; gap:6px; padding:4px 4px; border-bottom:1px solid rgba(255,255,255,0.05);';
-
-
-                        const catLbl = document.createElement('span');
-                        catLbl.textContent = cat;
-                        catLbl.title = cat;
-                        catLbl.style.cssText = 'flex:1; min-width:70px; font-size:13px; color:#fff; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;';
-
-
-                        const catTrackSel = document.createElement('select');
-                        catTrackSel.className = 'gas-select';
-                        catTrackSel.style.cssText = 'width:92px; height:26px !important; min-height:26px !important; font-size:11px !important; padding:1px 20px 1px 6px; flex-shrink:0;';
-                        const optFollow = document.createElement('option');
-                        optFollow.value = '';
-                        optFollow.textContent = '跟隨當前';
-                        const optLoc = document.createElement('option');
-                        optLoc.value = 'local';
-                        optLoc.textContent = '本機';
-                        const optCld = document.createElement('option');
-                        optCld.value = 'cloud';
-                        optCld.textContent = '雲端';
-                        nativeAppend.call(catTrackSel, optFollow);
-                        nativeAppend.call(catTrackSel, optLoc);
-                        nativeAppend.call(catTrackSel, optCld);
-                        catTrackSel.value = localCategoryDefaultTracks[cat] || '';
-                        catTrackSel.onchange = (e) => {
-                            const val = e.target.value;
-                            if (val === 'local' || val === 'cloud') {
-                                localCategoryDefaultTracks[cat] = val;
-                            } else {
-                                delete localCategoryDefaultTracks[cat];
-                            }
-                            persistConfigPatch({ categoryDefaultTracks: localCategoryDefaultTracks });
-                        };
-
-
-                        const currentHex = normalizeHexColor(localCategoryColors[cat]) || '';
-                        const catPicker = document.createElement('input');
-                        catPicker.type = 'color';
-                        catPicker.value = currentHex || '#1a73e8';
-                        catPicker.style.cssText = 'width:28px; height:26px; padding:0; border:1px solid #5f6368; border-radius:4px; background:#2d2f31; cursor:pointer; flex-shrink:0;';
-
-
-                        const catHexInput = document.createElement('input');
-                        catHexInput.type = 'text';
-                        catHexInput.placeholder = '#RRGGBB';
-                        catHexInput.value = currentHex;
-                        catHexInput.style.cssText = 'width:76px; background:#2d2f31; border:1px solid #5f6368; color:#fff; padding:3px 5px; border-radius:4px; font-size:11px; font-family:monospace; outline:none; flex-shrink:0;';
-
-
-                        const applyCatColor = (hex) => {
-                            localCategoryColors[cat] = hex;
-                            catPicker.value = hex;
-                            catHexInput.value = hex;
-                            persistConfigPatch({ categoryColors: localCategoryColors });
-                            injectUI(true);
-                        };
-
-
-                        catPicker.oninput = () => {
-                            catHexInput.value = catPicker.value;
-                        };
-                        catPicker.onchange = () => {
-                            applyCatColor(catPicker.value);
-                        };
-
-
-                        const commitHexInput = () => {
-                            const rawVal = catHexInput.value.trim();
-                            if (rawVal === '') {
-                                delete localCategoryColors[cat];
-                                catPicker.value = '#1a73e8';
-                                catHexInput.value = '';
-                                persistConfigPatch({ categoryColors: localCategoryColors });
-                                injectUI(true);
-                                return;
-                            }
-                            const norm = normalizeHexColor(rawVal);
-                            if (!norm) {
-                                showToast('無效的 Hex 色碼格式（例：#1a73e8）', 'error');
-                                catHexInput.value = localCategoryColors[cat] || '';
-                                return;
-                            }
-                            applyCatColor(norm);
-                        };
-                        catHexInput.onchange = commitHexInput;
-                        catHexInput.addEventListener('keydown', (ev) => {
-                            if (ev.key === 'Enter') {
-                                ev.preventDefault();
-                                commitHexInput();
-                            }
-                        });
-
-
-                        const applySharedBtn = document.createElement('button');
-                        applySharedBtn.className = 'gas-capsule-mini-btn';
-                        applySharedBtn.textContent = '↙ 套用共用色';
-                        applySharedBtn.title = '將頂部共用色票套用至此分類';
-                        applySharedBtn.onclick = () => applyCatColor(sharedPaletteHex);
-
-
-                        const clearBtn = document.createElement('button');
-                        clearBtn.className = 'gas-capsule-mini-btn';
-                        clearBtn.textContent = '清除';
-                        clearBtn.title = '移除此分類自訂色';
-                        clearBtn.onclick = () => {
-                            delete localCategoryColors[cat];
-                            catHexInput.value = '';
-                            catPicker.value = '#1a73e8';
-                            persistConfigPatch({ categoryColors: localCategoryColors });
-                            injectUI(true);
-                        };
-
-
-                        nativeAppend.call(row, catLbl);
-                        nativeAppend.call(row, catTrackSel);
-                        nativeAppend.call(row, catPicker);
-                        nativeAppend.call(row, catHexInput);
-                        nativeAppend.call(row, applySharedBtn);
-                        nativeAppend.call(row, clearBtn);
-                        nativeAppend.call(grid, row);
-                    });
-
-
-                    nativeAppend.call(catListCard, grid);
-                }
-                nativeAppend.call(container, catListCard);
-                nativeAppend.call(paneCapsule, container);
-            }
-
-
-            // --- Tab 5: 🎨 介面設定 (已移除重複之分類色彩卡片，所有控制項全面單鍵 Patch 化) ---
-            function renderPaneInterface() {
-                paneInterface.textContent = '';
-                const paneInterfaceContainer = document.createElement('div');
-                paneInterfaceContainer.style.cssText = 'display:flex; flex-direction:column; gap:12px;';
-
-
-                const globSection = document.createElement('div');
-                globSection.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-
-
-                const globTitle = document.createElement('div');
-                globTitle.style.cssText = 'font-weight:bold; font-size:14px; color:#8ab4f8;';
-                globTitle.textContent = '⚙️ 全域定位與收納設定';
-                nativeAppend.call(globSection, globTitle);
-
-
-                // 位置模式 (三態) + [📍 歸位] 按鈕
-                const posRow = document.createElement('div');
-                posRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px;';
-                
-                const posLabel = document.createElement('span');
-                posLabel.textContent = '工具按鈕位置：';
-                posLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const posControls = document.createElement('div');
-                posControls.style.cssText = 'display:flex; align-items:center; gap:6px;';
-
-
-                const posSelect = document.createElement('select');
-                posSelect.className = 'gas-select';
-                posSelect.style.width = '160px';
-                const optFooter = document.createElement('option');
-                optFooter.value = 'footer';
-                optFooter.textContent = '底部輸入框旁';
-                const optSidebar = document.createElement('option');
-                optSidebar.value = 'sidebar';
-                optSidebar.textContent = '左側導覽列';
-                const optFloating = document.createElement('option');
-                optFloating.value = 'floating';
-                optFloating.textContent = '自由懸浮 (Floating)';
-
-
-                nativeAppend.call(posSelect, optFooter);
-                nativeAppend.call(posSelect, optSidebar);
-                nativeAppend.call(posSelect, optFloating);
-                posSelect.value = localPosition;
-                posSelect.onchange = (e) => {
-                    localPosition = e.target.value;
-                    runtimeFallbackFloatingHost = null;
-                    mountRetryMap[currentHost] = 0;
-                    persistSiteDictPatch('sitePositions', currentHost, localPosition);
-                    injectUI(true);
-                };
-
-
-                const resetPosBtn = document.createElement('button');
-                resetPosBtn.className = 'gas-btn-action-outline';
-                resetPosBtn.style.cssText = 'width:auto !important; padding:4px 8px !important; font-size:12px !important;';
-                resetPosBtn.textContent = '📍 歸位';
-                resetPosBtn.title = '重置當前站點位置偏好至預設位置並展開';
-                resetPosBtn.onclick = () => {
-                    resetUiPosition();
-                    localPosition = getEffectivePosition();
-                    posSelect.value = localPosition;
-                };
-
-
-                nativeAppend.call(posControls, posSelect);
-                nativeAppend.call(posControls, resetPosBtn);
-                nativeAppend.call(posRow, posLabel);
-                nativeAppend.call(posRow, posControls);
-                nativeAppend.call(globSection, posRow);
-
-
-                // 懸浮收納態外觀
-                const collapseModeRow = document.createElement('div');
-                collapseModeRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between;';
-                const collapseLabel = document.createElement('span');
-                collapseLabel.textContent = '懸浮收納態外觀：';
-                collapseLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const collapseSelect = document.createElement('select');
-                collapseSelect.className = 'gas-select';
-                collapseSelect.style.width = '160px';
-                const optOrb = document.createElement('option');
-                optOrb.value = 'orb';
-                optOrb.textContent = '🎯 發光小光球 (Orb)';
-                const optDock = document.createElement('option');
-                optDock.value = 'dock';
-                optDock.textContent = '側邊貼邊把手 (Dock)';
-                const optDis = document.createElement('option');
-                optDis.value = 'disabled';
-                optDis.textContent = '完全停用收納';
-                nativeAppend.call(collapseSelect, optOrb);
-                nativeAppend.call(collapseSelect, optDock);
-                nativeAppend.call(collapseSelect, optDis);
-                collapseSelect.value = localCollapseMode;
-                collapseSelect.onchange = (e) => {
-                    localCollapseMode = e.target.value;
-                    persistConfigPatch({ collapseMode: localCollapseMode });
-                    injectUI(true);
-                };
-                nativeAppend.call(collapseModeRow, collapseLabel);
-                nativeAppend.call(collapseModeRow, collapseSelect);
-                nativeAppend.call(globSection, collapseModeRow);
-
-
-                // 貼邊把手預設側
-                const dockSideRow = document.createElement('div');
-                dockSideRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between;';
-                const dockSideLabel = document.createElement('span');
-                dockSideLabel.textContent = '貼邊把手預設側：';
-                dockSideLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const dockSideSelect = document.createElement('select');
-                dockSideSelect.className = 'gas-select';
-                dockSideSelect.style.width = '160px';
-                const optLeft = document.createElement('option');
-                optLeft.value = 'left';
-                optLeft.textContent = '螢幕左壁';
-                const optRight = document.createElement('option');
-                optRight.value = 'right';
-                optRight.textContent = '螢幕右壁';
-                nativeAppend.call(dockSideSelect, optLeft);
-                nativeAppend.call(dockSideSelect, optRight);
-                dockSideSelect.value = localDockSide;
-                dockSideSelect.onchange = (e) => {
-                    localDockSide = e.target.value;
-                    persistConfigPatch({ dockSide: localDockSide });
-                    injectUI(true);
-                };
-                nativeAppend.call(dockSideRow, dockSideLabel);
-                nativeAppend.call(dockSideRow, dockSideSelect);
-                nativeAppend.call(globSection, dockSideRow);
-
-
-                // 分類膠囊排列佈局模式
-                const catLayoutRow = document.createElement('div');
-                catLayoutRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between;';
-                const catLayoutLabel = document.createElement('span');
-                catLayoutLabel.textContent = '分類膠囊排列佈局：';
-                catLayoutLabel.style.cssText = 'font-size:13px; font-weight:bold;';
-
-
-                const catLayoutSelect = document.createElement('select');
-                catLayoutSelect.className = 'gas-select';
-                catLayoutSelect.style.width = '160px';
-                const optWrap = document.createElement('option');
-                optWrap.value = 'wrap';
-                optWrap.textContent = '多排流動折行 [推薦]';
-                const optScroll = document.createElement('option');
-                optScroll.value = 'scroll';
-                optScroll.textContent = '單排水平滑動';
-                nativeAppend.call(catLayoutSelect, optWrap);
-                nativeAppend.call(catLayoutSelect, optScroll);
-                catLayoutSelect.value = localCategoryLayoutMode;
-                catLayoutSelect.onchange = (e) => {
-                    localCategoryLayoutMode = e.target.value;
-                    persistConfigPatch({ categoryLayoutMode: localCategoryLayoutMode });
-                    injectUI(true);
-                };
-                nativeAppend.call(catLayoutRow, catLayoutLabel);
-                nativeAppend.call(catLayoutRow, catLayoutSelect);
-                nativeAppend.call(globSection, catLayoutRow);
-
-
-                // 自動收納與全域連動 Checkbox
-                const autoCollapseRow = document.createElement('div');
-                autoCollapseRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const autoCollapseCb = document.createElement('input');
-                autoCollapseCb.type = 'checkbox';
-                autoCollapseCb.id = 'gas-chk-auto-collapse';
-                autoCollapseCb.checked = localAutoCollapseOnInsert;
-                autoCollapseCb.onchange = (e) => {
-                    localAutoCollapseOnInsert = e.target.checked;
-                    persistConfigPatch({ autoCollapseOnInsert: localAutoCollapseOnInsert });
-                    injectUI(true);
-                };
-                const autoCollapseLbl = document.createElement('label');
-                autoCollapseLbl.htmlFor = 'gas-chk-auto-collapse';
-                autoCollapseLbl.textContent = '點擊插入按鈕後自動收納（節省可視空間）';
-                autoCollapseLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(autoCollapseRow, autoCollapseCb);
-                nativeAppend.call(autoCollapseRow, autoCollapseLbl);
-                nativeAppend.call(globSection, autoCollapseRow);
-
-
-                const globalSyncRow = document.createElement('div');
-                globalSyncRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const globalSyncCb = document.createElement('input');
-                globalSyncCb.type = 'checkbox';
-                globalSyncCb.id = 'gas-chk-global-sync';
-                globalSyncCb.checked = localGlobalCollapseSync;
-                globalSyncCb.onchange = (e) => {
-                    localGlobalCollapseSync = e.target.checked;
-                    persistConfigPatch({ globalCollapseSync: localGlobalCollapseSync });
-                    injectUI(true);
-                };
-                const globalSyncLbl = document.createElement('label');
-                globalSyncLbl.htmlFor = 'gas-chk-global-sync';
-                globalSyncLbl.textContent = '全域跨站連動收納態（一處收納，所有分頁同步）';
-                globalSyncLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(globalSyncRow, globalSyncCb);
-                nativeAppend.call(globalSyncRow, globalSyncLbl);
-                nativeAppend.call(globSection, globalSyncRow);
-
-
-                // 前綴開關
-                const prefixRow = document.createElement('div');
-                prefixRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const prefixCheckbox = document.createElement('input');
-                prefixCheckbox.type = 'checkbox';
-                prefixCheckbox.id = 'gas-checkbox-prefix';
-                prefixCheckbox.checked = localShowPrefix;
-                prefixCheckbox.onchange = (e) => { 
-                    localShowPrefix = e.target.checked; 
-                    persistConfigPatch({ showPrefix: localShowPrefix });
-                    injectUI(true);
-                };
-                const prefixLabel = document.createElement('label');
-                prefixLabel.htmlFor = 'gas-checkbox-prefix';
-                prefixLabel.textContent = '顯示選單選項前綴（如 [本機]、[雲端]）';
-                prefixLabel.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(prefixRow, prefixCheckbox);
-                nativeAppend.call(prefixRow, prefixLabel);
-                nativeAppend.call(globSection, prefixRow);
-
-
-                // 分類膠囊數量統計開關
-                const catCountRow = document.createElement('div');
-                catCountRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const catCountCb = document.createElement('input');
-                catCountCb.type = 'checkbox';
-                catCountCb.id = 'gas-chk-cat-count';
-                catCountCb.checked = localShowCategoryCount;
-                catCountCb.onchange = (e) => {
-                    localShowCategoryCount = e.target.checked;
-                    persistConfigPatch({ showCategoryCount: localShowCategoryCount });
-                    injectUI(true);
-                };
-                const catCountLbl = document.createElement('label');
-                catCountLbl.htmlFor = 'gas-chk-cat-count';
-                catCountLbl.textContent = '顯示分類膠囊數量統計（如 [全部 (10)]）';
-                catCountLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(catCountRow, catCountCb);
-                nativeAppend.call(catCountRow, catCountLbl);
-                nativeAppend.call(globSection, catCountRow);
-
-
-                // 下拉選單滑鼠滾輪循環選取開關
-                const selectLoopRow = document.createElement('div');
-                selectLoopRow.style.cssText = 'display:flex; align-items:center; gap:8px;';
-                const selectLoopCb = document.createElement('input');
-                selectLoopCb.type = 'checkbox';
-                selectLoopCb.id = 'gas-chk-select-loop';
-                selectLoopCb.checked = localEnableSelectLoop;
-                selectLoopCb.onchange = (e) => {
-                    localEnableSelectLoop = e.target.checked;
-                    persistConfigPatch({ enableSelectLoop: localEnableSelectLoop });
-                    injectUI(true);
-                };
-                const selectLoopLbl = document.createElement('label');
-                selectLoopLbl.htmlFor = 'gas-chk-select-loop';
-                selectLoopLbl.textContent = '啟用選單滑鼠滾輪循環選取 (預設開啟)';
-                selectLoopLbl.style.cssText = 'font-size:13px; cursor:pointer;';
-                nativeAppend.call(selectLoopRow, selectLoopCb);
-                nativeAppend.call(selectLoopRow, selectLoopLbl);
-                nativeAppend.call(globSection, selectLoopRow);
-
-
-                nativeAppend.call(paneInterfaceContainer, globSection);
-
-
-                // 大 UI 與內層字型設定
-                const scaleSection = document.createElement('div');
-                scaleSection.style.cssText = 'background:#2d2f31; border:1px solid #5f6368; padding:12px; border-radius:6px; display:flex; flex-direction:column; gap:10px;';
-                
-                const scaleTitle = document.createElement('div');
-                scaleTitle.style.cssText = 'font-weight:bold; font-size:14px; color:#aecbfa;';
-                scaleTitle.textContent = '🎨 大 UI 面板比例與字型微調設定';
-                nativeAppend.call(scaleSection, scaleTitle);
-
-
-                const outerSizeRow = document.createElement('div');
-                outerSizeRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
-                const outerSizeLabel = document.createElement('span');
-                outerSizeLabel.textContent = '大 UI 介面大小 (px)：';
-                outerSizeLabel.style.cssText = 'font-size:13px;';
-                
-                modalSizeInput = document.createElement('input');
-                modalSizeInput.type = 'number';
-                modalSizeInput.style.cssText = 'width:70px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:4px; border-radius:4px; text-align:center; font-size:13px; outline:none;';
-                modalSizeInput.value = getSiteModalFontSize();
-                modalSizeInput.oninput = (e) => previewModalFontSize(e.target.value);
-                modalSizeInput.onchange = (e) => saveModalFontSize(e.target.value);
-
-
-                nativeAppend.call(outerSizeRow, outerSizeLabel);
-                nativeAppend.call(outerSizeRow, modalSizeInput);
-                nativeAppend.call(scaleSection, outerSizeRow);
-
-
-                // 小 UI 膠囊與按鈕字型 (9 ~ 24px)
-                const miniBtnSizeRow = document.createElement('div');
-                miniBtnSizeRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
-                const miniBtnSizeLabel = document.createElement('span');
-                miniBtnSizeLabel.textContent = '小 UI 膠囊與按鈕字型 (px)：';
-                miniBtnSizeLabel.style.cssText = 'font-size:13px;';
-                const miniBtnSizeInput = document.createElement('input');
-                miniBtnSizeInput.type = 'number';
-                miniBtnSizeInput.style.cssText = 'width:70px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:4px; border-radius:4px; text-align:center; font-size:13px; outline:none;';
-                miniBtnSizeInput.value = localMiniBtnFontSize;
-                miniBtnSizeInput.min = '9';
-                miniBtnSizeInput.max = '24';
-                miniBtnSizeInput.step = '1';
-                miniBtnSizeInput.onchange = (e) => {
-                    const parsed = parseInt(e.target.value);
-                    if (!isNaN(parsed) && parsed >= 9 && parsed <= 24) {
-                        localMiniBtnFontSize = parsed;
-                        mutateAndPersistConfig((latest) => {
-                            if (!latest.siteMiniBtnFontSizes || typeof latest.siteMiniBtnFontSizes !== 'object') latest.siteMiniBtnFontSizes = {};
-                            latest.siteMiniBtnFontSizes[currentHost] = parsed;
-                            latest.miniBtnFontSize = parsed;
-                        });
-                        injectUI(true);
-                    } else {
-                        miniBtnSizeInput.value = localMiniBtnFontSize;
-                    }
-                };
-                nativeAppend.call(miniBtnSizeRow, miniBtnSizeLabel);
-                nativeAppend.call(miniBtnSizeRow, miniBtnSizeInput);
-                nativeAppend.call(scaleSection, miniBtnSizeRow);
-
-
-                const innerSizeRow = document.createElement('div');
-                innerSizeRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
-                const innerSizeLabel = document.createElement('span');
-                innerSizeLabel.textContent = '內嵌滑軌窗口字型大小 (px)：';
-                innerSizeLabel.style.cssText = 'font-size:13px;';
-                const innerSizeInput = document.createElement('input');
-                innerSizeInput.type = 'number';
-                innerSizeInput.style.cssText = 'width:70px; background:#1e1f20; border:1px solid #5f6368; color:#fff; padding:4px; border-radius:4px; text-align:center; font-size:13px; outline:none;';
-                innerSizeInput.value = getSiteInnerFontSize();
-                innerSizeInput.onchange = (e) => {
-                    const parsed = parseInt(e.target.value);
-                    if (!parsed || parsed <= 0) return;
-                    persistSiteDictPatch('siteInnerFontSizes', currentHost, parsed);
-                    modalContainer.style.setProperty('--gas-modal-inner-fs', `${parsed}px`);
-                };
-
-
-                nativeAppend.call(innerSizeRow, innerSizeLabel);
-                nativeAppend.call(innerSizeRow, innerSizeInput);
-                nativeAppend.call(scaleSection, innerSizeRow);
-
-
-                nativeAppend.call(paneInterfaceContainer, scaleSection);
-                nativeAppend.call(paneInterface, paneInterfaceContainer);
-            }
-
-
-            renderPaneInterface();
-
-
-            // 共用純內容匯出 (BACKLOG-01：全面導出全域基準字級，徹底隔離單站微調)
-            function buildCleanPayload() {
+        const btnReorder = document.createElement('button');
+        btnReorder.className = 'ai-copy-btn-primary';
+        btnReorder.textContent = '🔢 依照數值重排';
+        btnReorder.style.cssText = 'margin-top: 8px; padding: 8px; width: 100%;';
+        btnReorder.onclick = () => {
+            const sortedData = inputsMap.map(item => {
+                const valStr = item.inputEl.value.trim();
+                let parsedVal = parseInt(valStr, 10);
+                if (isNaN(parsedVal)) parsedVal = 999;
                 return {
-                    templates: config.templates,
-                    cloudTemplates: config.cloudTemplates,
-                    customLinks: config.customLinks,
-                    sheetUrl: config.sheetUrl,
-                    showPrefix: config.showPrefix !== false,
-                    showCategoryCount: !!config.showCategoryCount,
-                    categoryLayoutMode: config.categoryLayoutMode,
-                    categoryColors: config.categoryColors,
-                    defaultTrack: config.defaultTrack || 'local',
-                    categoryDefaultTracks: config.categoryDefaultTracks || {},
-                    fontSize: config.fontSize || 17,
-                    siteModalFontSize: config.siteModalFontSize || 20,
-                    miniBtnFontSize: config.miniBtnFontSize || 11,
-                    siteInnerFontSize: getSiteInnerFontSize(),
-                    enableSelectLoop: config.enableSelectLoop !== false,
-                    autoCollapseOnInsert: !!config.autoCollapseOnInsert,
-                    globalCollapseSync: !!config.globalCollapseSync,
-                    collapseMode: config.collapseMode || 'orb',
-                    dockSide: config.dockSide || 'left'
+                    siteId: item.siteId,
+                    typedValue: parsedVal,
+                    originalIndex: item.originalIndex
                 };
+            });
+
+
+            sortedData.sort((a, b) => {
+                if (a.typedValue !== b.typedValue) return a.typedValue - b.typedValue;
+                return a.originalIndex - b.originalIndex;
+            });
+
+
+            globalConfig.siteTabOrder = sortedData.map(d => d.siteId);
+            Storage.set(globalConfig);
+            renderPaneReorder(container);
+            showToast('🔢 站點頁籤與總結匯出順序已成功重排！');
+        };
+
+
+        container.appendChild(btnReorder);
+    }
+
+
+    function renderPaneRules(container) {
+        if (!globalConfig.noiseSettings) {
+            globalConfig.noiseSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.noiseSettings));
+        }
+
+
+        const orderRow = document.createElement('div');
+        orderRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #1e1f20; padding: 8px 12px; border-radius: 6px; border: 1px solid #3c4043;';
+
+
+        const orderLabel = document.createElement('span');
+        orderLabel.style.cssText = 'font-weight: 600; font-size: 13px; color: #8ab4f8;';
+        orderLabel.textContent = '⚙️ 清洗執行順序：';
+
+
+        const orderSelect = document.createElement('select');
+        Object.assign(orderSelect.style, {
+            backgroundColor: '#2d2f31',
+            color: '#e8eaed',
+            border: '1px solid #5f6368',
+            borderRadius: '4px',
+            padding: '4px 8px',
+            fontSize: '12px',
+            fontWeight: '600',
+            cursor: 'pointer'
+        });
+
+
+        const optStrFirst = document.createElement('option');
+        optStrFirst.value = 'string_first';
+        optStrFirst.textContent = '字串清洗優先 ➔ 正則清洗 (預設推薦)';
+        if (globalConfig.noiseSettings.pipelineOrder === 'string_first') optStrFirst.selected = true;
+
+
+        const optRegFirst = document.createElement('option');
+        optRegFirst.value = 'regex_first';
+        optRegFirst.textContent = '正則清洗優先 ➔ 字串清洗';
+        if (globalConfig.noiseSettings.pipelineOrder === 'regex_first') optRegFirst.selected = true;
+
+
+        orderSelect.appendChild(optStrFirst);
+        orderSelect.appendChild(optRegFirst);
+
+
+        orderSelect.onchange = () => {
+            globalConfig.noiseSettings.pipelineOrder = orderSelect.value;
+            Storage.set(globalConfig);
+            showToast('⚙️ 已更新清洗執行順序！');
+        };
+
+
+        orderRow.appendChild(orderLabel);
+        orderRow.appendChild(orderSelect);
+        container.appendChild(orderRow);
+
+
+        const strTitle = document.createElement('div');
+        strTitle.style.cssText = 'font-weight: 600; color: #9aa0a6; font-size: 12px; margin-top: 4px;';
+        strTitle.textContent = '🔤 免轉義純字串排除清單 (每行一條，精確消除)：';
+
+
+        const strTextarea = document.createElement('textarea');
+        strTextarea.rows = 5;
+        strTextarea.placeholder = '\n# 支援 # 與 // 註解';
+        strTextarea.value = globalConfig.noiseSettings.customNoiseStrings || '';
+        Object.assign(strTextarea.style, {
+            width: '100%',
+            backgroundColor: '#2d2f31',
+            color: '#f9fafb',
+            border: '1px solid #5f6368',
+            borderRadius: '4px',
+            padding: '8px',
+            fontSize: '12px',
+            resize: 'vertical',
+            boxSizing: 'border-box',
+            fontFamily: 'monospace'
+        });
+
+
+        strTextarea.oninput = () => {
+            globalConfig.noiseSettings.customNoiseStrings = strTextarea.value;
+            Storage.set(globalConfig);
+        };
+
+
+        container.appendChild(strTitle);
+        container.appendChild(strTextarea);
+
+
+        const regTitle = document.createElement('div');
+        regTitle.style.cssText = 'font-weight: 600; color: #9aa0a6; font-size: 12px; margin-top: 4px;';
+        regTitle.textContent = '⚡ 高階正則表達式清單 (每行一條 /pattern/flags)：';
+
+
+        const regTextarea = document.createElement('textarea');
+        regTextarea.rows = 5;
+        regTextarea.placeholder = '/[^\\n]*尖峰時段使用量較高[，,][^\\n]*(?:升級即可使用|思考|快速|請稍後再試)[^\\n]*\\n?/gi\n/(?:試算表|表格)[^\\S\\r\\n]*(?:複製|下載)/gi\n# 支援 # 與 // 註解';
+        regTextarea.value = globalConfig.noiseSettings.customNoiseRegexes || '';
+        Object.assign(regTextarea.style, {
+            width: '100%',
+            backgroundColor: '#2d2f31',
+            color: '#f9fafb',
+            border: '1px solid #5f6368',
+            borderRadius: '4px',
+            padding: '8px',
+            fontSize: '12px',
+            resize: 'vertical',
+            boxSizing: 'border-box',
+            fontFamily: 'monospace'
+        });
+
+
+        regTextarea.oninput = () => {
+            globalConfig.noiseSettings.customNoiseRegexes = regTextarea.value;
+            Storage.set(globalConfig);
+        };
+
+
+        container.appendChild(regTitle);
+        container.appendChild(regTextarea);
+    }
+
+
+    function renderPaneUI(container) {
+        const title = document.createElement('div');
+        title.style.cssText = 'font-weight: 600; color: #9aa0a6; font-size: 12px;';
+        title.textContent = '按鈕顯示與佈局設定 (全域)：';
+
+
+        const showCleanLabel = document.createElement('label');
+        showCleanLabel.style.cssText = 'display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-size: 13px;';
+        const showCleanCheck = document.createElement('input');
+        showCleanCheck.type = 'checkbox';
+        showCleanCheck.checked = globalConfig.uiSettings.showCleanSingle;
+        showCleanCheck.onchange = () => {
+            globalConfig.uiSettings.showCleanSingle = showCleanCheck.checked;
+            Storage.set(globalConfig);
+            mountUI(true);
+        };
+        const showCleanText = document.createElement('span');
+        showCleanText.textContent = '顯示「乾淨最後回覆 (紫)」';
+        showCleanLabel.appendChild(showCleanCheck);
+        showCleanLabel.appendChild(showCleanText);
+
+
+        const showFullLabel = document.createElement('label');
+        showFullLabel.style.cssText = 'display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-size: 13px;';
+        const showFullCheck = document.createElement('input');
+        showFullCheck.type = 'checkbox';
+        showFullCheck.checked = globalConfig.uiSettings.showFullThread;
+        showFullCheck.onchange = () => {
+            globalConfig.uiSettings.showFullThread = showFullCheck.checked;
+            Storage.set(globalConfig);
+            mountUI(true);
+        };
+        const showFullText = document.createElement('span');
+        showFullText.textContent = '顯示「複製全對話串 (藍)」';
+        showFullLabel.appendChild(showFullCheck);
+        showFullLabel.appendChild(showFullText);
+
+
+        const purplePosRow = document.createElement('div');
+        purplePosRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px;';
+        const purplePosLabel = document.createElement('span');
+        purplePosLabel.textContent = '全域紫鍵排列位置：';
+        purplePosLabel.style.fontSize = '13px';
+        const purplePosSelect = document.createElement('select');
+        Object.assign(purplePosSelect.style, {
+            backgroundColor: '#2d2f31',
+            color: '#e8eaed',
+            border: '1px solid #5f6368',
+            borderRadius: '4px',
+            padding: '4px 8px',
+            fontSize: '12px',
+            cursor: 'pointer'
+        });
+
+
+        const optBottom = document.createElement('option');
+        optBottom.value = 'bottom';
+        optBottom.textContent = '置底換行 (2行 - 預設推薦)';
+        if (globalConfig.uiSettings.purplePosition === 'bottom') optBottom.selected = true;
+
+
+        const optRight = document.createElement('option');
+        optRight.value = 'right';
+        optRight.textContent = '靠右橫排 (1行)';
+        if (globalConfig.uiSettings.purplePosition === 'right') optRight.selected = true;
+
+
+        purplePosSelect.appendChild(optBottom);
+        purplePosSelect.appendChild(optRight);
+
+
+        purplePosSelect.onchange = () => {
+            globalConfig.uiSettings.purplePosition = purplePosSelect.value;
+            Storage.set(globalConfig);
+            mountUI(true);
+        };
+
+
+        purplePosRow.appendChild(purplePosLabel);
+        purplePosRow.appendChild(purplePosSelect);
+
+
+        container.appendChild(title);
+        container.appendChild(showCleanLabel);
+        container.appendChild(showFullLabel);
+        container.appendChild(purplePosRow);
+
+
+        const toastGroup = document.createElement('div');
+        toastGroup.style.cssText = 'background: #1e1f20; padding: 10px 12px; border-radius: 6px; border: 1px solid #3c4043; display: flex; flex-direction: column; gap: 8px; margin-top: 6px;';
+
+
+        const toastTitle = document.createElement('div');
+        toastTitle.style.cssText = 'font-weight: 600; font-size: 13px; color: #c084fc;';
+        toastTitle.textContent = '🍞 Toast 提示通知外觀與位置設定：';
+
+
+        const toastSettingRow = document.createElement('div');
+        toastSettingRow.style.cssText = 'display: flex; gap: 12px; align-items: center; justify-content: space-between;';
+
+
+        const colorBox = document.createElement('div');
+        colorBox.style.cssText = 'display: flex; align-items: center; gap: 8px;';
+
+
+        const colorLbl = document.createElement('span');
+        colorLbl.style.cssText = 'font-size: 12px; color: #e8eaed;';
+        colorLbl.textContent = '🎨 提示背景色：';
+
+
+        const colorPick = document.createElement('input');
+        colorPick.type = 'color';
+        const curBg = globalConfig.toastSettings?.background || '#7c3aed';
+        const hexMatch = curBg.match(/#([0-9a-f]{6}|[0-9a-f]{3})/i);
+        colorPick.value = hexMatch ? hexMatch[0] : '#7c3aed';
+        colorPick.style.cssText = 'width: 26px; height: 26px; border: none; padding: 0; background: transparent; cursor: pointer; border-radius: 4px;';
+        colorPick.title = '點擊選擇 Toast 背景色';
+
+
+        const btnDefaultGrad = document.createElement('button');
+        btnDefaultGrad.textContent = '經典淡紫';
+        btnDefaultGrad.className = 'ai-copy-btn-secondary';
+        btnDefaultGrad.style.cssText = 'padding: 2px 6px; font-size: 11px;';
+        btnDefaultGrad.onclick = () => {
+            if (!globalConfig.toastSettings) globalConfig.toastSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.toastSettings));
+            globalConfig.toastSettings.background = 'linear-gradient(135deg, rgba(88, 28, 135, 0.95), rgba(124, 58, 237, 0.92))';
+            Storage.set(globalConfig);
+            showToast('🎨 已恢復為經典淡紫漸變色！');
+        };
+
+
+        colorPick.onchange = (e) => {
+            if (!globalConfig.toastSettings) globalConfig.toastSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.toastSettings));
+            globalConfig.toastSettings.background = e.target.value;
+            Storage.set(globalConfig);
+            showToast('🎨 已更新 Toast 背景顏色！');
+        };
+
+
+        colorBox.appendChild(colorLbl);
+        colorBox.appendChild(colorPick);
+        colorBox.appendChild(btnDefaultGrad);
+
+
+        const fontBox = document.createElement('div');
+        fontBox.style.cssText = 'display: flex; align-items: center; gap: 6px;';
+        const fontLbl = document.createElement('span');
+        fontLbl.style.cssText = 'font-size: 12px; color: #e8eaed;';
+        fontLbl.textContent = '字體大小 (px)：';
+        const fontInput = document.createElement('input');
+        fontInput.type = 'number';
+        fontInput.min = '12';
+        fontInput.max = '24';
+        fontInput.value = globalConfig.toastSettings?.fontSize || 18;
+        fontInput.style.cssText = 'width: 48px; background: #2d2f31; color: #c084fc; border: 1px solid #5f6368; border-radius: 4px; padding: 3px 6px; font-size: 12px; text-align: center; font-weight: bold;';
+        fontInput.oninput = () => {
+            if (!globalConfig.toastSettings) globalConfig.toastSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.toastSettings));
+            const val = parseInt(fontInput.value, 10);
+            globalConfig.toastSettings.fontSize = isNaN(val) ? 18 : val;
+            Storage.set(globalConfig);
+        };
+        fontBox.appendChild(fontLbl);
+        fontBox.appendChild(fontInput);
+
+
+        toastSettingRow.appendChild(colorBox);
+        toastSettingRow.appendChild(fontBox);
+
+
+        const toastDragHint = document.createElement('div');
+        toastDragHint.style.cssText = 'font-size: 11px; color: #9aa0a6; line-height: 1.4;';
+        toastDragHint.textContent = '💡 提示：點擊主懸浮列工具列的 🍞 按鈕可進入自由拖曳模式，長亮調整視窗定位座標！';
+
+
+        toastGroup.appendChild(toastTitle);
+        toastGroup.appendChild(toastSettingRow);
+        toastGroup.appendChild(toastDragHint);
+        container.appendChild(toastGroup);
+
+
+        const hotkeyGroup = document.createElement('div');
+        hotkeyGroup.style.cssText = 'background: #1e1f20; padding: 10px 12px; border-radius: 6px; border: 1px solid #3c4043; display: flex; flex-direction: column; gap: 8px; margin-top: 6px;';
+
+
+        const hotkeyTitle = document.createElement('div');
+        hotkeyTitle.style.cssText = 'font-weight: 600; font-size: 13px; color: #8ab4f8;';
+        hotkeyTitle.textContent = '⌨️ 跨站點 QA 採集、滿額自動總結與雙熱鍵：';
+
+
+        const hotkeysRow = document.createElement('div');
+        hotkeysRow.style.cssText = 'display: flex; gap: 12px; align-items: center; justify-content: space-between;';
+
+
+        const capBox = document.createElement('div');
+        capBox.style.cssText = 'display: flex; align-items: center; gap: 6px;';
+        const capLbl = document.createElement('span');
+        capLbl.style.cssText = 'font-size: 12px; color: #e8eaed;';
+        capLbl.textContent = '📥 採集熱鍵：';
+        const capInput = document.createElement('input');
+        capInput.type = 'text';
+        capInput.placeholder = '留空停用';
+        capInput.value = globalConfig.qaQueueSettings?.captureHotkey ?? 'F4';
+        capInput.style.cssText = 'width: 100px; background: #2d2f31; color: #8ab4f8; border: 1px solid #5f6368; border-radius: 4px; padding: 3px 6px; font-size: 12px; text-align: center; font-weight: bold;';
+
+
+        const sumBox = document.createElement('div');
+        sumBox.style.cssText = 'display: flex; align-items: center; gap: 6px;';
+        const sumLbl = document.createElement('span');
+        sumLbl.style.cssText = 'font-size: 12px; color: #e8eaed;';
+        sumLbl.textContent = '🎉 總結熱鍵：';
+        const sumInput = document.createElement('input');
+        sumInput.type = 'text';
+        sumInput.placeholder = '留空停用';
+        sumInput.value = globalConfig.qaQueueSettings?.summaryHotkey ?? 'F7';
+        sumInput.style.cssText = 'width: 100px; background: #2d2f31; color: #8ab4f8; border: 1px solid #5f6368; border-radius: 4px; padding: 3px 6px; font-size: 12px; text-align: center; font-weight: bold;';
+
+
+        function validateAndSaveHotkeys() {
+            const capVal = capInput.value.trim();
+            const sumVal = sumInput.value.trim();
+
+
+            if (capVal && sumVal && capVal.toUpperCase() === sumVal.toUpperCase()) {
+                capInput.style.borderColor = '#ef4444';
+                sumInput.style.borderColor = '#ef4444';
+                showToast('⚠️ 採集熱鍵與總結熱鍵不能相同！', true, 3000);
+                return;
             }
 
 
-            // --- Tab 6: 📤 雙向匯出 ---
-            function renderPaneExport() {
-                paneExport.textContent = '';
-                const paneExportContainer = document.createElement('div');
-                paneExportContainer.style.cssText = 'display:flex; flex-direction:column; gap:12px;';
-
-
-                const topGrid = document.createElement('div');
-                topGrid.className = 'gas-export-top-grid';
-
-
-                const syncCard = document.createElement('div');
-                syncCard.className = 'gas-sync-card';
-
-
-                const syncCardHeader = document.createElement('div');
-                syncCardHeader.className = 'gas-card-header';
-                const syncTitleText = document.createElement('span');
-                syncTitleText.textContent = '🌐 雲端 JSON 同步';
-                nativeAppend.call(syncCardHeader, syncTitleText);
-
-
-                const jsonSyncLink = document.createElement('a');
-                jsonSyncLink.className = 'gas-floating-link-btn disabled';
-                jsonSyncLink.target = '_blank';
-                jsonSyncLink.rel = 'noopener noreferrer';
-                jsonSyncLink.href = '#';
-                jsonSyncLink.textContent = '🔗 雲端 Doc ↗';
-
-
-                const updateDocLinkHref = () => {
-                    const candidate = (localJsonSyncUrl || '').trim();
-                    if (isSafeHttpUrl(candidate)) {
-                        jsonSyncLink.href = candidate;
-                        jsonSyncLink.classList.remove('disabled');
-                    } else {
-                        jsonSyncLink.href = '#';
-                        jsonSyncLink.classList.add('disabled');
-                    }
-                };
-                updateDocLinkHref();
-
-
-                nativeAppend.call(syncCardHeader, jsonSyncLink);
-                nativeAppend.call(syncCard, syncCardHeader);
-
-
-                const jsonSyncInput = document.createElement('input');
-                jsonSyncInput.id = 'gas-json-sync-input';
-                jsonSyncInput.type = 'text';
-                jsonSyncInput.placeholder = '貼上 JSON Doc 連結...';
-                jsonSyncInput.value = localJsonSyncUrl;
-                jsonSyncInput.oninput = (e) => {
-                    localJsonSyncUrl = e.target.value.trim();
-                    updateDocLinkHref();
-                };
-                jsonSyncInput.onchange = (e) => {
-                    localJsonSyncUrl = e.target.value.trim();
-                    updateDocLinkHref();
-                    persistConfigPatch({ jsonSyncUrl: localJsonSyncUrl });
-                };
-                nativeAppend.call(syncCard, jsonSyncInput);
-
-
-                const jsonSyncBtn = document.createElement('button');
-                jsonSyncBtn.id = 'gas-btn-sync-doc';
-                jsonSyncBtn.className = 'gas-btn-action-green';
-                jsonSyncBtn.textContent = '🔄 一鍵從雲端同步配置 (覆蓋)';
-                jsonSyncBtn.onclick = () => syncFromJsonDoc();
-                nativeAppend.call(syncCard, jsonSyncBtn);
-
-
-                const exportCard = document.createElement('div');
-                exportCard.className = 'gas-export-card';
-
-
-                const exportCardHeader = document.createElement('div');
-                exportCardHeader.className = 'gas-card-header';
-                const exportTitle = document.createElement('span');
-                exportTitle.textContent = '📤 匯出目前純內容';
-                nativeAppend.call(exportCardHeader, exportTitle);
-                nativeAppend.call(exportCard, exportCardHeader);
-
-
-                const stackedBtns = document.createElement('div');
-                stackedBtns.className = 'gas-export-stacked-btns';
-
-
-                const copyClipboardBtn = document.createElement('button');
-                copyClipboardBtn.className = 'gas-btn-copy-json';
-                copyClipboardBtn.textContent = '📋 複製純內容 JSON (供雲端同步)';
-                copyClipboardBtn.onclick = () => {
-                    copyToClipboard(JSON.stringify(buildCleanPayload(), null, 2));
-                };
-
-
-                const downloadCleanBtn = document.createElement('button');
-                downloadCleanBtn.className = 'gas-btn-download-json';
-                downloadCleanBtn.textContent = '💾 下載純內容檔案 (.json)';
-                downloadCleanBtn.onclick = () => {
-                    downloadJsonFile(JSON.stringify(buildCleanPayload(), null, 2), 'gas_quick_insert_clean.json');
-                };
-                nativeAppend.call(stackedBtns, copyClipboardBtn);
-                nativeAppend.call(stackedBtns, downloadCleanBtn);
-                nativeAppend.call(exportCard, stackedBtns);
-
-
-                nativeAppend.call(topGrid, syncCard);
-                nativeAppend.call(topGrid, exportCard);
-                nativeAppend.call(paneExportContainer, topGrid);
-
-
-                const customLinksCard = document.createElement('div');
-                customLinksCard.className = 'gas-custom-links-card';
-
-
-                const customLinksHeader = document.createElement('div');
-                customLinksHeader.className = 'gas-card-header';
-                const customLinksTitle = document.createElement('span');
-                customLinksTitle.textContent = '🔗 常用雲端連結快捷列';
-                nativeAppend.call(customLinksHeader, customLinksTitle);
-
-
-                let isExpanded = false;
-                const toggleAccordionBtn = document.createElement('button');
-                toggleAccordionBtn.className = 'gas-accordion-toggle-btn';
-                toggleAccordionBtn.textContent = '⚙️ 編輯網址 ▾';
-                nativeAppend.call(customLinksHeader, toggleAccordionBtn);
-                nativeAppend.call(customLinksCard, customLinksHeader);
-
-
-                const slotUrlRows = [];
-                for (let i = 0; i < 3; i++) {
-                    const linkSlot = localCustomLinks[i] || { name: `自訂連結 ${i + 1}`, url: '' };
-                    const slotDiv = document.createElement('div');
-                    slotDiv.className = 'gas-custom-link-slot';
-
-
-                    const slotHeaderRow = document.createElement('div');
-                    slotHeaderRow.className = 'gas-slot-header-row';
-
-
-                    const nameInput = document.createElement('input');
-                    nameInput.type = 'text';
-                    nameInput.className = 'gas-link-name-input';
-                    nameInput.placeholder = `連結名稱 ${i + 1}`;
-                    nameInput.value = linkSlot.name;
-                    nameInput.onchange = (e) => {
-                        localCustomLinks[i].name = e.target.value.trim();
-                        persistConfigPatch({ customLinks: localCustomLinks.slice(0, 3) });
-                    };
-
-
-                    const openBtn = document.createElement('a');
-                    openBtn.className = 'gas-floating-link-btn disabled';
-                    openBtn.target = '_blank';
-                    openBtn.rel = 'noopener noreferrer';
-                    openBtn.href = '#';
-                    openBtn.textContent = '🔗 開啟 ↗';
-
-
-                    nativeAppend.call(slotHeaderRow, nameInput);
-                    nativeAppend.call(slotHeaderRow, openBtn);
-                    nativeAppend.call(slotDiv, slotHeaderRow);
-
-
-                    const slotUrlRow = document.createElement('div');
-                    slotUrlRow.className = 'gas-slot-url-row';
-                    slotUrlRow.style.display = 'none';
-
-
-                    const urlInput = document.createElement('input');
-                    urlInput.type = 'text';
-                    urlInput.className = 'gas-link-url-input';
-                    urlInput.placeholder = '貼上 Google Doc / Drive 或自訂網址...';
-                    urlInput.value = linkSlot.url;
-
-
-                    const updateSlotBtn = () => {
-                        const currentUrl = urlInput.value.trim();
-                        if (isSafeHttpUrl(currentUrl)) {
-                            openBtn.href = currentUrl;
-                            openBtn.classList.remove('disabled');
-                        } else {
-                            openBtn.href = '#';
-                            openBtn.classList.add('disabled');
-                        }
-                    };
-                    updateSlotBtn();
-
-
-                    urlInput.oninput = () => {
-                        localCustomLinks[i].url = urlInput.value.trim();
-                        updateSlotBtn();
-                    };
-                    urlInput.onchange = (e) => {
-                        localCustomLinks[i].url = e.target.value.trim();
-                        updateSlotBtn();
-                        persistConfigPatch({ customLinks: localCustomLinks.slice(0, 3) });
-                    };
-
-
-                    nativeAppend.call(slotUrlRow, urlInput);
-                    nativeAppend.call(slotDiv, slotUrlRow);
-                    nativeAppend.call(customLinksCard, slotDiv);
-                    slotUrlRows.push(slotUrlRow);
-                }
-
-
-                toggleAccordionBtn.onclick = (e) => {
-                    e.preventDefault();
-                    isExpanded = !isExpanded;
-                    toggleAccordionBtn.textContent = isExpanded ? '收合 ▴' : '⚙️ 編輯網址 ▾';
-                    slotUrlRows.forEach(row => { row.style.display = isExpanded ? 'block' : 'none'; });
-                };
-
-
-                nativeAppend.call(paneExportContainer, customLinksCard);
-
-
-                const wizardCard = document.createElement('div');
-                wizardCard.className = 'gas-wizard-card';
-
-
-                const wizardCardHeader = document.createElement('div');
-                wizardCardHeader.className = 'gas-card-header';
-                const wizardCardTitle = document.createElement('span');
-                wizardCardTitle.textContent = '📦 完整環境遷移與備份精靈';
-                nativeAppend.call(wizardCardHeader, wizardCardTitle);
-                nativeAppend.call(wizardCard, wizardCardHeader);
-
-
-                const wizardCardDesc = document.createElement('p');
-                wizardCardDesc.style.cssText = 'color:#9aa0a6; font-size:12px; margin:0 0 8px 0; line-height:1.4;';
-                wizardCardDesc.textContent = '當您購買新電腦或更換主要瀏覽器，欲將「既有視窗排版、懸浮座標與字型偏好」1:1 完整打包遷移時，請使用此精靈。';
-                nativeAppend.call(wizardCard, wizardCardDesc);
-
-
-                const wizardBtn = document.createElement('button');
-                wizardBtn.className = 'gas-btn-action-amber';
-                wizardBtn.textContent = '🚀 開啟模組化配置匯出精靈...';
-                wizardBtn.onclick = () => openBackupWizard();
-                nativeAppend.call(wizardCard, wizardBtn);
-
-
-                nativeAppend.call(paneExportContainer, wizardCard);
-                nativeAppend.call(paneExport, paneExportContainer);
-            }
-
-
-            // Footer
-            const modalFooter = document.createElement('div');
-            modalFooter.className = 'gas-modal-footer';
-            modalFooter.style.cssText = 'padding:12px 16px; display:flex; justify-content:flex-end; background:#1e1f20; border-top:1px solid #5f6368;';
-            const closeBtn = document.createElement('button');
-            closeBtn.className = 'gas-btn-action-primary';
-            closeBtn.style.cssText = 'width:auto !important; min-width:120px;';
-            closeBtn.textContent = '完成並關閉';
-            closeBtn.onclick = closeModalWithBlurGuard;
-            nativeAppend.call(modalFooter, closeBtn);
-
-
-            nativeAppend.call(modalContainer, modalFooter);
-            nativeAppend.call(modalOverlay, modalContainer);
-            nativeAppend.call(document.body, modalOverlay);
-
-
-            // 清單渲染函式
-            function renderListA() {
-                listA.textContent = '';
-                if (localTemplates.length === 0) {
-                    const el = document.createElement('div');
-                    el.style.cssText = 'color:#9aa0a6; text-align:center; padding:10px;';
-                    el.textContent = '本機無資料';
-                    nativeAppend.call(listA, el);
-                    return;
-                }
-                localTemplates.forEach((item, index) => {
-                    const row = document.createElement('div');
-                    row.style.cssText = 'display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05); align-items:center; gap:8px;';
-                    
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background: #1e1f20; border: 1px solid #5f6368; color: #aecbfa; padding: 1px 4px; border-radius: 4px; font-size: 10px; flex-shrink: 0;';
-                    catBadge.textContent = item.category || '一般';
-                    nativeAppend.call(row, catBadge);
-
-
-                    const name = document.createElement('span');
-                    name.textContent = `${index + 1}. ${item.title}`;
-                    name.style.cssText = 'flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;';
-                    nativeAppend.call(row, name);
-
-
-                    const btnGroup = document.createElement('div');
-                    btnGroup.style.cssText = 'display:flex; gap:3px; align-items:center; flex-shrink:0;';
-
-
-                    const topBtn = document.createElement('button');
-                    topBtn.textContent = '🔝';
-                    topBtn.disabled = index === 0;
-                    topBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    topBtn.onclick = () => {
-                        localTemplates.unshift(localTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const up = document.createElement('button');
-                    up.textContent = '▲';
-                    up.disabled = index === 0;
-                    up.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    up.onclick = () => {
-                        const temp = localTemplates[index];
-                        localTemplates[index] = localTemplates[index - 1];
-                        localTemplates[index - 1] = temp;
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const dn = document.createElement('button');
-                    dn.textContent = '▼';
-                    dn.disabled = index === localTemplates.length - 1;
-                    dn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    dn.onclick = () => {
-                        const temp = localTemplates[index];
-                        localTemplates[index] = localTemplates[index + 1];
-                        localTemplates[index + 1] = temp;
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const btmBtn = document.createElement('button');
-                    btmBtn.textContent = '🔚';
-                    btmBtn.disabled = index === localTemplates.length - 1;
-                    btmBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    btmBtn.onclick = () => {
-                        localTemplates.push(localTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    const edit = document.createElement('button');
-                    edit.textContent = '修';
-                    edit.style.cssText = 'background:#3c4043; border:none; color:#8ab4f8; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    edit.onclick = () => {
-                        editingIdxA = index;
-                        formTitleA.value = item.title;
-                        formCategoryA.value = item.category || '一般';
-                        formContentA.value = item.content;
-                        submitA.textContent = '更新此短語';
-                    };
-
-
-                    const del = document.createElement('button');
-                    del.textContent = '刪';
-                    del.style.cssText = 'background:#c5221f; border:none; color:#fff; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    del.onclick = () => {
-                        localTemplates.splice(index, 1);
-                        saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                        renderListA();
-                    };
-
-
-                    nativeAppend.call(btnGroup, topBtn);
-                    nativeAppend.call(btnGroup, up);
-                    nativeAppend.call(btnGroup, dn);
-                    nativeAppend.call(btnGroup, btmBtn);
-                    nativeAppend.call(btnGroup, edit);
-                    nativeAppend.call(btnGroup, del);
-                    nativeAppend.call(row, btnGroup);
-                    nativeAppend.call(listA, row);
-                });
-            }
-
-
-            function renderListB() {
-                listB.textContent = '';
-                if (cloudTemplates.length === 0) {
-                    const el = document.createElement('div');
-                    el.style.cssText = 'color:#9aa0a6; text-align:center; padding:10px;';
-                    el.textContent = '雲端無對照';
-                    nativeAppend.call(listB, el);
-                    return;
-                }
-                cloudTemplates.forEach((item, index) => {
-                    const row = document.createElement('div');
-                    row.style.cssText = 'display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05); align-items:center; gap:8px;';
-
-
-                    const catBadge = document.createElement('span');
-                    catBadge.style.cssText = 'background: #1e1f20; border: 1px solid #5f6368; color: #aecbfa; padding: 1px 4px; border-radius: 4px; font-size: 10px; flex-shrink: 0;';
-                    catBadge.textContent = item.category || '一般';
-                    nativeAppend.call(row, catBadge);
-
-
-                    const prefixText = item.mode === 'text' ? '下載' : '網址';
-                    const displayText = localShowPrefix ? `[${prefixText}] ${item.title}` : item.title;
-
-
-                    const name = document.createElement('span');
-                    name.textContent = `${index + 1}. ${displayText}`;
-                    name.style.cssText = 'flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;';
-                    nativeAppend.call(row, name);
-
-
-                    const btnGroup = document.createElement('div');
-                    btnGroup.style.cssText = 'display:flex; gap:4px; align-items:center; flex-shrink:0;';
-
-
-                    const modeIcon = document.createElement('span');
-                    modeIcon.style.cssText = 'font-size: 12px; margin-right: 2px; user-select: none;';
-                    modeIcon.textContent = item.mode === 'url_context' ? '🔗' : '📥';
-                    modeIcon.title = item.mode === 'url_context' ? '網址模式' : '文字下載模式';
-
-
-                    const topBtn = document.createElement('button');
-                    topBtn.textContent = '🔝';
-                    topBtn.disabled = index === 0;
-                    topBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    topBtn.onclick = () => {
-                        cloudTemplates.unshift(cloudTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    const up = document.createElement('button');
-                    up.textContent = '▲';
-                    up.disabled = index === 0;
-                    up.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    up.onclick = () => {
-                        const temp = cloudTemplates[index];
-                        cloudTemplates[index] = cloudTemplates[index - 1];
-                        cloudTemplates[index - 1] = temp;
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    const dn = document.createElement('button');
-                    dn.textContent = '▼';
-                    dn.disabled = index === cloudTemplates.length - 1;
-                    dn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px;';
-                    dn.onclick = () => {
-                        const temp = cloudTemplates[index];
-                        cloudTemplates[index] = cloudTemplates[index + 1];
-                        cloudTemplates[index + 1] = temp;
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    const btmBtn = document.createElement('button');
-                    btmBtn.textContent = '🔚';
-                    btmBtn.disabled = index === cloudTemplates.length - 1;
-                    btmBtn.style.cssText = 'background:none; border:none; color:#8ab4f8; cursor:pointer; font-size:11px; padding:0 2px;';
-                    btmBtn.onclick = () => {
-                        cloudTemplates.push(cloudTemplates.splice(index, 1)[0]);
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    // [達] 按鈕：一鍵直達雲端文件 (白名單協定校驗)
-                    const btnReach = document.createElement('button');
-                    btnReach.textContent = '達';
-                    const rawReachUrl = (item.url || '').trim();
-                    const hasSafeReachUrl = isSafeHttpUrl(rawReachUrl);
-                    btnReach.title = '達 (左鍵/中鍵: 新分頁開啟雲端文件)';
-                    if (hasSafeReachUrl) {
-                        btnReach.style.cssText = 'background: #1a73e8; border: none; color: #fff; font-size: 11px; padding: 2px 4px; border-radius: 3px; cursor: pointer;';
-                        const handleSafeOpen = (e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (!isSafeHttpUrl(item.url)) {
-                                showToast('網址協定不安全，已攔截開啟！', 'error');
-                                return;
-                            }
-                            window.open(item.url.trim(), '_blank', 'noopener,noreferrer');
-                        };
-                        btnReach.onclick = handleSafeOpen;
-                        btnReach.addEventListener('auxclick', (e) => {
-                            if (e.button === 1) handleSafeOpen(e);
-                        });
-                    } else {
-                        btnReach.style.cssText = 'background: #1a73e8; border: none; color: #fff; font-size: 11px; padding: 2px 4px; border-radius: 3px; opacity: 0.4; cursor: not-allowed;';
-                        const handleInvalidUrl = (e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            showToast(rawReachUrl ? '網址協定不安全，已攔截開啟！' : '該項目無有效網址！', 'error');
-                        };
-                        btnReach.onclick = handleInvalidUrl;
-                        btnReach.addEventListener('auxclick', (e) => {
-                            if (e.button === 1) handleInvalidUrl(e);
-                        });
-                    }
-
-
-                    // [修] 按鈕：左鍵編輯 / 中鍵直達 (白名單協定校驗)
-                    const edit = document.createElement('button');
-                    edit.textContent = '修';
-                    edit.style.cssText = 'background:#3c4043; border:none; color:#8ab4f8; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    edit.title = '修 (左鍵: 編輯內容 / 中鍵: 新分頁開啟雲端文件)';
-                    edit.onclick = (e) => {
-                        if (e.button === 0) {
-                            editingIdxB = index;
-                            formTitleB.value = item.title;
-                            formCategoryB.value = item.category || '一般';
-                            formUrlB.value = item.url;
-                            formModeB.value = item.mode || 'text';
-                            submitB.textContent = '更新此雲端對照';
-                            updateCloudDirectLink();
-                        }
-                    };
-                    edit.addEventListener('auxclick', (e) => {
-                        if (e.button === 1) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const targetUrl = (item.url || '').trim();
-                            if (!targetUrl) {
-                                showToast('該項目無有效網址！', 'error');
-                            } else if (!isSafeHttpUrl(targetUrl)) {
-                                showToast('網址協定不安全，已攔截開啟！', 'error');
-                            } else {
-                                window.open(targetUrl, '_blank', 'noopener,noreferrer');
-                            }
-                        }
-                    });
-
-
-                    const del = document.createElement('button');
-                    del.textContent = '刪';
-                    del.style.cssText = 'background:#c5221f; border:none; color:#fff; font-size:11px; padding:2px 4px; border-radius:3px; cursor:pointer;';
-                    del.onclick = () => {
-                        cloudTemplates.splice(index, 1);
-                        saveAllData({ updateCloud: true });
-                        renderListB();
-                    };
-
-
-                    nativeAppend.call(btnGroup, modeIcon);
-                    nativeAppend.call(btnGroup, topBtn);
-                    nativeAppend.call(btnGroup, up);
-                    nativeAppend.call(btnGroup, dn);
-                    nativeAppend.call(btnGroup, btmBtn);
-                    nativeAppend.call(btnGroup, btnReach);
-                    nativeAppend.call(btnGroup, edit);
-                    nativeAppend.call(btnGroup, del);
-                    nativeAppend.call(row, btnGroup);
-                    nativeAppend.call(listB, row);
-                });
-            }
-
-
-            // 遠端水合閉包無損同步 (刷新未處於編輯鎖定態之列表快照與 DOM，嚴禁重置或覆蓋聚焦中輸入框)
-            onRemoteConfigHydrated = () => {
-                if (!document.getElementById('gas-modal-overlay')) return;
-
-
-                if (editingIdxA === -1) {
-                    localTemplates = JSON.parse(JSON.stringify(config.templates || []));
-                    renderListA();
-                    renderListSite();
-                }
-                if (editingIdxB === -1) {
-                    cloudTemplates = JSON.parse(JSON.stringify(config.cloudTemplates || []));
-                    cloudTemplates.forEach(t => {
-                        if (!t.mode) t.mode = 'text';
-                        if (!t.category) t.category = '一般';
-                    });
-                    renderListB();
-                }
-
-
-                localShowPrefix = config.showPrefix !== false;
-                localCollapseMode = config.collapseMode || 'orb';
-                localDockSide = config.dockSide || 'left';
-                localGlobalCollapseSync = !!config.globalCollapseSync;
-                localAutoCollapseOnInsert = !!config.autoCollapseOnInsert;
-                localShowCategoryCount = !!config.showCategoryCount;
-                localMiniBtnFontSize = getMiniBtnFontSize();
-                localEnableSelectLoop = config.enableSelectLoop !== false;
-                localCategoryLayoutMode = config.categoryLayoutMode || 'wrap';
-                localCategoryColors = JSON.parse(JSON.stringify(config.categoryColors || {}));
-                localDefaultTrack = config.defaultTrack === 'cloud' ? 'cloud' : 'local';
-                localCategoryDefaultTracks = JSON.parse(JSON.stringify(config.categoryDefaultTracks || {}));
-                localPosition = getEffectivePosition();
-
-
-                if (paneCapsule.style.display !== 'none' && !paneCapsule.contains(document.activeElement)) {
-                    renderPaneCapsule();
-                }
-
-
-                if (document.activeElement !== sheetInput) {
-                    localSheetUrl = config.sheetUrl || '';
-                    sheetInput.value = localSheetUrl;
-                    updateSyncLink();
-                }
-                if (!document.activeElement || document.activeElement.id !== 'gas-json-sync-input') {
-                    localJsonSyncUrl = config.jsonSyncUrl || '';
-                    const jsonSyncInputEl = document.getElementById('gas-json-sync-input');
-                    if (jsonSyncInputEl && jsonSyncInputEl !== document.activeElement) {
-                        jsonSyncInputEl.value = localJsonSyncUrl;
-                    }
-                }
-                if (!paneExport.contains(document.activeElement)) {
-                    localCustomLinks = JSON.parse(JSON.stringify(config.customLinks || DEFAULT_CONFIG.customLinks)).slice(0, 3);
-                }
+            capInput.style.borderColor = '#5f6368';
+            sumInput.style.borderColor = '#5f6368';
+
+
+            if (!globalConfig.qaQueueSettings) globalConfig.qaQueueSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.qaQueueSettings));
+            globalConfig.qaQueueSettings.captureHotkey = capVal;
+            globalConfig.qaQueueSettings.summaryHotkey = sumVal;
+            Storage.set(globalConfig);
+        }
+
+
+        capInput.oninput = validateAndSaveHotkeys;
+        sumInput.oninput = validateAndSaveHotkeys;
+
+
+        capBox.appendChild(capLbl);
+        capBox.appendChild(capInput);
+        sumBox.appendChild(sumLbl);
+        sumBox.appendChild(sumInput);
+
+
+        hotkeysRow.appendChild(capBox);
+        hotkeysRow.appendChild(sumBox);
+
+
+        const autoSummaryRow = document.createElement('div');
+        autoSummaryRow.style.cssText = 'display: flex; gap: 12px; align-items: center; justify-content: space-between; border-top: 1px dashed #3c4043; padding-top: 6px;';
+
+
+        const targetBox = document.createElement('div');
+        targetBox.style.cssText = 'display: flex; align-items: center; gap: 6px;';
+        const targetLbl = document.createElement('span');
+        targetLbl.style.cssText = 'font-size: 12px; color: #e8eaed;';
+        targetLbl.textContent = '滿額自動總結站數：';
+        const targetInput = document.createElement('input');
+        targetInput.type = 'number';
+        targetInput.min = '0';
+        targetInput.max = '15';
+        targetInput.value = globalConfig.qaQueueSettings?.targetCount ?? 6;
+        targetInput.style.cssText = 'width: 48px; background: #2d2f31; color: #8ab4f8; border: 1px solid #5f6368; border-radius: 4px; padding: 3px 6px; font-size: 12px; text-align: center; font-weight: bold;';
+        targetInput.oninput = () => {
+            if (!globalConfig.qaQueueSettings) globalConfig.qaQueueSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.qaQueueSettings));
+            const val = parseInt(targetInput.value, 10);
+            globalConfig.qaQueueSettings.targetCount = isNaN(val) ? 0 : val;
+            Storage.set(globalConfig);
+        };
+        targetBox.appendChild(targetLbl);
+        targetBox.appendChild(targetInput);
+
+
+        const keepQueueLabel = document.createElement('label');
+        keepQueueLabel.style.cssText = 'display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; font-size: 12px; color: #e8eaed;';
+        const keepQueueCheck = document.createElement('input');
+        keepQueueCheck.type = 'checkbox';
+        keepQueueCheck.checked = globalConfig.qaQueueSettings?.keepQueueOnAutoSummary ?? true;
+        keepQueueCheck.onchange = () => {
+            if (!globalConfig.qaQueueSettings) globalConfig.qaQueueSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.qaQueueSettings));
+            globalConfig.qaQueueSettings.keepQueueOnAutoSummary = keepQueueCheck.checked;
+            Storage.set(globalConfig);
+            showToast(keepQueueCheck.checked ? '✅ 已啟用滿額滾動更新模式 (保留佇列)' : '⏸️ 已切換為滿額放出即焚模式');
+        };
+        keepQueueLabel.appendChild(keepQueueCheck);
+        keepQueueLabel.appendChild(document.createTextNode('達標總結後保留佇列 (滾動更新)'));
+
+
+        autoSummaryRow.appendChild(targetBox);
+        autoSummaryRow.appendChild(keepQueueLabel);
+
+
+        const ttlRow = document.createElement('div');
+        ttlRow.style.cssText = 'display: flex; gap: 12px; align-items: center; justify-content: space-between; border-top: 1px dashed #3c4043; padding-top: 6px;';
+        const ttlBox = document.createElement('div');
+        ttlBox.style.cssText = 'display: flex; align-items: center; gap: 6px;';
+        const ttlLbl = document.createElement('span');
+        ttlLbl.style.cssText = 'font-size: 12px; color: #e8eaed;';
+        ttlLbl.textContent = '⏳ 暫存池過期時長 (小時，0為永不)：';
+        const ttlInput = document.createElement('input');
+        ttlInput.type = 'number';
+        ttlInput.min = '0';
+        ttlInput.max = '72';
+        ttlInput.value = globalConfig.qaQueueSettings?.ttlHours ?? 2;
+        ttlInput.style.cssText = 'width: 48px; background: #2d2f31; color: #8ab4f8; border: 1px solid #5f6368; border-radius: 4px; padding: 3px 6px; font-size: 12px; text-align: center; font-weight: bold;';
+        ttlInput.oninput = () => {
+            if (!globalConfig.qaQueueSettings) globalConfig.qaQueueSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.qaQueueSettings));
+            const val = parseInt(ttlInput.value, 10);
+            globalConfig.qaQueueSettings.ttlHours = (isNaN(val) || val < 0) ? 2 : val;
+            Storage.set(globalConfig);
+        };
+        ttlBox.appendChild(ttlLbl);
+        ttlBox.appendChild(ttlInput);
+        ttlRow.appendChild(ttlBox);
+
+
+        const hotkeyHint = document.createElement('div');
+        hotkeyHint.style.cssText = 'font-size: 11px; color: #9aa0a6; line-height: 1.4;';
+        hotkeyHint.textContent = '💡 支援逗號分隔多熱鍵 (如: F4, ^F4)；支援輸入框全域穿透。若遇系統/瀏覽器快捷鍵衝突，建議改採組合別名或清空欄位 100% 讓渡桌面 AHK。';
+
+
+        hotkeyGroup.appendChild(hotkeyTitle);
+        hotkeyGroup.appendChild(hotkeysRow);
+        hotkeyGroup.appendChild(autoSummaryRow);
+        hotkeyGroup.appendChild(ttlRow);
+        hotkeyGroup.appendChild(hotkeyHint);
+
+
+        container.appendChild(hotkeyGroup);
+    }
+
+
+    function renderPaneAiStudio(container) {
+        while (container.firstChild) {
+            container.removeChild(container.firstChild);
+        }
+
+
+        if (!globalConfig.aiStudioSettings) {
+            globalConfig.aiStudioSettings = JSON.parse(JSON.stringify(DEFAULT_CONFIG.aiStudioSettings));
+        }
+        const settings = globalConfig.aiStudioSettings;
+
+
+        const engineRow = document.createElement('div');
+        engineRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #1e1f20; padding: 8px 12px; border-radius: 6px; border: 1px solid #3c4043;';
+        const engineLabel = document.createElement('span');
+        engineLabel.style.cssText = 'font-weight: 600; font-size: 13px; color: #8ab4f8;';
+        engineLabel.textContent = '⚡ 首選提取引擎：';
+        const engineSelect = document.createElement('select');
+        Object.assign(engineSelect.style, {
+            backgroundColor: '#2d2f31', color: '#e8eaed', border: '1px solid #5f6368', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: '600', cursor: 'pointer'
+        });
+        [
+            { id: 'native_menu', txt: '原生選單代理 (Copy as md ➔ 鉛筆 ➔ DOM)' },
+            { id: 'pencil_edit', txt: '鉛筆編輯模擬 (Pencil ➔ DOM)' },
+            { id: 'dom_parser', txt: '純 DOM 解析清洗' }
+        ].forEach(e => {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.txt;
+            if (settings.primaryEngine === e.id) opt.selected = true;
+            engineSelect.appendChild(opt);
+        });
+        engineSelect.onchange = () => {
+            settings.primaryEngine = engineSelect.value;
+            Storage.set(globalConfig);
+            showToast('⚡ 已更新 AI Studio 首選引擎！');
+        };
+        engineRow.appendChild(engineLabel);
+        engineRow.appendChild(engineSelect);
+        container.appendChild(engineRow);
+
+
+        const layoutRow = document.createElement('div');
+        layoutRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #1e1f20; padding: 8px 12px; border-radius: 6px; border: 1px solid #3c4043;';
+        const layoutLabel = document.createElement('span');
+        layoutLabel.style.cssText = 'font-weight: 600; font-size: 13px; color: #8ab4f8;';
+        layoutLabel.textContent = '🎨 按鈕排列佈局：';
+        const layoutSelect = document.createElement('select');
+        Object.assign(layoutSelect.style, {
+            backgroundColor: '#2d2f31', color: '#e8eaed', border: '1px solid #5f6368', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: '600', cursor: 'pointer'
+        });
+        [
+            { id: 'staircase', txt: '直排階梯雙欄 (預設推薦，適合寬螢幕)' },
+            { id: 'grid_3_2', txt: '3+2 雙排網格' },
+            { id: 'single_row', txt: '橫向單排展開 (緊湊單排)' }
+        ].forEach(l => {
+            const opt = document.createElement('option');
+            opt.value = l.id;
+            opt.textContent = l.txt;
+            if (settings.sliceLayout === l.id) opt.selected = true;
+            layoutSelect.appendChild(opt);
+        });
+        layoutSelect.onchange = () => {
+            settings.sliceLayout = layoutSelect.value;
+            Storage.set(globalConfig);
+            mountUI(true);
+            showToast('🎨 已更新排版佈局！');
+        };
+        layoutRow.appendChild(layoutLabel);
+        layoutRow.appendChild(layoutSelect);
+        container.appendChild(layoutRow);
+
+
+        const purplePosRow = document.createElement('div');
+        purplePosRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #1e1f20; padding: 8px 12px; border-radius: 6px; border: 1px solid #3c4043;';
+        const purplePosLabel = document.createElement('span');
+        purplePosLabel.style.cssText = 'font-weight: 600; font-size: 13px; color: #8ab4f8;';
+        purplePosLabel.textContent = '🟣 AI Studio 紫鍵位置覆寫：';
+        const purplePosSelect = document.createElement('select');
+        Object.assign(purplePosSelect.style, {
+            backgroundColor: '#2d2f31', color: '#e8eaed', border: '1px solid #5f6368', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: '600', cursor: 'pointer'
+        });
+        [
+            { id: 'inherit', txt: '繼承全域設定 (預設推薦)' },
+            { id: 'bottom', txt: '置底換行 (2行)' },
+            { id: 'right', txt: '靠右橫排 (1行)' }
+        ].forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p.id;
+            opt.textContent = p.txt;
+            if (settings.purplePosition === p.id) opt.selected = true;
+            purplePosSelect.appendChild(opt);
+        });
+        purplePosSelect.onchange = () => {
+            settings.purplePosition = purplePosSelect.value;
+            Storage.set(globalConfig);
+            mountUI(true);
+            showToast('🟣 已更新 AI Studio 紫鍵位置！');
+        };
+        purplePosRow.appendChild(purplePosLabel);
+        purplePosRow.appendChild(purplePosSelect);
+        container.appendChild(purplePosRow);
+
+
+        const controlRow = document.createElement('div');
+        controlRow.style.cssText = 'display: flex; gap: 12px;';
+
+
+        const wheelCol = document.createElement('div');
+        wheelCol.style.cssText = 'flex: 1; display: flex; flex-direction: column; gap: 4px; background: #1e1f20; padding: 8px 10px; border-radius: 6px; border: 1px solid #3c4043;';
+        const wheelLabel = document.createElement('span');
+        wheelLabel.style.cssText = 'font-size: 12px; color: #8ab4f8; font-weight: bold;';
+        wheelLabel.textContent = '🎡 滾輪切換區域：';
+        const wheelSelect = document.createElement('select');
+        Object.assign(wheelSelect.style, {
+            backgroundColor: '#2d2f31', color: '#e8eaed', border: '1px solid #5f6368', borderRadius: '4px', padding: '4px', fontSize: '11px'
+        });
+        [
+            { id: 'capsule_only', txt: '僅限模組色標膠囊 (預設推薦)' },
+            { id: 'control_group', txt: '控制群組 (齒輪+膠囊)' },
+            { id: 'entire_toolbar', txt: '整個懸浮工具列' }
+        ].forEach(w => {
+            const opt = document.createElement('option');
+            opt.value = w.id;
+            opt.textContent = w.txt;
+            if (settings.wheelSwitchScope === w.id) opt.selected = true;
+            wheelSelect.appendChild(opt);
+        });
+        wheelSelect.onchange = () => {
+            settings.wheelSwitchScope = wheelSelect.value;
+            Storage.set(globalConfig);
+            showToast('🎡 已更新滾輪觸發範圍！');
+        };
+        wheelCol.appendChild(wheelLabel);
+        wheelCol.appendChild(wheelSelect);
+
+
+        const fbCol = document.createElement('div');
+        fbCol.style.cssText = 'flex: 1; display: flex; flex-direction: column; gap: 4px; background: #1e1f20; padding: 8px 10px; border-radius: 6px; border: 1px solid #3c4043;';
+        const fbLabel = document.createElement('span');
+        fbLabel.style.cssText = 'font-size: 12px; color: #8ab4f8; font-weight: bold;';
+        fbLabel.textContent = '🛡️ 切片未命中處置：';
+        const fbSelect = document.createElement('select');
+        Object.assign(fbSelect.style, {
+            backgroundColor: '#2d2f31', color: '#e8eaed', border: '1px solid #5f6368', borderRadius: '4px', padding: '4px', fontSize: '11px'
+        });
+        [
+            { id: 'warn_block', txt: '🛑 嚴格阻斷並警報 (預設推薦)' },
+            { id: 'lenient_full', txt: '⚠️ 寬容降級複製全量' },
+            { id: 'custom_string', txt: '📝 填入自訂佔位字串' }
+        ].forEach(f => {
+            const opt = document.createElement('option');
+            opt.value = f.id;
+            opt.textContent = f.txt;
+            if (settings.fallbackAction === f.id) opt.selected = true;
+            fbSelect.appendChild(opt);
+        });
+        fbSelect.onchange = () => {
+            settings.fallbackAction = fbSelect.value;
+            Storage.set(globalConfig);
+            showToast('🛡️ 已更新切片未命中策略！');
+            renderPaneAiStudio(container);
+        };
+        fbCol.appendChild(fbLabel);
+        fbCol.appendChild(fbSelect);
+
+
+        controlRow.appendChild(wheelCol);
+        controlRow.appendChild(fbCol);
+        container.appendChild(controlRow);
+
+
+        if (settings.fallbackAction === 'custom_string') {
+            const customInput = document.createElement('input');
+            customInput.type = 'text';
+            customInput.placeholder = '自訂未命中時寫入剪貼簿之預覽字串';
+            customInput.value = settings.fallbackCustomText || '';
+            Object.assign(customInput.style, {
+                width: '100%', backgroundColor: '#2d2f31', color: '#f9fafb', border: '1px solid #5f6368', borderRadius: '4px', padding: '4px 8px', fontSize: '11px', boxSizing: 'border-box'
+            });
+            customInput.oninput = () => {
+                settings.fallbackCustomText = customInput.value;
+                Storage.set(globalConfig);
+            };
+            container.appendChild(customInput);
+        }
+
+
+        const modNav = document.createElement('div');
+        modNav.style.cssText = 'display: flex; gap: 8px; margin-top: 4px;';
+
+
+        ['module_1', 'module_2', 'module_3'].forEach(mKey => {
+            const m = settings.modules[mKey];
+            const modCard = document.createElement('div');
+            modCard.style.cssText = `flex: 1; background: #1e1f20; border: 2px solid ${mKey === currentModuleTab ? '#8ab4f8' : '#3c4043'}; border-radius: 6px; padding: 6px 8px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;`;
+
+
+            const headRow = document.createElement('div');
+            headRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between;';
+
+
+            const nameTxt = document.createElement('span');
+            nameTxt.style.cssText = 'font-size: 12px; font-weight: bold; color: #fff;';
+            nameTxt.textContent = m.name;
+
+
+            const colorPick = document.createElement('input');
+            colorPick.type = 'color';
+            colorPick.value = m.badgeColor;
+            colorPick.style.cssText = 'width: 22px; height: 22px; border: none; padding: 0; background: transparent; cursor: pointer;';
+            colorPick.onchange = (e) => {
+                m.badgeColor = e.target.value;
+                Storage.set(globalConfig);
+                mountUI(true);
             };
 
 
-            // 試算表 CSV 下載同步
-            async function syncFromSheets(isAppend = false) {
-                try {
-                    const targetUrl = getGoogleSheetsCsvUrl(localSheetUrl || DEFAULT_CONFIG.sheetUrl);
-                    if (!targetUrl) throw new Error('試算表網址無效');
-                    const text = await fetchCloudData(targetUrl);
-                    if (isHtmlResponse(text)) {
-                        showToast('此字串於雲端非共享狀態，請至雲端確認檔案狀態。', 'error');
-                        alert('⚠️ 同步失敗！\n此試算表處於非共享狀態，請檢查共用設定。');
-                        return;
-                    }
+            headRow.appendChild(nameTxt);
+            headRow.appendChild(colorPick);
 
 
-                    const fetched = parseCSV(text.trim());
-                    if (!fetched || fetched.length === 0) throw new Error('未能讀取到合法 CSV 資料');
+            const subRow = document.createElement('div');
+            subRow.style.cssText = 'display: flex; align-items: center; gap: 6px;';
 
 
-                    if (isAppend) {
-                        localTemplates = [...localTemplates, ...fetched];
-                        showToast(`成功追加 ${fetched.length} 個雲端短語！`);
+            const badgeInput = document.createElement('input');
+            badgeInput.type = 'text';
+            badgeInput.maxLength = 4;
+            badgeInput.value = m.badgeText;
+            badgeInput.placeholder = '標籤';
+            badgeInput.style.cssText = 'width: 48px; background: #2d2f31; color: #8ab4f8; border: 1px solid #5f6368; border-radius: 4px; padding: 2px 4px; font-size: 11px; text-align: center; font-weight: bold;';
+            badgeInput.oninput = () => {
+                m.badgeText = badgeInput.value.trim() || '標籤';
+                Storage.set(globalConfig);
+                mountUI(true);
+            };
+
+
+            const hint = document.createElement('span');
+            hint.style.cssText = 'font-size: 11px; color: #9aa0a6;';
+            hint.textContent = (mKey === settings.activeModuleId) ? '🟢 當前啟用' : '點擊編輯';
+
+
+            subRow.appendChild(badgeInput);
+            subRow.appendChild(hint);
+
+
+            modCard.appendChild(headRow);
+            modCard.appendChild(subRow);
+
+
+            modCard.onclick = (e) => {
+                if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
+                currentModuleTab = mKey;
+                renderPaneAiStudio(container);
+            };
+
+
+            modNav.appendChild(modCard);
+        });
+        container.appendChild(modNav);
+
+
+        const curModDef = settings.modules[currentModuleTab];
+        const btnListContainer = document.createElement('div');
+        btnListContainer.style.cssText = 'display: flex; flex-direction: column; gap: 8px; margin-top: 4px;';
+
+
+        curModDef.buttons.forEach((btnDef) => {
+            const card = document.createElement('div');
+            card.style.cssText = 'background: #1e1f20; border: 1px solid #3c4043; border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;';
+
+
+            const headRow = document.createElement('div');
+            headRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px;';
+
+
+            const leftGroup = document.createElement('div');
+            leftGroup.style.cssText = 'display: flex; align-items: center; gap: 6px; flex: 1;';
+
+
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.checked = btnDef.enabled;
+            chk.onchange = () => {
+                btnDef.enabled = chk.checked;
+                Storage.set(globalConfig);
+                mountUI(true);
+            };
+
+
+            const nameInput = document.createElement('input');
+            nameInput.type = 'text';
+            nameInput.value = btnDef.name;
+            nameInput.style.cssText = 'flex: 1; background: #2d2f31; color: #8ab4f8; border: 1px solid #5f6368; border-radius: 4px; padding: 3px 6px; font-size: 12px; font-weight: bold;';
+            nameInput.oninput = () => {
+                btnDef.name = nameInput.value.trim();
+                Storage.set(globalConfig);
+                mountUI(true);
+            };
+
+
+            const modeSel = document.createElement('select');
+            modeSel.style.cssText = 'background: #2d2f31; color: #e8eaed; border: 1px solid #5f6368; border-radius: 4px; padding: 2px 4px; font-size: 11px;';
+            const optMatch = document.createElement('option');
+            optMatch.value = 'match';
+            optMatch.textContent = '截取 (Match)';
+            if (btnDef.mode === 'match') optMatch.selected = true;
+            const optReplace = document.createElement('option');
+            optReplace.value = 'replace';
+            optReplace.textContent = '挖除 (Replace)';
+            if (btnDef.mode === 'replace') optReplace.selected = true;
+            modeSel.appendChild(optMatch);
+            modeSel.appendChild(optReplace);
+            modeSel.onchange = () => {
+                btnDef.mode = modeSel.value;
+                Storage.set(globalConfig);
+                renderPaneAiStudio(container);
+            };
+
+
+            leftGroup.appendChild(chk);
+            leftGroup.appendChild(nameInput);
+            leftGroup.appendChild(modeSel);
+
+
+            const rightTabsGroup = document.createElement('div');
+            rightTabsGroup.className = 'ai-copy-card-subtabs';
+
+
+            const subtabBtnRule = document.createElement('button');
+            subtabBtnRule.className = 'ai-copy-card-subtab-btn active';
+            subtabBtnRule.textContent = '🎯 正則規則';
+
+
+            const subtabBtnAffix = document.createElement('button');
+            subtabBtnAffix.className = 'ai-copy-card-subtab-btn';
+
+
+            function updateAffixTabHighlight() {
+                const hasAffix = Boolean((btnDef.prefix && btnDef.prefix.trim()) || (btnDef.suffix && btnDef.suffix.trim()));
+                subtabBtnAffix.textContent = hasAffix ? '🏷️ 專屬前後綴 (已設定)' : '🏷️ 專屬前後綴';
+                if (hasAffix && !subtabBtnAffix.classList.contains('active')) {
+                    subtabBtnAffix.style.borderColor = '#8ab4f8';
+                    subtabBtnAffix.style.color = '#8ab4f8';
+                    subtabBtnAffix.style.background = 'rgba(138, 180, 248, 0.08)';
+                } else if (!subtabBtnAffix.classList.contains('active')) {
+                    subtabBtnAffix.style.borderColor = '#5f6368';
+                    subtabBtnAffix.style.color = '#9aa0a6';
+                    subtabBtnAffix.style.background = 'transparent';
+                }
+            }
+            updateAffixTabHighlight();
+
+
+            rightTabsGroup.appendChild(subtabBtnRule);
+            rightTabsGroup.appendChild(subtabBtnAffix);
+
+
+            headRow.appendChild(leftGroup);
+            headRow.appendChild(rightTabsGroup);
+            card.appendChild(headRow);
+
+
+            const paneViewRule = document.createElement('div');
+            paneViewRule.style.cssText = 'display: flex; flex-direction: column; gap: 6px;';
+
+
+            const patInput = document.createElement('input');
+            patInput.type = 'text';
+            patInput.value = btnDef.pattern || '';
+            patInput.placeholder = '正則表示式 (如: /pattern/flags)';
+            patInput.style.cssText = 'width: 100%; background: #2d2f31; color: #f9fafb; border: 1px solid #5f6368; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-family: monospace; box-sizing: border-box;';
+            patInput.oninput = () => {
+                btnDef.pattern = patInput.value.trim();
+                Storage.set(globalConfig);
+            };
+            paneViewRule.appendChild(patInput);
+
+
+            if (btnDef.mode === 'match') {
+                const optionsRow = document.createElement('div');
+                optionsRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px;';
+
+
+                const leftOptionsGroup = document.createElement('div');
+                leftOptionsGroup.style.cssText = 'display: flex; align-items: center; gap: 12px;';
+
+
+                const maxBlockLabel = document.createElement('label');
+                maxBlockLabel.style.cssText = 'display: flex; align-items: center; gap: 4px; font-size: 11px; color: #9aa0a6; cursor: pointer; user-select: none;';
+                const maxBlockChk = document.createElement('input');
+                maxBlockChk.type = 'checkbox';
+                maxBlockChk.checked = !!btnDef.isCodeBlockTarget;
+                maxBlockChk.onchange = () => {
+                    btnDef.isCodeBlockTarget = maxBlockChk.checked;
+                    Storage.set(globalConfig);
+                };
+                maxBlockLabel.appendChild(maxBlockChk);
+                maxBlockLabel.appendChild(document.createTextNode('最長代碼塊最優'));
+                leftOptionsGroup.appendChild(maxBlockLabel);
+
+
+                optionsRow.appendChild(leftOptionsGroup);
+
+
+                const fallbackAccordionBox = document.createElement('div');
+                const hasFallbackValue = Boolean(btnDef.fallbackPattern && btnDef.fallbackPattern.trim());
+                fallbackAccordionBox.style.cssText = `display: ${hasFallbackValue ? 'flex' : 'none'}; flex-direction: column; gap: 4px; padding: 6px 8px; background: rgba(192, 132, 252, 0.05); border: 1px dashed rgba(192, 132, 252, 0.4); border-radius: 4px;`;
+
+
+                const fallbackTitle = document.createElement('div');
+                fallbackTitle.style.cssText = 'font-size: 11px; color: #c084fc; font-weight: bold;';
+                fallbackTitle.textContent = '🛟 備援正則 (支援換行多條探測，支援 # 與 // 註解行)：';
+
+
+                const fallbackPatTextarea = document.createElement('textarea');
+                fallbackPatTextarea.rows = 2;
+                fallbackPatTextarea.value = btnDef.fallbackPattern || '';
+                fallbackPatTextarea.placeholder = '備援正則 (支援換行多條探測，如: /```([\\s\\S]*)```/i)';
+                fallbackPatTextarea.style.cssText = 'width: 100%; background: #2d2f31; color: #c084fc; border: 1px solid #5f6368; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-family: monospace; box-sizing: border-box; resize: vertical;';
+
+
+                const btnToggleFallback = document.createElement('button');
+                function refreshToggleGhostStyle() {
+                    const active = Boolean(btnDef.fallbackPattern && btnDef.fallbackPattern.trim());
+                    btnToggleFallback.textContent = active ? '🛟 備用 (已設定)' : '🛟 +備用';
+                    btnToggleFallback.style.cssText = `background: ${active ? 'rgba(138, 180, 248, 0.12)' : 'transparent'}; border: 1px solid ${active ? '#8ab4f8' : '#5f6368'}; color: ${active ? '#8ab4f8' : '#9aa0a6'}; padding: 2px 6px; font-size: 11px; border-radius: 4px; cursor: pointer; transition: all 0.2s; white-space: nowrap;`;
+                }
+                refreshToggleGhostStyle();
+
+
+                btnToggleFallback.onclick = () => {
+                    if (fallbackAccordionBox.style.display === 'none') {
+                        fallbackAccordionBox.style.display = 'flex';
+                        fallbackPatTextarea.focus();
                     } else {
-                        if (confirm(`確認使用雲端 ${fetched.length} 個短語覆蓋目前本機短語嗎？\n(無法還原)`)) {
-                            localTemplates = fetched;
-                            showToast(`成功覆蓋並同步 ${fetched.length} 個短語！`);
-                        } else {
-                            return;
-                        }
+                        fallbackAccordionBox.style.display = 'none';
                     }
-                    saveAllData({ updateLocal: true, siteOrder: localTemplates.map(t => t.id) });
-                    renderListA();
-                } catch (err) {
-                    console.error(err);
-                    alert(`雲端同步失敗：\n${err.message}`);
-                    showToast('同步失敗！', 'error');
-                }
-            }
-
-
-            // Google Docs 一鍵 JSON 配置同步
-            async function syncFromJsonDoc() {
-                if (!localJsonSyncUrl) {
-                    showToast('請先填入 Google Doc 連結。', 'error');
-                    return;
-                }
-                showToast('正在從 Google Docs 下載 JSON 配置...', 'success');
-                try {
-                    const targetUrl = getGoogleDocRawUrl(localJsonSyncUrl);
-                    const rawText = await fetchCloudData(targetUrl);
-
-
-                    if (isHtmlResponse(rawText)) {
-                        showToast('此字串於雲端非共享狀態，請至雲端確認檔案狀態。', 'error');
-                        alert('⚠️ 同步失敗！\n此 Google Docs 處於非共享狀態。');
-                        return;
-                    }
-
-
-                    let parsed = null;
-                    try {
-                        parsed = JSON.parse(rawText);
-                    } catch (err) {
-                        const cleaned = sanitizeJsonString(rawText);
-                        parsed = JSON.parse(cleaned);
-                    }
-
-
-                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                        throw new Error('解析結果非有效的 JSON 物件格式。');
-                    }
-
-
-                    if (confirm('確定使用此雲端 JSON 配置「覆蓋」目前資料嗎？\n(若備份包含站點座標與分站字典，亦將一併精準還原)')) {
-                        const isValidDict = (obj) => !!(obj && typeof obj === 'object' && !Array.isArray(obj));
-
-
-                        if (parsed.templates && Array.isArray(parsed.templates)) {
-                            localTemplates = JSON.parse(JSON.stringify(parsed.templates.filter(isPlainObject)));
-                            localTemplates.forEach(t => {
-                                if (!t.id) t.id = generateId();
-                                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                                if (typeof t.content !== 'string') t.content = t.content != null ? String(t.content) : '';
-                                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                                else t.category = t.category.trim();
-                            });
-                        }
-                        if (parsed.cloudTemplates && Array.isArray(parsed.cloudTemplates)) {
-                            cloudTemplates = JSON.parse(JSON.stringify(parsed.cloudTemplates.filter(isPlainObject)));
-                            cloudTemplates.forEach(t => {
-                                if (typeof t.title !== 'string') t.title = t.title != null ? String(t.title) : '';
-                                if (typeof t.url !== 'string') t.url = t.url != null ? String(t.url) : '';
-                                if (!t.mode) t.mode = 'text';
-                                if (!t.category || typeof t.category !== 'string' || !t.category.trim()) t.category = '一般';
-                                else t.category = t.category.trim();
-                            });
-                        }
-                        if (parsed.customLinks && Array.isArray(parsed.customLinks)) {
-                            localCustomLinks = JSON.parse(JSON.stringify(parsed.customLinks.filter(isPlainObject).slice(0, 3)));
-                            localCustomLinks.forEach(l => {
-                                if (typeof l.name !== 'string') l.name = l.name != null ? String(l.name) : '';
-                                if (typeof l.url !== 'string') l.url = l.url != null ? String(l.url) : '';
-                            });
-                            while (localCustomLinks.length < 3) {
-                                localCustomLinks.push({ name: `自訂連結 ${localCustomLinks.length + 1}`, url: "" });
-                            }
-                        }
-                        if (typeof parsed.sheetUrl === 'string') {
-                            localSheetUrl = parsed.sheetUrl;
-                            sheetInput.value = localSheetUrl;
-                            updateSyncLink();
-                        }
-                        const hasImportedJsonSyncUrl = typeof parsed.jsonSyncUrl === 'string';
-                        if (hasImportedJsonSyncUrl) {
-                            localJsonSyncUrl = parsed.jsonSyncUrl;
-                        }
-                        if (typeof parsed.showCategoryCount === 'boolean') {
-                            localShowCategoryCount = parsed.showCategoryCount;
-                        }
-                        if (typeof parsed.showPrefix === 'boolean') {
-                            localShowPrefix = parsed.showPrefix;
-                        }
-                        if (typeof parsed.autoCollapseOnInsert === 'boolean') {
-                            localAutoCollapseOnInsert = parsed.autoCollapseOnInsert;
-                        }
-                        if (typeof parsed.globalCollapseSync === 'boolean') {
-                            localGlobalCollapseSync = parsed.globalCollapseSync;
-                        }
-                        if (typeof parsed.enableSelectLoop === 'boolean') {
-                            localEnableSelectLoop = parsed.enableSelectLoop;
-                        }
-                        if (['orb', 'dock', 'disabled'].includes(parsed.collapseMode)) {
-                            localCollapseMode = parsed.collapseMode;
-                        }
-                        if (['left', 'right'].includes(parsed.dockSide)) {
-                            localDockSide = parsed.dockSide;
-                        }
-                        if (parsed.categoryLayoutMode && ['wrap', 'scroll'].includes(parsed.categoryLayoutMode)) {
-                            localCategoryLayoutMode = parsed.categoryLayoutMode;
-                        }
-                        if (isValidDict(parsed.categoryColors)) {
-                            const normColors = {};
-                            Object.keys(parsed.categoryColors).forEach(k => {
-                                const norm = normalizeHexColor(parsed.categoryColors[k]);
-                                if (norm) normColors[k] = norm;
-                            });
-                            localCategoryColors = normColors;
-                        }
-                        if (parsed.defaultTrack === 'local' || parsed.defaultTrack === 'cloud') {
-                            localDefaultTrack = parsed.defaultTrack;
-                        }
-                        if (isValidDict(parsed.categoryDefaultTracks)) {
-                            const normTracks = {};
-                            Object.keys(parsed.categoryDefaultTracks).forEach(k => {
-                                const v = parsed.categoryDefaultTracks[k];
-                                if (v === 'local' || v === 'cloud') normTracks[k] = v;
-                            });
-                            localCategoryDefaultTracks = normTracks;
-                        }
-
-
-                        const hasImportedSiteFontSizes = isValidDict(parsed.siteFontSizes);
-                        const hasImportedSiteModalFontSizes = isValidDict(parsed.siteModalFontSizes);
-                        const hasImportedSiteInnerFontSizes = isValidDict(parsed.siteInnerFontSizes);
-                        const hasImportedSiteMiniBtnFontSizes = isValidDict(parsed.siteMiniBtnFontSizes);
-
-
-                        const siteDictKeys = [
-                            'sitePositions', 'siteOrders', 'siteFontSizes',
-                            'siteModalFontSizes', 'siteInnerFontSizes', 'siteMiniBtnFontSizes',
-                            'siteCardWidths', 'siteFloatingPositions', 'siteCollapsed'
-                        ];
-
-
-                        mutateAndPersistConfig((latest) => {
-                            const hadHostFontSize = !!(latest.siteFontSizes && typeof latest.siteFontSizes[currentHost] === 'number' && latest.siteFontSizes[currentHost] > 0);
-                            const hadHostModalFontSize = !!(latest.siteModalFontSizes && typeof latest.siteModalFontSizes[currentHost] === 'number' && latest.siteModalFontSizes[currentHost] > 0);
-                            const hadHostInnerFontSize = !!(latest.siteInnerFontSizes && typeof latest.siteInnerFontSizes[currentHost] === 'number' && latest.siteInnerFontSizes[currentHost] > 0);
-                            const hadHostMiniBtnFontSize = !!(latest.siteMiniBtnFontSizes && typeof latest.siteMiniBtnFontSizes[currentHost] === 'number' && latest.siteMiniBtnFontSizes[currentHost] > 0);
-
-
-                            if (hasImportedJsonSyncUrl) {
-                                latest.jsonSyncUrl = parsed.jsonSyncUrl;
-                            }
-                            if (['footer', 'sidebar', 'floating'].includes(parsed.position)) {
-                                latest.position = parsed.position;
-                            }
-                            if (typeof parsed.globalIsCollapsed === 'boolean') {
-                                latest.globalIsCollapsed = parsed.globalIsCollapsed;
-                            }
-
-
-                            // 還原 9 大分站字典 (涵蓋 Grok 等 10 大分站)
-                            siteDictKeys.forEach(dictKey => {
-                                if (isValidDict(parsed[dictKey])) {
-                                    latest[dictKey] = JSON.parse(JSON.stringify(parsed[dictKey]));
-                                    if (dictKey === 'sitePositions' && ('perplexity.ai' in latest.sitePositions)) {
-                                        delete latest.sitePositions['perplexity.ai'];
-                                    }
-                                }
-                            });
-
-
-                            // 字級防傳染還原策略
-                            if (typeof parsed.fontSize === 'number' && parsed.fontSize > 0) {
-                                latest.fontSize = parsed.fontSize;
-                                if (!hasImportedSiteFontSizes && !hadHostFontSize) {
-                                    delete latest.siteFontSizes[currentHost];
-                                }
-                            }
-                            if (typeof parsed.siteModalFontSize === 'number' && parsed.siteModalFontSize > 0) {
-                                latest.siteModalFontSize = parsed.siteModalFontSize;
-                                if (!hasImportedSiteModalFontSizes && !hadHostModalFontSize) {
-                                    delete latest.siteModalFontSizes[currentHost];
-                                }
-                            }
-                            if (typeof parsed.miniBtnFontSize === 'number' && parsed.miniBtnFontSize >= 9 && parsed.miniBtnFontSize <= 24) {
-                                latest.miniBtnFontSize = parsed.miniBtnFontSize;
-                                if (!hasImportedSiteMiniBtnFontSizes && !hadHostMiniBtnFontSize) {
-                                    delete latest.siteMiniBtnFontSizes[currentHost];
-                                }
-                            }
-                            if (typeof parsed.siteInnerFontSize === 'number' && parsed.siteInnerFontSize > 0) {
-                                if (!hasImportedSiteInnerFontSizes && !hadHostInnerFontSize) {
-                                    latest.siteInnerFontSizes[currentHost] = parsed.siteInnerFontSize;
-                                }
-                            }
-                        });
-
-
-                        // 同步管理面板閉包暫存變數與分頁記憶體軌道
-                        runtimeFallbackFloatingHost = null;
-                        localPosition = getEffectivePosition();
-                        localMiniBtnFontSize = getMiniBtnFontSize();
-                        if (!hasManualTrackSwitch) {
-                            sessionActiveTrack = localDefaultTrack;
-                        }
-
-
-                        const syncInputEl = document.getElementById('gas-json-sync-input');
-                        if (syncInputEl) syncInputEl.value = localJsonSyncUrl;
-
-
-                        saveAllData({ updateLocal: true, updateCloud: true, updateMeta: true });
-
-
-                        const activeModalFs = getSiteModalFontSize();
-                        modalContainer.style.setProperty('--gas-modal-fs', `${activeModalFs}px`);
-                        modalContainer.style.setProperty('--gas-modal-inner-fs', `${getSiteInnerFontSize()}px`);
-                        bigUiInput.value = activeModalFs;
-                        if (modalSizeInput) modalSizeInput.value = activeModalFs;
-
-
-                        renderListA();
-                        renderListB();
-                        renderListSite();
-                        renderPaneCapsule();
-                        renderPaneInterface();
-                        renderPaneExport();
-                        showToast('雲端 JSON 配置同步成功！', 'success');
-                        alert('🎉 雲端 JSON 內容與分站配置已成功同步還原！');
-                    }
-                } catch (err) {
-                    console.error(err);
-                    alert(`❌ 雲端 JSON 同步失敗：\n${err.message}`);
-                    showToast('JSON 解析或同步失敗！', 'error');
-                }
-            }
-
-
-            // 模組化備份精靈彈窗
-            function openBackupWizard() {
-                const wizardOverlay = document.createElement('div');
-                wizardOverlay.id = 'gas-backup-wizard-overlay';
-
-
-                const wizardModal = document.createElement('div');
-                wizardModal.id = 'gas-backup-wizard-modal';
-
-
-                const wizHeader = document.createElement('div');
-                wizHeader.className = 'gas-modal-header';
-                wizHeader.textContent = '📦 模組化配置匯出精靈 (整機遷移)';
-
-
-                const wizClose = document.createElement('button');
-                wizClose.className = 'gas-close-x';
-                wizClose.textContent = '×';
-                wizClose.onclick = () => safeRemove(wizardOverlay);
-                nativeAppend.call(wizHeader, wizClose);
-                nativeAppend.call(wizardModal, wizHeader);
-
-
-                const wizBody = document.createElement('div');
-                wizBody.className = 'gas-wizard-body';
-
-
-                const wizTip = document.createElement('p');
-                wizTip.className = 'gas-wizard-tip';
-                wizTip.textContent = '請勾選您希望匯出的模組。若要跨電腦遷移全量環境，建議勾選全部選項；若僅供備份短語，建議僅保留預設項。';
-                nativeAppend.call(wizBody, wizTip);
-
-
-                const row1 = document.createElement('label');
-                row1.className = 'gas-checkbox-row';
-                const chk1 = document.createElement('input');
-                chk1.type = 'checkbox';
-                chk1.checked = true;
-                chk1.disabled = true;
-                const txt1 = document.createElement('span');
-                txt1.textContent = '短語與雲端長篇資料 (Templates & Links) [核心短語與長篇資料 - 強制包含]';
-                nativeAppend.call(row1, chk1);
-                nativeAppend.call(row1, txt1);
-                nativeAppend.call(wizBody, row1);
-
-
-                const row2 = document.createElement('label');
-                row2.className = 'gas-checkbox-row';
-                const chk2 = document.createElement('input');
-                chk2.type = 'checkbox';
-                chk2.checked = false;
-                const txt2 = document.createElement('span');
-                txt2.textContent = '包含視窗定位模式、懸浮座標與拉伸寬度 (Floating Positions & Widths)';
-                nativeAppend.call(row2, chk2);
-                nativeAppend.call(row2, txt2);
-                nativeAppend.call(wizBody, row2);
-
-
-                const row3 = document.createElement('label');
-                row3.className = 'gas-checkbox-row';
-                const chk3 = document.createElement('input');
-                chk3.type = 'checkbox';
-                chk3.checked = false;
-                const txt3 = document.createElement('span');
-                txt3.textContent = '包含各站點專屬排序與全系列字型偏好 (Site Orders & Font Preferences)';
-                nativeAppend.call(row3, chk3);
-                nativeAppend.call(row3, txt3);
-                nativeAppend.call(wizBody, row3);
-
-
-                nativeAppend.call(wizardModal, wizBody);
-
-
-                function generateWizardPayload() {
-                    const payload = {
-                        templates: config.templates,
-                        cloudTemplates: config.cloudTemplates,
-                        customLinks: config.customLinks,
-                        sheetUrl: config.sheetUrl,
-                        jsonSyncUrl: config.jsonSyncUrl,
-                        showPrefix: config.showPrefix !== false,
-                        showCategoryCount: !!config.showCategoryCount,
-                        categoryLayoutMode: config.categoryLayoutMode,
-                        categoryColors: config.categoryColors,
-                        defaultTrack: config.defaultTrack || 'local',
-                        categoryDefaultTracks: config.categoryDefaultTracks || {},
-                        enableSelectLoop: config.enableSelectLoop !== false,
-                        autoCollapseOnInsert: !!config.autoCollapseOnInsert,
-                        globalCollapseSync: !!config.globalCollapseSync
-                    };
-                    if (chk2.checked) {
-                        payload.position = config.position;
-                        payload.collapseMode = config.collapseMode;
-                        payload.dockSide = config.dockSide;
-                        payload.globalIsCollapsed = !!config.globalIsCollapsed;
-                        payload.siteFloatingPositions = config.siteFloatingPositions;
-                        payload.siteCollapsed = config.siteCollapsed;
-                        payload.siteCardWidths = config.siteCardWidths;
-                        payload.sitePositions = config.sitePositions;
-                    }
-                    if (chk3.checked) {
-                        payload.fontSize = config.fontSize;
-                        payload.miniBtnFontSize = config.miniBtnFontSize;
-                        payload.siteOrders = config.siteOrders;
-                        payload.siteFontSizes = config.siteFontSizes;
-                        payload.siteModalFontSize = config.siteModalFontSize || 20;
-                        payload.siteModalFontSizes = config.siteModalFontSizes;
-                        payload.siteInnerFontSizes = config.siteInnerFontSizes;
-                        payload.siteMiniBtnFontSizes = config.siteMiniBtnFontSizes;
-                    }
-                    return JSON.stringify(payload, null, 2);
-                }
-
-
-                const wizFooter = document.createElement('div');
-                wizFooter.className = 'gas-wizard-footer';
-
-
-                const copyWizBtn = document.createElement('button');
-                copyWizBtn.className = 'gas-btn-copy-json';
-                copyWizBtn.textContent = '📋 複製自訂 JSON';
-                copyWizBtn.onclick = () => {
-                    copyToClipboard(generateWizardPayload());
-                    safeRemove(wizardOverlay);
                 };
 
 
-                const downloadWizBtn = document.createElement('button');
-                downloadWizBtn.className = 'gas-btn-download-json';
-                downloadWizBtn.textContent = '💾 下載自訂檔案 (.json)';
-                downloadWizBtn.onclick = () => {
-                    downloadJsonFile(generateWizardPayload(), 'gas_quick_insert_backup.json');
-                    safeRemove(wizardOverlay);
+                fallbackPatTextarea.oninput = () => {
+                    btnDef.fallbackPattern = fallbackPatTextarea.value.trim();
+                    Storage.set(globalConfig);
+                    refreshToggleGhostStyle();
                 };
 
 
-                nativeAppend.call(wizFooter, copyWizBtn);
-                nativeAppend.call(wizFooter, downloadWizBtn);
-                nativeAppend.call(wizardModal, wizFooter);
+                fallbackAccordionBox.appendChild(fallbackTitle);
+                fallbackAccordionBox.appendChild(fallbackPatTextarea);
 
 
-                nativeAppend.call(wizardOverlay, wizardModal);
-                nativeAppend.call(document.body, wizardOverlay);
+                optionsRow.appendChild(btnToggleFallback);
+                paneViewRule.appendChild(optionsRow);
+                paneViewRule.appendChild(fallbackAccordionBox);
             }
 
 
-            renderListSite();
-            renderListA();
-            renderListB();
-            renderPaneCapsule();
-        }
-
-
-        // --- 剪貼簿與檔案下載工具 (GM_setClipboard 特權優先 + 失敗檢驗) ---
-        function copyToClipboard(text) {
-            if (typeof GM_setClipboard !== 'undefined') {
-                try {
-                    GM_setClipboard(text, 'text');
-                    showToast('配置已成功複製到剪貼簿！');
-                    return;
-                } catch (e) {}
+            if (btnDef.mode === 'replace') {
+                const repInput = document.createElement('input');
+                repInput.type = 'text';
+                repInput.value = btnDef.replaceValue || '';
+                repInput.placeholder = '替換字串 (留空即完全挖除)';
+                repInput.style.cssText = 'width: 100%; background: #2d2f31; color: #a7f3d0; border: 1px solid #5f6368; border-radius: 4px; padding: 3px 6px; font-size: 11px; font-family: monospace; box-sizing: border-box;';
+                repInput.oninput = () => {
+                    btnDef.replaceValue = repInput.value;
+                    Storage.set(globalConfig);
+                };
+                paneViewRule.appendChild(repInput);
             }
+            card.appendChild(paneViewRule);
 
 
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text)
-                    .then(() => showToast('配置已成功複製到剪貼簿！'))
-                    .catch(err => {
-                        console.error(err);
-                        fallbackCopy(text);
-                    });
-            } else {
-                fallbackCopy(text);
-            }
-        }
+            const paneViewAffix = document.createElement('div');
+            paneViewAffix.style.cssText = 'display: none; flex-direction: column; gap: 6px;';
 
 
-        function fallbackCopy(text) {
-            const ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            nativeAppend.call(document.body, ta);
-            ta.select();
-            try {
-                const ok = document.execCommand('copy');
-                if (!ok) {
-                    throw new Error('document.execCommand("copy") returned false');
+            const prefixGroup = document.createElement('div');
+            prefixGroup.style.cssText = 'display: flex; flex-direction: column; gap: 4px;';
+
+
+            const prefixHeadRow = document.createElement('div');
+            prefixHeadRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center;';
+
+
+            const prefixLeftBox = document.createElement('div');
+            prefixLeftBox.style.cssText = 'display: flex; align-items: center; gap: 8px;';
+
+
+            const prefixLbl = document.createElement('span');
+            prefixLbl.style.cssText = 'font-size: 11px; color: #8ab4f8; font-weight: bold;';
+            prefixLbl.textContent = '前綴 (支援字串文字或 Google Docs 雲端 URL)：';
+
+
+            const prefixDocLink = document.createElement('a');
+            prefixDocLink.textContent = '🔗 雲端直達 ↗';
+            prefixDocLink.target = '_blank';
+            prefixDocLink.rel = 'noopener noreferrer';
+            prefixDocLink.title = '點擊在新分頁開啟此前綴雲端文件';
+            prefixDocLink.style.cssText = 'color: #8ab4f8; text-decoration: none; font-size: 11px; font-weight: bold; background: #2d2f31; border: 1px solid #5f6368; padding: 1px 6px; border-radius: 4px; display: none; align-items: center; transition: all 0.2s;';
+            prefixDocLink.onmouseover = () => { prefixDocLink.style.borderColor = '#8ab4f8'; prefixDocLink.style.color = '#fff'; prefixDocLink.style.background = '#3c4043'; };
+            prefixDocLink.onmouseout = () => { prefixDocLink.style.borderColor = '#5f6368'; prefixDocLink.style.color = '#8ab4f8'; prefixDocLink.style.background = '#2d2f31'; };
+
+
+            prefixLeftBox.appendChild(prefixLbl);
+            prefixLeftBox.appendChild(prefixDocLink);
+
+
+            const autoDividerLabel = document.createElement('label');
+            autoDividerLabel.style.cssText = 'font-size: 11px; color: #9aa0a6; cursor: pointer; user-select: none; display: flex; align-items: center; gap: 4px;';
+            const autoDividerChk = document.createElement('input');
+            autoDividerChk.type = 'checkbox';
+            autoDividerChk.checked = btnDef.autoDivider === true;
+            autoDividerChk.onchange = () => {
+                btnDef.autoDivider = autoDividerChk.checked;
+                Storage.set(globalConfig);
+            };
+            autoDividerLabel.appendChild(autoDividerChk);
+            autoDividerLabel.appendChild(document.createTextNode('補齊 --- 分割線'));
+
+
+            prefixHeadRow.appendChild(prefixLeftBox);
+            prefixHeadRow.appendChild(autoDividerLabel);
+
+
+            const prefixTextarea = document.createElement('textarea');
+            prefixTextarea.rows = 3;
+            prefixTextarea.value = btnDef.prefix || '';
+            prefixTextarea.placeholder = '自訂純文字前綴，或填入 Google Doc 網址實現動態拉取';
+            prefixTextarea.style.cssText = 'width: 100%; height: 80px; background: #2d2f31; color: #f9fafb; border: 1px solid #5f6368; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-family: monospace; box-sizing: border-box; resize: vertical;';
+
+
+            function updatePrefixDocLink() {
+                const safeUrl = getSafeDocLinkUrl(prefixTextarea.value);
+                if (safeUrl !== '#') {
+                    prefixDocLink.href = safeUrl;
+                    prefixDocLink.style.display = 'inline-flex';
+                } else {
+                    prefixDocLink.style.display = 'none';
                 }
-                showToast('配置已成功複製到剪貼簿！ (備用)');
-            } catch (err) {
-                console.error('[GAS Quick Insert] 備用剪貼簿複製失敗:', err);
-                showToast('複製失敗，請在瀏覽器主控台(F12)手動複製。', 'error');
-                console.log("== 快速插字工具 JSON 配置 ==\n", text);
-            } finally {
-                safeRemove(ta);
             }
+            updatePrefixDocLink();
+
+
+            prefixTextarea.oninput = () => {
+                btnDef.prefix = prefixTextarea.value;
+                Storage.set(globalConfig);
+                updateAffixTabHighlight();
+                updatePrefixDocLink();
+            };
+            prefixGroup.appendChild(prefixHeadRow);
+            prefixGroup.appendChild(prefixTextarea);
+
+
+            const suffixGroup = document.createElement('div');
+            suffixGroup.style.cssText = 'display: flex; flex-direction: column; gap: 2px;';
+
+
+            const suffixHeadRow = document.createElement('div');
+            suffixHeadRow.style.cssText = 'display: flex; align-items: center; gap: 8px;';
+
+
+            const suffixLbl = document.createElement('span');
+            suffixLbl.style.cssText = 'font-size: 11px; color: #8ab4f8; font-weight: bold;';
+            suffixLbl.textContent = '後綴 (支援字串文字或 Google Docs 雲端 URL)：';
+
+
+            const suffixDocLink = document.createElement('a');
+            suffixDocLink.textContent = '🔗 雲端直達 ↗';
+            suffixDocLink.target = '_blank';
+            suffixDocLink.rel = 'noopener noreferrer';
+            suffixDocLink.title = '點擊在新分頁開啟此後綴雲端文件';
+            suffixDocLink.style.cssText = 'color: #8ab4f8; text-decoration: none; font-size: 11px; font-weight: bold; background: #2d2f31; border: 1px solid #5f6368; padding: 1px 6px; border-radius: 4px; display: none; align-items: center; transition: all 0.2s;';
+            suffixDocLink.onmouseover = () => { suffixDocLink.style.borderColor = '#8ab4f8'; suffixDocLink.style.color = '#fff'; suffixDocLink.style.background = '#3c4043'; };
+            suffixDocLink.onmouseout = () => { suffixDocLink.style.borderColor = '#5f6368'; suffixDocLink.style.color = '#8ab4f8'; suffixDocLink.style.background = '#2d2f31'; };
+
+
+            suffixHeadRow.appendChild(suffixLbl);
+            suffixHeadRow.appendChild(suffixDocLink);
+
+
+            const suffixTextarea = document.createElement('textarea');
+            suffixTextarea.rows = 2;
+            suffixTextarea.value = btnDef.suffix || '';
+            suffixTextarea.placeholder = '自訂純文字後綴，或填入 Google Doc 網址實現動態拉取';
+            suffixTextarea.style.cssText = 'width: 100%; height: 45px; background: #2d2f31; color: #f9fafb; border: 1px solid #5f6368; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-family: monospace; box-sizing: border-box; resize: vertical;';
+
+
+            function updateSuffixDocLink() {
+                const safeUrl = getSafeDocLinkUrl(suffixTextarea.value);
+                if (safeUrl !== '#') {
+                    suffixDocLink.href = safeUrl;
+                    suffixDocLink.style.display = 'inline-flex';
+                } else {
+                    suffixDocLink.style.display = 'none';
+                }
+            }
+            updateSuffixDocLink();
+
+
+            suffixTextarea.oninput = () => {
+                btnDef.suffix = suffixTextarea.value;
+                Storage.set(globalConfig);
+                updateAffixTabHighlight();
+                updateSuffixDocLink();
+            };
+            suffixGroup.appendChild(suffixHeadRow);
+            suffixGroup.appendChild(suffixTextarea);
+
+
+            paneViewAffix.appendChild(prefixGroup);
+            paneViewAffix.appendChild(suffixGroup);
+            card.appendChild(paneViewAffix);
+
+
+            subtabBtnRule.onclick = () => {
+                subtabBtnRule.classList.add('active');
+                subtabBtnAffix.classList.remove('active');
+                paneViewRule.style.display = 'flex';
+                paneViewAffix.style.display = 'none';
+                updateAffixTabHighlight();
+            };
+
+
+            subtabBtnAffix.onclick = () => {
+                subtabBtnAffix.classList.add('active');
+                subtabBtnRule.classList.remove('active');
+                paneViewRule.style.display = 'none';
+                paneViewAffix.style.display = 'flex';
+                subtabBtnAffix.style.borderColor = '#8ab4f8';
+                subtabBtnAffix.style.color = '#8ab4f8';
+                subtabBtnAffix.style.background = 'rgba(138, 180, 248, 0.15)';
+            };
+
+
+            btnListContainer.appendChild(card);
+        });
+
+
+        container.appendChild(btnListContainer);
+    }
+
+
+    function renderPaneCloud(container) {
+        while (container.firstChild) container.removeChild(container.firstChild);
+
+
+        const cloudHeader = document.createElement('div');
+        cloudHeader.style.cssText = 'display: flex; justify-content: space-between; align-items: center; font-weight: 600; color: #9aa0a6; font-size: 12px;';
+        const cloudTitle = document.createElement('span');
+        cloudTitle.textContent = '🌐 雲端 JSON 配置同步 (Google Docs 純內容覆蓋)';
+        const cloudDocLink = document.createElement('a');
+        cloudDocLink.textContent = '🔗 開啟雲端文件↗';
+        cloudDocLink.href = getSafeDocLinkUrl(globalConfig.jsonSyncUrl);
+        cloudDocLink.target = '_blank';
+        cloudDocLink.rel = 'noopener noreferrer';
+        cloudDocLink.style.cssText = 'color: #8ab4f8; text-decoration: none; font-size: 12px;';
+
+
+        cloudHeader.appendChild(cloudTitle);
+        cloudHeader.appendChild(cloudDocLink);
+
+
+        const inputSyncUrl = document.createElement('input');
+        inputSyncUrl.type = 'text';
+        inputSyncUrl.placeholder = 'https://docs.google.com/document/d/.../edit';
+        inputSyncUrl.value = globalConfig.jsonSyncUrl || '';
+        Object.assign(inputSyncUrl.style, {
+            width: '100%', backgroundColor: '#2d2f31', color: '#f9fafb', border: '1px solid #5f6368', borderRadius: '4px', padding: '6px 8px', fontSize: '12px', boxSizing: 'border-box'
+        });
+
+
+        inputSyncUrl.oninput = () => {
+            globalConfig.jsonSyncUrl = inputSyncUrl.value.trim();
+            cloudDocLink.href = getSafeDocLinkUrl(globalConfig.jsonSyncUrl);
+            Storage.set(globalConfig);
+        };
+
+
+        const btnCloudSync = document.createElement('button');
+        btnCloudSync.textContent = '🔄 一鍵從雲端同步配置 (純內容覆蓋，隔離本機座標與熱鍵)';
+        btnCloudSync.className = 'ai-copy-btn-primary';
+        btnCloudSync.style.cssText = 'background: #047857; color: #ffffff; width: 100%; padding: 8px;';
+        btnCloudSync.onmouseover = () => btnCloudSync.style.background = '#059669';
+        btnCloudSync.onmouseout = () => btnCloudSync.style.background = '#047857';
+
+
+        btnCloudSync.onclick = () => {
+            syncFromJsonDoc(() => {
+                mountUI(true);
+                renderPaneCloud(container);
+            });
+        };
+
+
+        container.appendChild(cloudHeader);
+        container.appendChild(inputSyncUrl);
+        container.appendChild(btnCloudSync);
+
+
+        const divider = document.createElement('div');
+        divider.style.cssText = 'height: 1px; background: #3c4043; margin: 8px 0;';
+        container.appendChild(divider);
+
+
+        const wizTitle = document.createElement('div');
+        wizTitle.style.cssText = 'font-weight: 600; color: #9aa0a6; font-size: 12px;';
+        wizTitle.textContent = '📦 模組化配置匯出精靈 (可自選導出範疇)：';
+        container.appendChild(wizTitle);
+
+
+        const wizBox = document.createElement('div');
+        wizBox.style.cssText = 'background: #1e1f20; border: 1px solid #3c4043; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px;';
+
+
+        const exportScope = globalConfig.exportScope || { content: true, coords: false, layout: false };
+
+
+        const chkMod1 = document.createElement('input'); chkMod1.type = 'checkbox'; chkMod1.checked = exportScope.content !== false;
+        const lblMod1 = document.createElement('label'); lblMod1.style.cssText = 'font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;';
+        lblMod1.appendChild(chkMod1); lblMod1.appendChild(document.createTextNode('模組一：前後綴、站點排序與採集動作、雜訊規則、15組切片正則及熱鍵偏好 (內容設定)'));
+
+
+        const chkMod2 = document.createElement('input'); chkMod2.type = 'checkbox'; chkMod2.checked = exportScope.coords === true;
+        const lblMod2 = document.createElement('label'); lblMod2.style.cssText = 'font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;';
+        lblMod2.appendChild(chkMod2); lblMod2.appendChild(document.createTextNode('模組二：主卡片懸浮座標、小光球座標、Toast座標與收折狀態 (螢幕位置，遷移整機可選)'));
+
+
+        const chkMod3 = document.createElement('input'); chkMod3.type = 'checkbox'; chkMod3.checked = exportScope.layout === true;
+        const lblMod3 = document.createElement('label'); lblMod3.style.cssText = 'font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;';
+        lblMod3.appendChild(chkMod3); lblMod3.appendChild(document.createTextNode('模組三：AI Studio 排版佈局 (3+2/階梯/單排) 與紫鍵獨立設定'));
+
+
+        function saveExportScope() {
+            if (!globalConfig.exportScope) globalConfig.exportScope = {};
+            globalConfig.exportScope.content = chkMod1.checked;
+            globalConfig.exportScope.coords = chkMod2.checked;
+            globalConfig.exportScope.layout = chkMod3.checked;
+            Storage.set(globalConfig);
         }
 
 
-        function downloadJsonFile(text, filename = 'gas_quick_insert_clean.json') {
-            const blob = new Blob([text], { type: 'application/json;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            a.style.display = 'none';
-            nativeAppend.call(document.body, a);
-            a.click();
-            setTimeout(() => {
-                safeRemove(a);
-                URL.revokeObjectURL(url);
-                showToast('配置檔案下載成功！');
-            }, 100);
+        chkMod1.onchange = saveExportScope;
+        chkMod2.onchange = saveExportScope;
+        chkMod3.onchange = saveExportScope;
+
+
+        wizBox.appendChild(lblMod1);
+        wizBox.appendChild(lblMod2);
+        wizBox.appendChild(lblMod3);
+        container.appendChild(wizBox);
+
+
+        function generateExportPayload() {
+            const payload = JSON.parse(JSON.stringify(globalConfig));
+            if (!chkMod1.checked) {
+                delete payload.profiles;
+                delete payload.siteTabOrder;
+                delete payload.qaQueueSettings;
+                delete payload.noiseSettings;
+                if (payload.aiStudioSettings && payload.aiStudioSettings.modules) {
+                    delete payload.aiStudioSettings.modules;
+                }
+            }
+            if (!chkMod2.checked) {
+                delete payload.uiPosition;
+                delete payload.orbPosition;
+                delete payload.toastPosition;
+                delete payload.isCollapsed;
+            }
+            if (!chkMod3.checked) {
+                if (payload.aiStudioSettings) {
+                    delete payload.aiStudioSettings.sliceLayout;
+                    delete payload.aiStudioSettings.purplePosition;
+                    delete payload.aiStudioSettings.activeModuleId;
+                }
+            }
+            return payload;
         }
 
 
-        // 跨分頁即時水合監聽器 (無損通知管理面板更新列表 DOM)
-        if (typeof GM_addValueChangeListener === 'function') {
-            GM_addValueChangeListener('gas_quick_insert_config', (name, oldVal, newVal, remote) => {
-                if (!remote || !newVal || typeof newVal !== 'object') return;
+        const ioRow = document.createElement('div');
+        ioRow.style.cssText = 'display: flex; gap: 8px;';
+
+
+        const btnCopyJson = document.createElement('button');
+        btnCopyJson.textContent = '📋 複製自訂 JSON';
+        btnCopyJson.className = 'ai-copy-btn-secondary';
+        btnCopyJson.style.flex = '1';
+        btnCopyJson.onclick = () => {
+            const data = generateExportPayload();
+            copyToClipboard(JSON.stringify(data, null, 2));
+            showToast('✅ JSON 設定檔已複製至剪貼簿！');
+        };
+
+
+        const btnExport = document.createElement('button');
+        btnExport.textContent = '💾 下載自訂 JSON';
+        btnExport.className = 'ai-copy-btn-secondary';
+        btnExport.style.flex = '1';
+        btnExport.onclick = () => {
+            const data = generateExportPayload();
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data, null, 2));
+            const dlAnchor = document.createElement('a');
+            dlAnchor.setAttribute('href', dataStr);
+            dlAnchor.setAttribute('download', 'ai_copy_config.json');
+            document.body.appendChild(dlAnchor);
+            dlAnchor.click();
+            dlAnchor.remove();
+            showToast('✅ JSON 配置文件已下載！');
+        };
+
+
+        ioRow.appendChild(btnCopyJson);
+        ioRow.appendChild(btnExport);
+        container.appendChild(ioRow);
+
+
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = '.json';
+        fileInput.style.display = 'none';
+
+
+        fileInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (evt) => {
                 try {
-                    const hydrated = sanitizeConfig(JSON.parse(JSON.stringify(newVal)));
-                    ensureIdsAndOrdersOnConfig(hydrated);
-                    config = hydrated;
+                    const parsed = JSON.parse(evt.target.result);
+                    if (parsed && typeof parsed === 'object') {
+                        const preservedHotkeys = {
+                            captureHotkey: globalConfig.qaQueueSettings?.captureHotkey,
+                            summaryHotkey: globalConfig.qaQueueSettings?.summaryHotkey
+                        };
 
 
-                    const availableCats = extractCategories();
-                    if (!availableCats.includes(currentSelectedCategory)) {
-                        currentSelectedCategory = '全部';
-                    }
+                        const newConfig = sanitizeConfig(parsed);
+                        applyLocalOnlyOverrides(newConfig, globalConfig);
 
 
-                    injectUI(true);
+                        if (typeof preservedHotkeys.captureHotkey !== 'undefined' && newConfig.qaQueueSettings) {
+                            newConfig.qaQueueSettings.captureHotkey = preservedHotkeys.captureHotkey;
+                        }
+                        if (typeof preservedHotkeys.summaryHotkey !== 'undefined' && newConfig.qaQueueSettings) {
+                            newConfig.qaQueueSettings.summaryHotkey = preservedHotkeys.summaryHotkey;
+                        }
 
 
-                    // 若管理面板正開啟中，透過回呼同步刷新未編輯鎖定之清單 DOM，絕不重置輸入表單
-                    if (typeof onRemoteConfigHydrated === 'function') {
-                        onRemoteConfigHydrated();
+                        globalConfig = newConfig;
+                        Storage.set(globalConfig);
+                        mountUI(true);
+                        renderPaneCloud(container);
+                        showToast('✅ JSON 設定檔匯入成功 (本機座標、排版與熱鍵已完好保全)！');
+                    } else {
+                        showToast('❌ JSON 格式不符合規範！', true);
                     }
                 } catch (err) {
-                    console.warn('[GAS Quick Insert] 跨分頁遠端水合異常:', err);
+                    showToast('❌ JSON 解析失敗！', true);
+                }
+            };
+            reader.readAsText(file, 'UTF-8');
+        };
+
+
+        const btnImport = document.createElement('button');
+        btnImport.textContent = '📤 匯入 JSON 檔案並自癒覆蓋';
+        btnImport.className = 'ai-copy-btn-secondary';
+        btnImport.style.width = '100%';
+        btnImport.onclick = () => fileInput.click();
+
+
+        container.appendChild(btnImport);
+        container.appendChild(fileInput);
+    }
+
+
+    // ==========================================
+    // 12. 懸浮按鈕列、小光球與滾輪雙向調度
+    // ==========================================
+    function resolvePurplePosition(adapter) {
+        if (adapter && adapter.id === 'aistudio') {
+            const aiSetting = globalConfig.aiStudioSettings?.purplePosition;
+            if (aiSetting === 'right' || aiSetting === 'bottom') return aiSetting;
+        }
+        return globalConfig.uiSettings?.purplePosition || 'bottom';
+    }
+
+
+    function createOrbElement(adapter) {
+        const orb = document.createElement('div');
+        orb.id = FLOATING_ORB_ID;
+
+
+        const curModId = globalConfig.aiStudioSettings?.activeModuleId || 'module_1';
+        const modDef = globalConfig.aiStudioSettings?.modules?.[curModId] || DEFAULT_CONFIG.aiStudioSettings.modules.module_1;
+
+
+        orb.style.backgroundColor = modDef.badgeColor || '#1E88E5';
+        orb.style.boxShadow = `0 0 12px ${modDef.badgeColor || '#1E88E5'}, 0 4px 10px rgba(0,0,0,0.5)`;
+        orb.textContent = modDef.badgeText || '發包';
+        orb.title = `【${modDef.badgeText}】${modDef.name} (單擊展開，按住可拖曳)`;
+
+
+        setupDraggableUI(orb, orb, true, () => {
+            globalConfig.isCollapsed = false;
+            Storage.set(globalConfig);
+            mountUI(true);
+        });
+
+
+        return orb;
+    }
+
+
+    function attachWheelSwitch(targetEl) {
+        if (!targetEl) return;
+        targetEl.addEventListener('wheel', (e) => {
+            if ((e.buttons & 1) || isPointerDragging) {
+                e.preventDefault();
+                return;
+            }
+
+
+            const now = Date.now();
+            if (now - lastWheelTimestamp < 150) {
+                e.preventDefault();
+                return;
+            }
+            lastWheelTimestamp = now;
+
+
+            e.preventDefault();
+            e.stopPropagation();
+
+
+            if (e.deltaY > 0) {
+                switchModule('next');
+            } else if (e.deltaY < 0) {
+                switchModule('prev');
+            }
+        }, { passive: false });
+    }
+
+
+    function createUIElement(adapter) {
+        const container = document.createElement('div');
+        container.id = UI_CONTAINER_ID;
+
+
+        const isAiStudio = adapter.id === 'aistudio';
+        const isMistral = adapter.id === 'mistral';
+        const isZai = adapter.id === 'zai';
+        const isMiniMax = adapter.id === 'minimax';
+        const isClaude = adapter.id === 'claude';
+        const isQwen = adapter.id === 'qwen';
+        const isDola = adapter.id === 'dola';
+        const isGrok = adapter.id === 'grok';
+        const isMuse = adapter.id === 'muse';
+        const settings = globalConfig.aiStudioSettings || DEFAULT_CONFIG.aiStudioSettings;
+        const curModId = settings.activeModuleId || 'module_1';
+        const curMod = settings.modules?.[curModId] || DEFAULT_CONFIG.aiStudioSettings.modules.module_1;
+        const layoutMode = (isAiStudio && settings.sliceLayout) ? settings.sliceLayout : 'staircase';
+
+
+        const showFull = globalConfig.uiSettings.showFullThread && !isAiStudio && !isMistral;
+        const showPurple = globalConfig.uiSettings.showCleanSingle;
+        const effectivePurplePos = resolvePurplePosition(adapter);
+        const isStacked = effectivePurplePos === 'bottom';
+
+
+        const sliceButtonNodes = [];
+        if (isAiStudio && curMod.buttons && Array.isArray(curMod.buttons)) {
+            curMod.buttons.forEach((btnDef, idx) => {
+                if (btnDef.enabled && btnDef.name) {
+                    const sliceBtn = document.createElement('button');
+                    sliceBtn.textContent = btnDef.name;
+                    sliceBtn.className = `ai-copy-btn-slice ai-copy-slice-${idx % 5}`;
+                    const fbTip = btnDef.fallbackPattern ? ` | 備援: ${btnDef.fallbackPattern}` : '';
+                    const affixTip = (btnDef.prefix || btnDef.suffix) ? ` | 前後綴: 已裝備` : '';
+                    const divTip = btnDef.autoDivider ? ` | 分割線: 自動` : '';
+                    sliceBtn.title = `[模式: ${btnDef.mode === 'replace' ? '挖除' : '截取'}] 正則：${btnDef.pattern || '無'}${fbTip}${affixTip}${divTip}`;
+                    sliceBtn.onclick = () => handleSliceCopyAction(btnDef);
+                    sliceButtonNodes.push(sliceBtn);
                 }
             });
         }
 
 
-        // SPA 頁面防護 (1500ms 定時輪詢掛載哨兵)
-        setInterval(injectUI, 1500);
+        const dragHandle = document.createElement('span');
+        dragHandle.className = 'ai-copy-drag-handle';
+        dragHandle.textContent = '⠿';
+        dragHandle.title = '按住拖曳移動工具列';
 
 
-    } catch (initErr) {
-        console.error("腳本初始化崩潰:", initErr);
-        alert("快速字串插入工具載入失敗：\n" + initErr.stack);
+        const btnGear = document.createElement('button');
+        btnGear.textContent = '⚙️';
+        btnGear.className = 'ai-copy-icon-btn ai-copy-gear-btn';
+        btnGear.title = '開啟參數設定管理器 (右鍵可清空 QA 採集佇列)';
+        btnGear.onclick = () => openManager();
+        btnGear.oncontextmenu = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const queue = getQaQueue();
+            const count = Object.keys(queue.items || {}).length;
+            if (count === 0) {
+                showToast('ℹ️ QA 採集佇列目前為空。');
+            } else {
+                clearQaQueue();
+                showToast(`🗑️ QA 採集佇列已手動清空 (釋放 ${count} 筆暫存)！`);
+            }
+        };
+
+
+        const btnCollapse = document.createElement('button');
+        btnCollapse.textContent = '🗕';
+        btnCollapse.className = 'ai-copy-icon-btn';
+        btnCollapse.style.cssText = 'height: 18px; padding: 0 6px; font-size: 11px; line-height: 1;';
+        btnCollapse.title = '收折為動態小光球';
+        btnCollapse.onclick = () => {
+            globalConfig.isCollapsed = true;
+            Storage.set(globalConfig);
+            mountUI(true);
+        };
+
+
+        const btnToastPos = document.createElement('button');
+        btnToastPos.textContent = '🍞';
+        btnToastPos.className = 'ai-copy-icon-btn ai-copy-toast-btn';
+        btnToastPos.style.cssText = 'height: 18px; padding: 0 5px; font-size: 11px; line-height: 1;';
+        if (isToastPositioningMode) btnToastPos.classList.add('ai-copy-toast-btn-active');
+        btnToastPos.title = 'Toast 提示位置設定 (點擊進入/退出拖曳定位模式)';
+        btnToastPos.onclick = () => toggleToastPositioningMode();
+
+
+        const collapseAndToastCol = document.createElement('div');
+        collapseAndToastCol.style.cssText = 'display: flex; flex-direction: column; gap: 2px; align-items: center; justify-content: center;';
+        collapseAndToastCol.appendChild(btnCollapse);
+        collapseAndToastCol.appendChild(btnToastPos);
+
+
+        const btnCapsule = document.createElement('button');
+        btnCapsule.className = 'ai-copy-capsule-btn';
+        btnCapsule.textContent = curMod.badgeText;
+        btnCapsule.style.backgroundColor = curMod.badgeColor;
+        btnCapsule.title = `當前武裝：【${curMod.badgeText}】${curMod.name}\n(左鍵順向輪播，右鍵反向回退，滾輪切換)`;
+
+
+        btnCapsule.onclick = () => switchModule('next');
+        btnCapsule.oncontextmenu = (e) => {
+            e.preventDefault();
+            switchModule('prev');
+        };
+
+
+        const controlGroup = document.createElement('div');
+        controlGroup.style.cssText = 'display: flex; align-items: center; gap: 4px;';
+        controlGroup.appendChild(dragHandle);
+        controlGroup.appendChild(btnGear);
+        controlGroup.appendChild(collapseAndToastCol);
+        if (isAiStudio) controlGroup.appendChild(btnCapsule);
+
+
+        if (isAiStudio) {
+            const scope = settings.wheelSwitchScope || 'capsule_only';
+            if (scope === 'capsule_only') {
+                attachWheelSwitch(btnCapsule);
+            } else if (scope === 'control_group') {
+                attachWheelSwitch(controlGroup);
+            } else if (scope === 'entire_toolbar') {
+                attachWheelSwitch(container);
+            }
+        }
+
+
+        // 藍鍵 / 雙軌按鈕分裂機制 (納入 Claude、Qwen、Z.AI、MiniMax、Dola、Grok、Muse 7 站)
+        let btnSingleBlue = null;
+        let btnPreviewGreen = null;
+
+
+        if (isZai || isMiniMax || isClaude || isQwen || isDola || isGrok || isMuse) {
+            btnSingleBlue = document.createElement('button');
+            btnSingleBlue.textContent = (isZai || isClaude || isQwen || isDola || isGrok || isMuse) ? '📋 複製最後對話' : '📋 複製最後回覆';
+            btnSingleBlue.className = 'ai-copy-btn';
+            btnSingleBlue.title = `${(isZai || isClaude || isQwen || isDola || isGrok || isMuse) ? '複製左側最後回覆對話' : '複製最後回覆'} (Alt + C，按住可拖曳)`;
+            btnSingleBlue.onclick = () => handleCopyAction('SINGLE');
+
+
+            btnPreviewGreen = document.createElement('button');
+            btnPreviewGreen.textContent = '📄 複製右側預覽';
+            btnPreviewGreen.className = 'ai-copy-btn-docx';
+            btnPreviewGreen.title = isClaude
+                ? '提取右側 Artifacts 成果物為 Markdown (按住可拖曳)'
+                : (isQwen
+                    ? '提取右側預覽檔案為 Markdown (按住可拖曳)'
+                    : (isZai
+                        ? '提取右側預覽內容為 Markdown (按住可拖曳)'
+                        : (isDola
+                            ? '提取右側報告預覽為 Markdown (按住可拖曳)'
+                            : ((isGrok || isMuse)
+                                ? '提取右側檔案預覽為 Markdown (按住可拖曳)'
+                                : '提取右側成果物為 Markdown (按住可拖曳)'))));
+            btnPreviewGreen.onclick = () => {
+                if (isClaude) handleClaudePreviewAction();
+                else if (isZai) handleZaiPreviewAction();
+                else if (isQwen) handleQwenPreviewAction();
+                else if (isDola) handleDolaPreviewAction();
+                else if (isGrok) handleGrokPreviewAction();
+                else if (isMuse) handleMusePreviewAction();
+                else handleMiniMaxDeliverableCopyAction();
+            };
+        } else {
+            btnSingleBlue = document.createElement('button');
+            btnSingleBlue.textContent = '📋 複製最後回覆';
+            btnSingleBlue.className = 'ai-copy-btn';
+            btnSingleBlue.title = '快捷鍵：Alt + C (按住可拖曳)';
+            btnSingleBlue.onclick = () => handleCopyAction('SINGLE');
+        }
+
+
+        let btnSinglePurple = null;
+        if (showPurple) {
+            btnSinglePurple = document.createElement('button');
+            btnSinglePurple.textContent = '🧹 乾淨最後回覆';
+            btnSinglePurple.className = 'ai-copy-btn-purple';
+            btnSinglePurple.title = '100% 原始純淨 Markdown (無前後綴，按住可拖曳)';
+            btnSinglePurple.onclick = () => handleCopyAction('SINGLE_CLEAN');
+        }
+
+
+        if (isAiStudio && layoutMode === 'staircase') {
+            const btnBar = document.createElement('div');
+            btnBar.className = 'ai-copy-btn-bar-staircase';
+
+
+            const leftCol = document.createElement('div');
+            leftCol.className = 'ai-copy-left-col';
+
+
+            const gearRow = document.createElement('div');
+            gearRow.style.cssText = 'display: flex; gap: 6px; align-items: center;';
+            gearRow.appendChild(controlGroup);
+            gearRow.appendChild(btnSingleBlue);
+
+
+            leftCol.appendChild(gearRow);
+            if (btnSinglePurple) leftCol.appendChild(btnSinglePurple);
+
+
+            const rightCol = document.createElement('div');
+            rightCol.className = 'ai-copy-right-col';
+            sliceButtonNodes.forEach(b => rightCol.appendChild(b));
+
+
+            btnBar.appendChild(leftCol);
+            if (sliceButtonNodes.length > 0) btnBar.appendChild(rightCol);
+
+
+            container.appendChild(btnBar);
+            setupDraggableUI(container, container, false);
+            return container;
+        }
+
+
+        const btnBar = document.createElement('div');
+        btnBar.className = 'ai-copy-btn-bar';
+
+
+        const mainRow = document.createElement('div');
+        mainRow.className = 'ai-copy-main-row';
+
+
+        mainRow.appendChild(controlGroup);
+        mainRow.appendChild(btnSingleBlue);
+        if (btnPreviewGreen) mainRow.appendChild(btnPreviewGreen);
+
+
+        if (showFull) {
+            const btnFullBlue = document.createElement('button');
+            btnFullBlue.textContent = '📚 複製全對話串';
+            btnFullBlue.className = 'ai-copy-btn';
+            btnFullBlue.title = '快捷鍵：Alt + Shift + C (按住可拖曳)';
+            btnFullBlue.onclick = () => handleCopyAction('FULL_THREAD');
+            mainRow.appendChild(btnFullBlue);
+        }
+
+
+        if (btnSinglePurple && !isStacked) {
+            mainRow.appendChild(btnSinglePurple);
+        }
+
+
+        btnBar.appendChild(mainRow);
+
+
+        if (isAiStudio && layoutMode === 'single_row') {
+            const subRow = document.createElement('div');
+            subRow.className = 'ai-copy-sub-row-single';
+
+
+            if (btnSinglePurple && isStacked) subRow.appendChild(btnSinglePurple);
+            sliceButtonNodes.forEach(b => subRow.appendChild(b));
+
+
+            if (subRow.children.length > 0) btnBar.appendChild(subRow);
+        } else if (isAiStudio && layoutMode === 'grid_3_2') {
+            const subRowGrid = document.createElement('div');
+            subRowGrid.className = 'ai-copy-sub-row-grid';
+
+
+            const gridRow1 = document.createElement('div');
+            gridRow1.className = 'ai-copy-grid-row';
+            const gridRow2 = document.createElement('div');
+            gridRow2.className = 'ai-copy-grid-row';
+
+
+            let r1Limit = 3;
+            if (btnSinglePurple && isStacked) {
+                gridRow1.appendChild(btnSinglePurple);
+                r1Limit = 2;
+            }
+
+
+            sliceButtonNodes.forEach((b, idx) => {
+                if (idx < r1Limit) gridRow1.appendChild(b);
+                else gridRow2.appendChild(b);
+            });
+
+
+            if (gridRow1.children.length > 0) subRowGrid.appendChild(gridRow1);
+            if (gridRow2.children.length > 0) subRowGrid.appendChild(gridRow2);
+
+
+            if (subRowGrid.children.length > 0) btnBar.appendChild(subRowGrid);
+        } else {
+            const subRow = document.createElement('div');
+            subRow.className = 'ai-copy-sub-row';
+
+
+            if (btnSinglePurple && isStacked) subRow.appendChild(btnSinglePurple);
+            sliceButtonNodes.forEach(b => subRow.appendChild(b));
+
+
+            if (subRow.children.length > 0) btnBar.appendChild(subRow);
+        }
+
+
+        container.appendChild(btnBar);
+        setupDraggableUI(container, container, false);
+        return container;
+    }
+
+
+    function mountUI(forceRemount = false) {
+        try {
+            const adapter = getCurrentAdapter();
+            if (!adapter) return;
+
+
+            let container = document.getElementById(UI_CONTAINER_ID);
+            let orb = document.getElementById(FLOATING_ORB_ID);
+            let createdOrRemounted = Boolean(forceRemount);
+
+
+            if (forceRemount) {
+                if (container) { container.remove(); container = null; }
+                if (orb) { orb.remove(); orb = null; }
+            }
+
+
+            if (globalConfig.isCollapsed) {
+                if (container) { container.remove(); container = null; }
+                if (!orb || !orb.isConnected || orb.parentNode !== document.body) {
+                    if (orb) { try { orb.remove(); } catch (e) {} }
+                    orb = createOrbElement(adapter);
+                    applySavedPosition(orb, adapter, true);
+                    document.body.appendChild(orb);
+                    createdOrRemounted = true;
+                }
+            } else {
+                if (orb) { orb.remove(); orb = null; }
+                if (!container || !container.isConnected || container.parentNode !== document.body) {
+                    if (container) { try { container.remove(); } catch (e) {} }
+                    container = createUIElement(adapter);
+                    applySavedPosition(container, adapter, false);
+                    document.body.appendChild(container);
+                    createdOrRemounted = true;
+                }
+            }
+            updateGearIndicator(createdOrRemounted);
+        } catch (err) {
+            console.error('❌ [AI Copy] mountUI 掛載異常:', err);
+        }
+    }
+
+
+    // ==========================================
+    // 13. 熱鍵調度矩陣：多熱鍵別名陣列解析、輸入框全域穿透與 Caret 阻斷
+    // ==========================================
+    function isSingleHotkeyMatch(event, rawStr) {
+        if (!rawStr) return false;
+        let str = rawStr.trim().toUpperCase();
+        if (!str) return false;
+
+
+        let needCtrl = false;
+        let needAlt = false;
+        let needShift = false;
+
+
+        let parsed = true;
+        while (parsed && str.length > 1) {
+            if (str.startsWith('^')) {
+                needCtrl = true;
+                str = str.substring(1).trim();
+            } else if (str.startsWith('!')) {
+                needAlt = true;
+                str = str.substring(1).trim();
+            } else if (str.startsWith('+')) {
+                needShift = true;
+                str = str.substring(1).trim();
+            } else {
+                parsed = false;
+            }
+        }
+
+
+        const parts = str.split('+').map(p => p.trim());
+        const targetKey = parts[parts.length - 1];
+
+
+        if (parts.includes('CTRL')) needCtrl = true;
+        if (parts.includes('ALT')) needAlt = true;
+        if (parts.includes('SHIFT')) needShift = true;
+
+
+        if (event.ctrlKey !== needCtrl) return false;
+        if (event.altKey !== needAlt) return false;
+        if (event.shiftKey !== needShift) return false;
+
+
+        const currentKey = event.key.toUpperCase();
+        return currentKey === targetKey || event.code.toUpperCase() === targetKey;
+    }
+
+
+    function isHotkeyMatch(event, hotkeyStr) {
+        if (typeof hotkeyStr !== 'string' || !hotkeyStr.trim()) return false;
+        const candidates = hotkeyStr.split(',').map(s => s.trim()).filter(Boolean);
+        if (candidates.length === 0) return false;
+
+
+        for (const cand of candidates) {
+            if (isSingleHotkeyMatch(event, cand)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+
+    function setupHotkeys() {
+        window.addEventListener('keydown', (e) => {
+            const summaryKeyStr = globalConfig.qaQueueSettings?.summaryHotkey || '';
+            const captureKeyStr = globalConfig.qaQueueSettings?.captureHotkey || '';
+
+
+            if (isHotkeyMatch(e, summaryKeyStr)) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+
+
+            if (isHotkeyMatch(e, summaryKeyStr)) {
+                handleSummaryAction();
+                return;
+            }
+
+
+            if (isHotkeyMatch(e, captureKeyStr)) {
+                e.preventDefault();
+                e.stopPropagation();
+                handleCaptureAction();
+                return;
+            }
+
+
+            if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+
+
+            if (e.altKey && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+                e.preventDefault();
+                handleCopyAction('SINGLE');
+            } else if (e.altKey && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
+                e.preventDefault();
+                handleCopyAction('FULL_THREAD');
+            }
+        }, true);
+    }
+
+
+    function setupMenuCommands() {
+        if (typeof GM_registerMenuCommand !== 'undefined') {
+            GM_registerMenuCommand('⚙️ 📍 僅重置浮動按鈕與小光球位置', resetUiPosition);
+            GM_registerMenuCommand('⚙️ 🛠️ 開啟參數設定管理器', openManager);
+            GM_registerMenuCommand('🗑️ 物理清空 QA 採集暫存池', () => {
+                clearQaQueue();
+                showToast('🗑️ QA 採集暫存佇列已清空！');
+            });
+        }
+    }
+
+
+    let mountDebounceTimer = null;
+
+
+    function init() {
+        injectStyles();
+        mountUI(true);
+        isAppInitialized = true;
+        setupHotkeys();
+        setupMenuCommands();
+
+
+        // OBS-01: 雙降級警告獨立檢驗與合併顯示，消除互斥漏報
+        if (pendingStorageCorruptToast && pendingQueueCorruptToast) {
+            pendingStorageCorruptToast = false;
+            pendingQueueCorruptToast = false;
+            showToast('⚠️ 本機設定檔與 QA 暫存檔皆異常，已安全降級為預設值！', true, 4000);
+        } else {
+            if (pendingStorageCorruptToast) {
+                pendingStorageCorruptToast = false;
+                showToast('⚠️ 本機設定檔異常，已安全降級為預設值！', true, 4000);
+            }
+            if (pendingQueueCorruptToast) {
+                pendingQueueCorruptToast = false;
+                showToast('⚠️ QA 暫存檔異常，已安全降級為預設值！', true, 4000);
+            }
+        }
+
+
+        setInterval(mountUI, 1000);
+
+
+        const observer = new MutationObserver(() => {
+            if (mountDebounceTimer) clearTimeout(mountDebounceTimer);
+            mountDebounceTimer = setTimeout(() => {
+                mountUI();
+            }, 200);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+
+
+        window.addEventListener('focus', () => updateGearIndicator(true));
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) updateGearIndicator(true);
+        });
+
+
+        window.addEventListener('resize', () => {
+            const container = document.getElementById(UI_CONTAINER_ID);
+            if (container) clampContainerToViewport(container);
+            const orb = document.getElementById(FLOATING_ORB_ID);
+            if (orb) clampContainerToViewport(orb);
+            const toast = document.getElementById('ai-copy-toast');
+            if (toast && isToastPositioningMode) clampContainerToViewport(toast);
+        });
+    }
+
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
     }
 })();
