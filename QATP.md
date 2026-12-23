@@ -85,222 +85,220 @@
    
 ---
 
-## 貳、QA 測試驗證任務書 (QATP)
+## 貳、QA 測試驗證任務書
 
-> 🔒 **表頭規格預設值顯式定錨**：  
-> **1. 目標版本號**：`4.3.10` ｜ **2. 目標語系**：`繁體中文 (正體中文) ＋ Markdown／多語系程式碼` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-WebScript`
+> **表頭規格預設值顯式定錨**：  
+> **1. 目標版本號**：`1.5.7` ｜ **2. 目標語系**：`Python 3.10+ (Tkinter GUI)` ｜ **3. By-Design 豁免清單**：`見下方第 1 小節清單` ｜ **4. Profile**：`Profile-BackendScript`
 
-> 🔒 **QATP 預判標籤總則與安全港閉環**：  
-> ① 本任務書預判 `[FAIL]`（阻斷簽核）之允許集合嚴格限縮於三類：P0 工安級、P1 架構安全級、法定契約項（功能虛報、數據造假、版本號未宣告或未遞增）。  
-> ② **非失真安全港**：輔助性讓步延遲（如選單展開、抽屜輪詢間隙之 `setTimeout`）未列入主矩陣者（惟代碼本體欠缺必要讓步致死循環或 CPU 飆高者不入港）、對跨軌無涉項標記 `[N/A]` 且附合理豁免自述者（惟涉及 Zero-Meltdown、救援入口存活、資料完整性最後依據者不得入港，應列 `🟡 未決待處置`）、非實質命名差異或排版微瑕，一律嚴禁預判 `[FAIL]`，僅列為 P3 觀察項。
-
-### 0. 🧬 【強制優先】Phase 0：獨立白箱代碼靜態風險排查
-
-QA 必須於展開測試案例表格前，對 `v4.3.10` 實體代碼完成下列五大底層排查，並將發現記錄於【3.3.1】：
-* **0.1 【路徑、連結與輸入邊界排查】**：檢查 `getSafeDocLinkUrl` 與 `resolveAffixContent` 對非白名單網址與危險偽協議之過濾是否徹底；檢查 `Muse` 檔名比對與選擇器拼裝是否存在不可信字元注入風險。
-* **0.2 【字串與正則邊界吞噬排查】**：複掃 `DEFAULT_CONFIG.noiseSettings.customNoiseRegexes`、`sanitizeConfig` 與 `applyNoiseRegexes` 確認零 `s`（dotAll）旗標與零空交替分支；複掃 `m1_btn_5` 與 `m2_btn_2` 獨立圍欄正則是否會因語言標籤前綴（如 `toml` vs `rust`）或代碼內部行內反引號而誤切或跨塊吞噬；檢查 `m2_btn_1` 之 `\x28`/`\x29`/`\x5B`/`\x5D` 轉義於 JS `RegExp` 建構時是否與預期字元 100% 等價。
-* **0.3 【系統資源競爭、死鎖與 Hook 洩漏排查】**：檢查 `extractMuseDrawerViaBridge` 對 `navigator.clipboard.writeText` 之暫時覆寫是否於超時（`3000ms`）、`abort` 事件、寫入拋錯與成功捕獲各路徑皆保證觸發 `restoreOriginal()` 還原原生函式；檢查 `isMusePreviewRunning`、`isDolaPreviewRunning`、`isGrokPreviewRunning` 是否均於 `finally` 釋放；檢查全部 `CustomEvent` 監聽器與動態建立之 `script` 標籤是否均於回應或超時後立即移除。
-* **0.4 🚨 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：複查 IIFE 載入前 50ms 頂層範圍變數初始化順序（`isAppInitialized`、`globalConfig` 與 `Storage.get()`），確認在任意損毀儲存值或無 `GM_*` 環境下均不拋出未捕獲異常；確認 JS 正則字面量內 `\n` 與 `\\n` 轉義合法無誤。
-* **0.5 🛡️ 【災難救援與脫困指令執行環境能力邊界排查 (Runtime Context Feasibility)】**：檢查 `Storage.get`/`set`、`getQaQueue`/`setQaQueue`、`setupMenuCommands` 與油猴選單降級路徑，驗證於預設網頁 Context（無 `GM_*` 或降級 `localStorage`）與擴充套件沙盒 Context 下皆具備完整可達性與 Console 黃字提示。
+> **QATP 預判標籤總則與安全港聲明**：  
+> ① 預判 `[FAIL]` 嚴格限縮於 P0 工安級、P1 架構安全級與法定契約項（功能虛報、數據造假、版本號未宣告／未遞增）。  
+> ② 輔助性讓步延遲（如雙階 5 秒緩衝與心跳倒數切片）未入主矩陣者、非核心指標豁免說明及非實質命名差異，不得預判為 `[FAIL]`，一律列為 P3 衛生觀察項。  
+> ③ 動態實機依賴項目獨立收錄於 3.2.1 專區，不以靜態猜測代替實機事實。
 
 ---
 
-### 1. 🛡️ 【強制】架構妥協與驗收豁免須知 (By-Design Exceptions)
+### 0. Phase 0：獨立白箱代碼靜態風險排查 (Static Code Audit)
 
-1. **Muse 無檔案卡片／無預覽抽屜時綠鍵平滑降級複製最後對話**
-   * **豁免依據**：比對 Claude／Qwen／Z.AI／Grok 雙軌站點設計，若末輪對話無 `span[data-testid^="hatch-chat-file-card-"]` 且右側 `div[data-testid="hatch-file-editor"]` 未展開，綠鍵提示並降級執行 `SINGLE_CLEAN`，`F4` 亦降級採集左側對話全文，避免無檔案時紅警中斷工作流。
-   * **對稱面宣告**：當右側抽屜存在或存在有效檔案卡片時，必須優先執行抽屜無損提取，絕不允許忽略抽屜而靜默退回左側對話；單輪情境亦禁止靜默丟失原始反引號或重複拼接雙倍段落。
-   * **不可豁免鐵律自查**：無衝突（未豁免載入崩潰、救援入口或目標資料完整性）。
-2. **Muse 多卡預先開啟切換邏輯列為實機現場核對項 (`MV-06`)**
-   * **豁免依據**：`ensureMusePreviewOpen` 中比對 `[data-testid="hatch-file-editor-file-name"]` 與點擊 `[data-testid="hatch-file-editor-close"]` 之選擇器為推論保護條件（`[UNVERIFIED_NEED_PROBE]`），靜態審查僅能確認其具備超時早退（`5000ms`）與 fallback 不崩潰，實際 DOM 標題同步須由實機測試確認。
-   * **對稱面宣告**：未開抽屜開卡、已開同檔抽屜直接提取及單輪提取均已獲實機證據錨定，不納入豁免，仍須於靜態與既有證據嚴格驗證。
-   * **不可豁免鐵律自查**：無衝突。
-3. **非目標語系與跨軌無涉指標預期性排除**
-   * **豁免依據**：本腳本採 `Profile-WebScript`（瀏覽器 Userscript），故無後端進程、SQLite、PyInstaller 或 Win32 AHK 相關路徑；AI Studio 與 Mistral 停用 `FULL_THREAD` 屬原生單輪介面限制之既定設計；Userscript 沙盒儲存區與網頁 `localStorage` 之隔離屬瀏覽器擴充安全模型限制（已具黃字 Context 指引）。
-   * **對稱面宣告**：15 個目標 AI 平台（含第 15 站 Muse）與目標中文／英文／多語系代碼輸出均受嚴格資料完整性保護，非目標介面詞彙不視作缺陷。
-   * **不可豁免鐵律自查**：無衝突。
+QA 必須於展開測試案例表格前，獨立對 `本地正則修復維護工具 v1.5.7.py` 執行以下五項底層白箱排查，任何風險須附 4 要素記錄於 3.3.1：
+* **0.1 【Shell ／ CLI ／ 外部進程與路徑轉義漏洞排查】**：核查 `relay_open_export_dir` 之 `os.startfile` 與 `subprocess.Popen` 僅接收固定常數 `RELAY_EXPORT_DIR`、無 `shell=True` 拼接；核查 `_norm_path_or_empty` 對空字串與空白之正規化處置。
+* **0.2 【字串與正則邊界吞噬排查】**：全面複查 `parse_repair_dict_sections`、`detect_active_repair_sections`、`validate_dict_syntax`、`_normalize_tab3_chars` 與 `_classify_error` 內所有正則表達式，確認不存在 `re.S`／`re.DOTALL` 搭配可空萬用字元導致的跨行換行吞噬，亦不存在反斜線二義性 ReDoS 回溯爆炸。
+* **0.3 【系統資源競爭、死鎖、洩漏與跨執行緒 GUI 讀寫排查】**：核查背景 Worker（`test_api_connection._worker`、`run_stage1_thread._worker`、`run_stage2_thread._worker`、`run_auto_pipeline._pipeline`）是否 100% 禁止直接讀取或修改 Tkinter UI（Widget `.get()` 次數必須為 0），且所有 `root.after` 與 `Toast.show` 均具備 `winfo_exists()` 與 `tk.TclError` 關窗守衛；核查 `Tab 2` 與 `Tab 3` Canvas 滾輪全局綁定於離場與切頁時是否確實解綁不互搶。
+* **0.4 【全域頂層範圍語法崩潰與入口盲區排查 (Zero-Meltdown Audit)】**：獨立複查檔案頂層導入隔離（無 `google.genai`／`google.generativeai` 時仍能啟動）、`sys.setrecursionlimit(5000)` 位置、以及 `NovelRegexToolApp.__init__` 內建構 `tab3` 與靜默初次掃描在目標字典路徑缺失時是否可無阻塞彈出主視窗。
+* **0.5 【災難救援與脫困指令執行環境能力邊界排查】**：核查所有離線備份（`TOOL_BAK_DIR`）、`RELAY_EXPORT_DIR` 匯出檔（`utf-8-sig` + LF）與 `config.json` 18 鍵原子讀寫於無網路／無 SDK／無金鑰環境下是否全數可獨立執行閉環。
+
+---
+
+### 1. 架構妥協與驗收豁免須知 (By-Design Exceptions)
+
+以下條目屬本版設計刻意妥協邊界，**審查時應識別為合法 By-Design，不可誤判為缺陷**：
+
+1. **`config.json` 維持 18 鍵合約與 `BK-SISTER-05` 延後聲明**  
+   * *規格事實*：`DEFAULT_CONFIG` 嚴格維持既有 18 鍵，`Tab 3` 預設值（`combo_tab3_suffix`、備註、`var_tab3_insert_pos`、`var_tab3_auto_switch`）僅存於當次執行期記憶體；本機配額帳本留待後續版本獨立實作。  
+   * *合法對稱面*：對非持久化之 `Tab 3` 表單選項，於重啟工具後恢復預設值屬預期設計；惟現有 18 鍵組態之讀寫往返仍須 100% 持久化不丟失。  
+   * *不可豁免鐵律自查*：無衝突（不影響啟動存活，亦不造成目標字典資料損壞）。
+
+2. **純句子日誌掃描與通用雜項分類專屬觸發回退規則**  
+   * *規格事實*：在 `detect_active_repair_sections` 內，不含分析工具標籤之手動純句子日誌維持原全句／規則定界行掃描；無空白含 `/` 通用雜項分類（如 `[特殊符號/拼音/網文避諱修復]`）僅於日誌明文出現實質子詞片語或異常關鍵字時單獨命中，否則由上層 `slice_repair_sections` 於 `active_sections` 為空時自動回退全量模式。  
+   * *合法對稱面*：對通用雜項分類不以單一漢字交集寬泛命中屬預期過濾排除；若分析工具日誌確實包含 `目標詞:` 之特定分類字元（如 `沖`），該目標分類仍必須精準命中不可遺漏。  
+   * *不可豁免鐵律自查*：無衝突。
+
+3. **`Tab 3` 寫入成功後強制重置 `last_task_snapshot` 與無雜項目標區插槽退避**  
+   * *規格事實*：`add_category_to_dict` 原子寫入成功後強制將 `self.last_task_snapshot` 置為 `None`；若目標字典不存在 `[特殊符號/拼音/網文避諱修復]` 或屬無標頭單塊檔，選取 `before_misc` 時安全附加至檔案末尾。  
+   * *合法對稱面*：寫入前之舊任務快照失效需重新建立屬預期防覆蓋機制；對既有有標頭且含雜項分類之標準字典仍須精準插入於該雜項分類正前方。  
+   * *不可豁免鐵律自查*：無衝突。
+
+4. **外部 SDK 模型字串原樣透傳與單帳號鎖定防風控策略**  
+   * *規格事實*：`raw_sdk_call` 嚴格原樣透傳模型名稱（禁止加綴 `models/` 前綴），`get_dispatched_candidate_profiles` 僅鎖定單一帳號且透過 `HttpRetryOptions(attempts=1)` 關閉隱形重試（舊版 SDK 遇 `ImportError`/`TypeError`/`AttributeError` 平滑降級）。  
+   * *合法對稱面*：不進行多帳號背景自動輪詢屬防風控預期限制；若當前鎖定槽位無金鑰而改用其他有效槽位，線上任務啟動前必須彈出顯式黃底提示。  
+   * *不可豁免鐵律自查*：無衝突。
 
 ---
 
 ### 2. 四大維度測試案例清單 (Test Cases)
 
-#### 🌟 維度一：新功能驗收 (TC-NEW-xx)
+*(全部測試案例位置描述嚴禁使用程式碼實體行號，統一採「函式名／模組名 ＋ 相鄰語意特徵」定位)*
 
-* **TC-NEW-01｜頭部版本號與 15 站元數據及管理介面連動檢查**
-  * **測試情境**：驗證腳本標頭、管理介面標題與 15 站設定項目完整擴充至 `Muse`。
-  * **操作步驟**：1. 檢查腳本標頭前 10 行與 `@match` 清單；2. 檢查 `ALL_SITE_DEFS`、`DEFAULT_CONFIG.siteTabOrder`、`DEFAULT_CONFIG.qaQueueSettings.siteActions`、`DEFAULT_CONFIG.profiles`；3. 檢查 `openManager` 與 `renderPaneUI`。
-  * **預期結果**：`@version` 為 `4.3.10`；`@match` 包含 `https://muse.ai/*` 與 `https://*.muse.ai/*`（共 28 條）；`ALL_SITE_DEFS.muse` 標籤為 `'Muse'`；`profile_1.prefixes.muse` 為 `'12th'`；`siteActions.muse` 為 `'PREVIEW'`；管理器標題顯示 `v4.3.10`；`renderPaneUI` `targetInput.max` 為 `'15'`。
-  * **AST 語意錨點推演**：核對頭部元數據、`DEFAULT_CONFIG` 緊鄰 `configSchemaVersion: 2` 與 `muse: { id: 'muse'` 處、`openManager` 緊鄰 `title.textContent` 處及 `renderPaneUI` 緊鄰 `targetInput.max` 處。
+#### 🌟 維度一：新功能與核心修復驗收 (TC-NEW-xx)
 
-* **TC-NEW-02｜`m1_btn_5` 併入 `rust` 與獨立成行圍欄防跨塊吞噬驗證**
-  * **測試情境**：模擬 AI Studio 單則回覆依序包含短段 `toml` 代碼塊、短段 `build.rs` 與長段 `rust` 主代碼塊，且 `rust` 代碼字串字面量內含行內三個反引號字串。
-  * **操作步驟**：呼叫 `executeMatchSlice` 傳入 `m1_btn_5` 之 `pattern`、`fallbackPattern` 與 `isCodeBlockTarget = true` 執行提取。
-  * **預期結果**：僅回傳長段 `rust` 代碼本體（不含 `Cargo.toml` 內容、不含語言行與閉合反引號圍欄），且不被代碼內部行內反引號提前截斷；換行符完整保留。
-  * **AST 語意錨點推演**：核對 `DEFAULT_CONFIG.aiStudioSettings.modules.module_1` 內 `id: 'm1_btn_5'` 之 `pattern`／`fallbackPattern` 與 `executeSingleMatchSlice` 緊鄰 `if (isCodeBlockTarget && regex.global)` 處。
+* **TC-NEW-01：頂層版本宣告與 18 鍵 Schema 保持驗證**  
+  * *語意錨點*：模組頂層 `__version__ = "1.5.7"` 處、`NovelRegexToolApp.DEFAULT_CONFIG` 處、`NovelRegexToolApp.__init__` 內 `self.root.title` 處。  
+  * *測試情境與步驟*：檢查檔案前 10 行內版本宣告及視窗標題格式；核對 `DEFAULT_CONFIG` 鍵數量與鍵名集合是否維持 18 鍵。  
+  * *預期結果*：前 10 行明確宣告 `"1.5.7"`；標題呈現 `本地正則修復維護工具 v1.5.7`；`DEFAULT_CONFIG` 精確為 18 鍵無多餘鍵。
 
-* **TC-NEW-03｜`m2_btn_1`（前哨 BN）與 `m2_btn_2`（副代碼）精準截取驗證**
-  * **測試情境**：(A) 輸入含前導審查文字與階段 3 凍結標頭之完整 BN 交接文本，或僅含階段 3 標籤之無標頭文本；(B) 輸入含 `Cargo.toml`＋`main.rs` 文本，或僅含 `build.rs`（無語言標籤或標記 `rust`）＋`main.rs` 文本。
-  * **操作步驟**：分別對 (A) 執行 `m2_btn_1`、對 (B) 執行 `m2_btn_2` 之 `executeMatchSlice`（`isCodeBlockTarget = false`）。
-  * **預期結果**：`m2_btn_1` 主正則從前哨 BN 起始標頭一路截取至文末，備援正則從階段 3 進度標籤起始截取；`m2_btn_2` 主正則優先擷取首段 `toml` 設定塊本體，備援正則擷取首段獨立代碼塊本體（與 `m1_btn_5` 最長主塊互補）。
-  * **AST 語意錨點推演**：核對 `DEFAULT_CONFIG.aiStudioSettings.modules.module_2` 內 `id: 'm2_btn_1'` 與 `id: 'm2_btn_2'`，並驗證 `RegExp` 建構對 `\x28`、`\x29`、`\x5B`、`\x5D` 之編碼解析無誤。
+* **TC-NEW-02：`FIX-01` 縫合換行正規化與 `[NEWLINE_BUDGET]` 換行存活性驗證**  
+  * *語意錨點*：`NovelRegexToolApp.stitch_repair_sections` 內 `normalized_header` 與 `normalized_blocks` 迴圈處、`NovelRegexToolApp._validate_qa_output_blocks` 內 `.strip("\r\n")` 處、`NovelRegexToolApp.save_and_backup_dict` 內寫入 `utf-8-sig` 處。  
+  * *測試情境與步驟*：模擬包含 3 個分類區塊（首塊、中間塊 `[沖/衝 嚴格修復]`、末塊）之目標字典，以及結尾未附換行符（因 `_validate_qa_output_blocks` 執行 `.strip("\r\n")` 產生）之 AI 中間區塊輸出，執行 `stitch_repair_sections(..., is_sliced=True)` 與全量分支。  
+  * *預期結果*：中間替換區塊末行規則與下一個 `# ======` 標頭之間嚴格保有 `\n\n`（1 行空行隔離），最後區塊結尾為單一 `\n`，`original_header` 與首塊接縫處亦至少保有 `\n`；總換行單位嚴格滿足 `[NEWLINE_BUDGET]`（接縫處出現 `0` 個 `\n` 即判 `FAIL`）；落盤編碼維持 `utf-8-sig` + `\n` LF。
 
-* **TC-NEW-04｜`configSchemaVersion: 2` 一次性遷移與既有線上自訂保護驗證**
-  * **測試情境**：構造四份舊版組態輸入 `sanitizeConfig(data)`：(1) `v4.3.9` 預設組態（`configSchemaVersion: 1`，含自訂 `m1_btn_1.prefix`、`m1_btn_3.suffix`、`module_3`、`toastSettings`、`noiseSettings`）；(2) `v4.3.9` 下用戶已自訂修改 `m1_btn_5`／`m2_btn_1`／`m2_btn_2` 名稱與規則之組態；(3) `configSchemaVersion: 2` 後用戶將 `m1_btn_5` 改回自訂帶 `*?` 正則之組態；(4) 無版本號極舊組態。
-  * **操作步驟**：依序執行 `sanitizeConfig` 並比較遷移前後各欄位。
-  * **預期結果**：情境 (1) 升級至 `configSchemaVersion: 2`，`m1_btn_5`/`m2_btn_1`/`m2_btn_2` 更新為新版預設，用戶既有自訂欄位 100% 保留不失真；情境 (2) 因不符合舊預設特徵而保留用戶客製；情境 (3) 因 `isPreV2Schema` 為 `false` 且舊 `*?` 鎖已拆除而 100% 保留自訂規則；情境 (4) 正確執行 `v1` 與 `v2` 遷移且補齊 `muse` 全欄位。
-  * **AST 語意錨點推演**：核對 `sanitizeConfig` 緊鄰 `const isPreV2Schema = rawSchemaVersion < 2;` 處至 `data.configSchemaVersion = 2;` 處。
+* **TC-NEW-03：`FIX-02` 分類標題純淨萃取與《小說內容分析工具》日誌降噪驗證**  
+  * *語意錨點*：`NovelRegexToolApp.detect_active_repair_sections` 內 `is_analyzer_log` 分支與 `len(parts) >= 2` 分支處。  
+  * *測試情境與步驟*：輸入包含 `目標詞: 沖`、多行折行之 `正則式: (?i)(?:發|面|只|兩|裡)`、`====` 分隔線、及 `第123行: 他沖了過去說這個詞不錯`（內文含「詞」字且另有單行含 `->` 情境）之分析工具日誌，對比字典分類清單 `[沖/衝 嚴格修復, 于/於 嚴格姓氏與專有名詞修復, 發/髮 嚴格修復, 特殊符號/拼音/網文避諱修復]`。  
+  * *預期結果*：`detect_active_repair_sections` 僅精準回傳 `["沖/衝 嚴格修復"]`；完全排除「詞」字對 `專有名詞` 分類之誤觸，亦完全略過 `正則式:` 區塊內「發」字干擾，且不被單行 `->` 阻斷其他行掃描；若日誌無分析工具標籤且為純手動文字則維持原樣掃描；若傳入含 `特殊符號` 片語之日誌能正確納入通用雜項分類。
 
-* **TC-NEW-05｜`Adapters.Muse` 單輪氣泡識別、內嵌卡片剔除與 Fiber `Set` 去重驗證**
-  * **測試情境**：模擬 Muse AI 氣泡內含 `[data-hatch-assistant-message-body="true"]`、兩個指向相同 Markdown 原文（含反引號）的 `div.prose` 節點，以及一個內嵌 `span[data-testid^="hatch-chat-file-card-"]`（內含另一個干擾 `.prose`）。
-  * **操作步驟**：執行 `Adapters.Muse.getAiNodes()` 與 `Adapters.Muse.getMarkdownAsync(node)`；並模擬 Fiber 橋接失敗情境驗證降級路徑。
-  * **預期結果**：排除卡片內干擾 `.prose` 僅標記對話本體 `.prose`；`extractMuseFiberViaBridge` 沿 `__reactFiber$`（`depth <= 8`）回傳後經 `new Set()` 去重僅輸出單份無損 Markdown（不雙倍疊加、無卡片文字混入）；橋接回空時平滑降級至 `domToMarkdown` 且 `finally` 清除 `data-muse-fiber-id`。
-  * **AST 語意錨點推演**：核對 `extractMuseFiberViaBridge` 整體函式與 `Adapters.Muse` 內 `getAiNodes`、`getMarkdownAsync`、`cleanNode`。
+* **TC-NEW-04：`FIX-03` 單行標頭防跨行與 AI 重複同名分類攔截驗證**  
+  * *語意錨點*：`NovelRegexToolApp.parse_repair_dict_sections` 內 `fallback_pattern` 與 `strict_unique` 檢查處、`NovelRegexToolApp.verify_and_unlock_relay_qa` 內 `strict_unique=True` 處、`NovelRegexToolApp.stitch_repair_sections` 內 `strict_unique=True` 處。  
+  * *測試情境與步驟*：輸入僅有未閉合 `# [測試` 跨行文本呼叫 `parse_repair_dict_sections`；另輸入含兩個同名 `[沖/衝 嚴格修復]`（包含一個去空白同名）之 AI 輸出分別透過 `stitch_repair_sections` 與 `verify_and_unlock_relay_qa` 進行解析。  
+  * *預期結果*：`fallback_pattern` 排除 `\r\n` 不跨行捕獲；`strict_unique=True` 立即偵測重複標頭並拋出明確錯誤中止存檔與簽發印章，杜絕靜默覆寫；`strict_unique=False`（讀取磁碟總覽用）不誤阻斷開啟。
 
-* **TC-NEW-06｜Muse 右側抽屜雙軌開卡、Radix 選單 `pointerdown` 與 `writeText` 攔截驗證**
-  * **測試情境**：模擬 Muse 末輪 AI 回覆含檔案卡片、抽屜未開與抽屜已開情境，以及抽屜為 CRDT 編輯器（含 `more-actions` 按鈕與 `hatch-file-editor-copy` 項目）。
-  * **操作步驟**：執行 `handleMusePreviewAction()`；並分別模擬 `pointerdown` 直接展開選單、`pointerdown` 未展開改以 `.click()` 補開、以及橋接超時（`3000ms`）降級 DOM 四種分支。
-  * **預期結果**：正確展開抽屜並完成 `400ms` 水合煞車＋`150ms` 讓步；橋接成功攔截 Page-World `navigator.clipboard.writeText` 並立即於 `finally` 還原原生函式；失敗時平滑降級讀取 `[contenteditable="false"]` 並經 `domToMarkdown` 輸出；抽屜與卡片均無時友善提示並降級 `SINGLE_CLEAN`。
-  * **AST 語意錨點推演**：核對 `ensureMusePreviewOpen`、`extractMuseDrawerViaBridge`、`getMuseDeliverableText`、`handleMusePreviewAction`。
+* **TC-NEW-05：`FIX-03` 外部接力底部提示初繪寬度計算驗證**  
+  * *語意錨點*：`NovelRegexToolApp.build_tab1` 內 `_on_relay_bottom_configure` 處。  
+  * *測試情境與步驟*：檢查 `_on_relay_bottom_configure` 計算 `btn_w` 與 `lbl_relay_hint` 之 `wraplength` 邏輯。  
+  * *預期結果*：已改用 `max(self.btn_relay_verify.winfo_width(), self.btn_relay_verify.winfo_reqwidth())` 並在無效狀態下保留 `220` 保底，初繪時不受 `winfo_width() == 1` 影響導致導引標籤推擠裁切按鈕。
 
-* **TC-NEW-07｜Muse UI 雙軌按鈕分裂與 15 站 QA 採集／總結整合驗證**
-  * **測試情境**：於 `muse.ai` 頁面掛載工具列並執行 `F4` 採集與 `F7` 總結匯出。
-  * **操作步驟**：執行 `createUIElement(Adapters.Muse)` 檢查按鈕群組；模擬在 Muse 觸發 `handleCaptureAction()`（預設 `'PREVIEW'`）及隨後觸發 `handleSummaryAction()`。
-  * **預期結果**：工具列同時呈現 `📋 複製最後對話`（藍鍵）與 `📄 複製右側預覽`（翡翠綠鍵 `.ai-copy-btn-docx`）；`F4` 採集裝配 `'12th'` 前綴入庫並點亮齒輪琥珀金燈號；`F7` 依 `siteTabOrder`（含 `'muse'`）排序匯出並清空佇列。
-  * **AST 語意錨點推演**：核對 `createUIElement` 緊鄰 `const isMuse = adapter.id === 'muse';` 處、`extractSiteTextByAction` 緊鄰 `else if (adapter.id === 'muse')` 處、`handleCaptureAction` 與 `handleSummaryAction` 之 `siteOrder` 預設陣列。
+* **TC-NEW-06：`Tab 3` 介面掛載、輸入正規化與紅／黃／綠三色衝突邏輯驗證**  
+  * *語意錨點*：`NovelRegexToolApp.build_notebook` 內 `self.tab3` 掛載處、`NovelRegexToolApp._normalize_tab3_chars`、`NovelRegexToolApp._evaluate_tab3_conflict` 與 `NovelRegexToolApp._on_tab3_input_changed` 處。  
+  * *測試情境與步驟*：推演四類輸入與邊界狀態：(a) 字典未就緒、空值／無中文字、含 `[`／`]`／`#`／`<>`／換行符，或完全重複 `[沖/衝 嚴格修復]`（含去空白重複）；(b) 輸入 `干 ／ 幹` 與既有 `[幹/干/乾 嚴格修復]` 重疊，先後測試未勾選／已勾選 `chk_tab3_force_create` 並再次鍵入異動字詞；(c) 輸入全新字詞 `吊 ／ 弔`；(d) 檢查通用雜項分類 `[特殊符號/拼音/網文避諱修復]` 是否干擾黃燈判定。  
+  * *預期結果*：(a) 觸發紅燈並禁用 `btn_tab3_save`；(b) 觸發黃燈警告，未勾選強制建立前禁用 `btn_tab3_save`，勾選後解鎖，且修改字詞或後綴時 `var_tab3_force_create` 自動重設為 `False`；(c) 觸發綠燈並即時渲染標準三行標頭；(d) 通用雜項分類不會造成單字黃燈誤報。
 
-* **TC-NEW-08｜動態外觀樣式級聯覆寫權重與文本清洗換行存活性驗證 (`[NEWLINE_BUDGET]`)**
-  * **測試情境**：(A) 變更 Toast 背景色與字級；(B) 送入含 5 行結構（`3 LF + 1 CRLF`、尾端不計入換行、合計 4 個換行單位）之多段落文本，以及含 `79` 個 `\n` 之抽屜原文。
-  * **操作步驟**：檢查 `injectStyles()` 之 `.ai-copy-toast-node` 規則與 `showToast()` 之行內樣式寫入；對 5 行樣本執行 `sanitizeMarkdownArtifacts()` 計算 `count(CRLF) + count(孤立 LF)`。
-  * **預期結果**：`.ai-copy-toast-node` 未對 `font-size` 與 `background` 施加 `!important`，`showToast` 透過 `setProperty(..., 'important')` 即時覆寫生效；5 行多段落樣本經 `sanitizeMarkdownArtifacts()` 後換行單位精確為 `4`（嚴格落入 `[4, 4]` 預算），無全文壓扁現象。
-  * **AST 語意錨點推演**：核對 `injectStyles` 緊鄰 `.ai-copy-toast-node` 處、`showToast` 緊鄰 `toast.style.setProperty` 處與 `sanitizeMarkdownArtifacts`。
+* **TC-NEW-07：`Tab 3` 寫入原子性、插槽精準定位與快照重置驗證**  
+  * *語意錨點*：`NovelRegexToolApp.add_category_to_dict` 內 `load_config`、`_evaluate_tab3_conflict`、`before_misc` 插入定位、`.tmp` 原子寫入與 `self.last_task_snapshot = None` 處。  
+  * *測試情境與步驟*：推演點擊 `btn_tab3_save` 寫入 `[吊/弔 嚴格修復]`：(1) 檢查未儲存 Tab 2 路徑差異提醒；(2) 確認寫入瞬間重讀磁碟並二次防重；(3) 確認 `before_misc` 精準插於 `[特殊符號/拼音/網文避諱修復]` 之前且前後無黏行（前段 `\n\n`、最末段 `\n`）；(4) 檢查 `TOOL_BAK_DIR` 備份、`.tmp` + `os.fsync` + `os.replace` (`utf-8-sig` + `\n`) 與 `self.last_task_snapshot = None` 重置、刷新總覽及自動切回 `tab1`。  
+  * *預期結果*：所有防線依序閉環生效；`last_task_snapshot` 成功清零，確保回 `tab1` 操作必定重讀含新分類的最新字典。
+
+* **TC-NEW-08：流式佈局、三檔字體防裁切與滾輪焦點隔離驗證**  
+  * *語意錨點*：`NovelRegexToolApp.build_tab3` 內 `tab3_canvas`、`_on_tab3_mousewheel`、`_on_tab3_changed`、`_on_ov_top_configure`、`_on_chars_row_configure`、`_on_frame_check_configure` 處。  
+  * *測試情境與步驟*：審查 `Tab 3` 全數動態標籤 `wraplength` 計算公式與 `Canvas` 垂直捲動條架構，確認 `minsize(1000, 750)` 與預設／放大／最大三檔字體下控制項是否具備流式折行與滾動容納，無固定寫死過寬像素造成截斷或遮蔽按鈕。  
+  * *預期結果*：所有長文字標籤皆有動態 `Configure` `wraplength` 保底，整體置於 `tab3_canvas` 可捲動容器內且具備切頁自動解綁。
+
+---
 
 #### 🔄 維度二：關鍵防禦機制實體存活審查 (AST Defense Invariant Audit) (TC-REG-xx)
 
-* **TC-REG-01｜Dola 同源 `iframe` 雙軌與 `2500ms` 開門早退防迴歸審查**
-  * **測試情境**：驗證 `v4.3.9` 重構之 Dola 雙軌引擎未被本次改動破壞。
-  * **操作步驟**：靜態審查 `Adapters.Dola`、`getDolaDrawerFrame`、`extractDolaIframeFiberViaBridge`、`getDolaDomFallbackText`、`ensureDolaPreviewOpen`、`handleDolaPreviewAction`。
-  * **預期結果**：維持 `[data-testid="receive_message"]` 單輪邊界、左側標題安全區點擊、`2500ms` 未展開 `aside` 即早退、`400ms` 水合煞車＋`150ms` 讓步、`\u200B` 清洗及超長滾動截斷警語（無重構殘留與已退役舊選擇器）。
-  * **AST 語意錨點推演**：核對 `Adapters.Dola` 與 `ensureDolaPreviewOpen` 緊鄰 `didAutoClick && (Date.now() - startTime > 2500)` 處。
+* **TC-REG-01：API SDK 參數原樣透傳與禁用隱形重試防迴歸**  
+  * *語意錨點*：`NovelRegexToolApp.raw_sdk_call` 內 `types.HttpOptions` 與 `client.models.generate_content` 處。  
+  * *驗證項目*：確認傳入 `model_name` 未私自加綴 `models/` 前綴，`HttpRetryOptions(attempts=1)` 保留且含 `(ImportError, TypeError, AttributeError)` 軟降級，請求逾時夾限 `10.0～600.0`（預設 `300.0`）。
 
-* **TC-REG-02｜Grok 第 14 站雙軌、`pre` Fiber 與 `"文字"` 標籤正規化存活審查**
-  * **測試情境**：驗證 `v4.3.9` 新增之 Grok 適配與正規化邏輯完整存活。
-  * **操作步驟**：靜態審查 `Adapters.Grok`、`extractGrokCodeFiberViaBridge`、`extractGrokDrawerFiberViaBridge`、`ensureGrokPreviewOpen`、`normalizeCodeLanguageTag`。
-  * **預期結果**：維持 `pre` Fiber 橋接與 `finally` 清除、開卡排除下載鈕與 `rect.width ＞ 60` 過濾、`"文字"` ➔ `'text'` 正規化及無檔案卡片平滑降級 `SINGLE_CLEAN`。
-  * **AST 語意錨點推演**：核對 `Adapters.Grok`、`normalizeCodeLanguageTag` 與 `ensureGrokPreviewOpen`。
+* **TC-REG-02：`BK-SISTER-01/03/04/06` 四項系統加固防迴歸**  
+  * *語意錨點*：`call_gemini_api._classify_error`、`get_dispatched_candidate_profiles`、`_notify_online_preflight_warnings`、`set_ui_locked`、`update_status`、`_show_alert_banner`、`Toast.show` 處。  
+  * *驗證項目*：確認每日配額分類維持前置於 `400`／`403` 邊界比對；鎖定帳號無 Key 回退時維持 `_fallback_from_locked` 顯式黃底提醒；所有主執行緒 UI 更新維持 `winfo_exists()` 與 `tk.TclError` 守衛；未切片大於 35,000 字元維持僅於線上 API 執行前彈出高負載黃底警示。
 
-* **TC-REG-03｜Safe DOM 零 `innerHTML` 與 `unsafeWindow` 最小特權安全審查**
-  * **測試情境**：全檔檢索不安全 DOM 注入、特權越界與非白名單請求。
-  * **操作步驟**：掃描全檔所有 DOM 節點建立、樣式寫入、橋接腳本注入與 `@grant` 宣告。
-  * **預期結果**：0 處 `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`eval`/`unsafeWindow`；`resolveAffixContent` 嚴格以 `new URL()` 校驗僅放行 `docs.google.com` 與 `*.googleusercontent.com`。
-  * **AST 語意錨點推演**：核對全部 `@grant` 宣告、`resolveAffixContent` 緊鄰 `const isAllowedHost` 處與全檔 `createElement` 調用鏈。
+* **TC-REG-03：雙軌外部接力工作流與 R1 SHA-256 數位印章防迴歸**  
+  * *語意錨點*：`create_task_snapshot`、`relay_copy_eng`、`relay_export_eng`、`relay_apply_to_stage1`、`relay_copy_qa`、`relay_export_qa`、`verify_and_unlock_relay_qa`、`_validate_qa_output_blocks`、`save_and_backup_dict` 處。  
+  * *驗證項目*：確認 0 金鑰與單階提示詞按需解耦仍存活；外部貼回 Stage 1 不誤簽發 `s2_hash`；外部 QA 成果必須通過共用靜態檢查、異物分類攔截、重複標頭攔截與試縫合後方可簽發 `s2_hash`；`save_and_backup_dict` 成功存檔後亦同步刷新 `Tab 3` 總覽。
 
-* **TC-REG-04｜正則單行邊界與 `s`（dotAll）旗標雙重封殺存活審查**
-  * **測試情境**：於 `noiseSettings.customNoiseRegexes` 傳入含 `/foo.*bar/gis` 與 `/foo/s` 之配置，分別經過 `sanitizeConfig` 與 `applyNoiseRegexes`。
-  * **操作步驟**：追蹤兩處處理函式對 `s` 旗標之掃描、剔除與警告輸出。
-  * **預期結果**：遷移期自動剝離 `s`（空 flags 補 `'g'`）；執行期強制剔除 `s` 並輸出 `console.warn`，絕不發生跨行吞噬全文。
-  * **AST 語意錨點推演**：核對 `sanitizeConfig` 緊鄰 `if (/s/i.test(flagsPart))` 處與 `applyNoiseRegexes` 緊鄰 `flagsStr = flagsStr.replace(/s/gi, '')` 處。
+* **TC-REG-04：三道正則 Linter 線性字元集脫殼與 PCRE2 寬容預檢防迴歸**  
+  * *語意錨點*：`NovelRegexToolApp.validate_dict_syntax` 內 `cleaned_pattern`、7 項 `fatal_tokens` 與 PCRE2 臨時中和區塊處。  
+  * *驗證項目*：確認脫殼正則保留無回溯二義性寫法，PCRE2 `\x{1,6}`、`(*SKIP|...)`、`\K`、`\p{...}` 及不定長 lookbehind 僅於預檢副本臨時中和、字典實體 0 污染，且空分類（無 `<>` 規則行）可安全跳過不誤報語法錯誤。
 
-* **TC-REG-05｜冷啟動防 TDZ、雙損毀獨立合併告警與齒輪零遞迴燈號審查**
-  * **測試情境**：模擬冷啟動時 `CONFIG_KEY` 與 `QA_QUEUE_KEY` 同時解析失敗，以及 `getQaQueue` 觸發 `ttlHours` 逾時重置。
-  * **操作步驟**：追蹤 `Storage.get()`、`getQaQueue()`、`renderGearButtonsState(count)` 與 `init()` 執行路徑。
-  * **預期結果**：冷啟動異常僅設置 `pendingStorageCorruptToast` 與 `pendingQueueCorruptToast` 不提前彈框，待 `init()` 合併顯示單條 4000ms 紅警；TTL 逾時時更新 `cachedGearCount = 0` 並直接呼叫 `renderGearButtonsState(0)` 熄滅燈號，無任何遞迴呼叫。
-  * **AST 語意錨點推演**：核對 `isAppInitialized` 預宣告處、`getQaQueue` 緊鄰 `renderGearButtonsState(0)` 處及 `init()` 緊鄰 `if (pendingStorageCorruptToast && pendingQueueCorruptToast)` 處。
+* **TC-REG-05：單帳號鎖定與雙階 5 秒安全緩衝防迴歸**  
+  * *語意錨點*：`get_dispatched_candidate_profiles`、`call_gemini_api`、`run_auto_pipeline._pipeline` 處。  
+  * *驗證項目*：確認僅回傳單一帳號（長度 ≤ 1），雙階自動流水線維持 5 次 1 秒步進 `is_running` 檢驗緩衝與世代碼錶隔離。
 
-* **TC-REG-06｜`QP-Track1-DualLayer-Rescue` 雙層環境脫困與雙寫邊界審查**
-  * **測試情境**：檢查雙層儲存環境降級機制（`GM_*` 缺失或拋錯時降級 `localStorage`）之 Console 告警與讀寫一致性。
-  * **操作步驟**：追蹤 `Storage.get` 與 `getQaQueue` 於 `typeof GM_getValue === 'undefined'` 與 `GM_getValue` 拋錯兩分支之行為，並核對第 4 節實機專區之雙 Context 驗證要求。
-  * **預期結果**：`Storage.get` 與 `getQaQueue` 均分別輸出明確黃字 `console.warn`（含資料不同步風險與切換 DevTools Execution Context 指引）並降級讀取 `localStorage`；配合 `MV-05` 完成雙 Context 實機救援覆驗。
-  * **AST 語意錨點推演**：核對 `Storage.get` 與 `getQaQueue` 緊鄰 `readFromLocal = true` 處。
+---
 
 #### ⚠️ 維度三：架構風險與極端情境識別 (TC-RISK-xx)
 
-* **TC-RISK-01｜`extractMuseDrawerViaBridge` 原生 `writeText` 污染與異常還原風險推演**
-  * **測試情境**：當使用者在 Muse 點擊綠鍵後，(1) 下拉選單無 `hatch-file-editor-copy` 節點；(2) 點擊後 `3000ms` 內未觸發 `writeText`；(3) 頁面其他腳本或使用者在最後一瞬間觸發複製。
-  * **操作步驟**：逐分支追蹤 `extractMuseDrawerViaBridge` 內 `cleanup(abortHook)`、`__MUSE_DRAWER_CAPTURE_ABORT__`、`restoreOriginal()` 與 `safetyTimer`。
-  * **預期結果**：任一異常或超時路徑均派發 `__MUSE_DRAWER_CAPTURE_ABORT__` 觸發 `restoreOriginal()` 將 `navigator.clipboard.writeText` 還原為 `origWriteText`，`safetyTimer` 亦於 `3000ms` 強制兜底還原，並移除 DOM 上 `script` 節點與事件監聽。
-  * **AST 語意錨點推演**：核對 `extractMuseDrawerViaBridge` 內 `restoreOriginal`、`onAbort` 與 `safetyTimer = setTimeout(restoreOriginal, 3000)` 處。
+* **TC-RISK-01：背景執行期切換與操作 `Tab 3` 併發互斥鎖競爭測試**  
+  * *語意錨點*：`NovelRegexToolApp.set_ui_locked` 內 `_refresh_tab3_on_unlock`、`_on_tab3_changed` 與 `NovelRegexToolApp.add_category_to_dict` 開頭 `if self.is_running:` 處。  
+  * *風險推演*：若背景 API 任務正在執行（`self.is_running = True`），使用者點擊切至 `tab3` 觸發 `_refresh_tab3_overview` 並試圖點擊 `btn_tab3_save` 或 `btn_tab3_rescan`，推演 `btn_tab3_save` 是否能於 `is_running=True` 期間維持物理禁用，且於背景任務 `finally` 解鎖後正確恢復衝突檢查結果而不誤解鎖紅燈按鈕。
 
-* **TC-RISK-02｜Muse 綠鍵連點併發與快速切頁競爭推演**
-  * **測試情境**：使用者於抽屜尚在等待 `400ms` 水合或 `writeText` 橋接期間連續快速點擊 3 次翡翠綠鍵。
-  * **操作步驟**：追蹤 `isMusePreviewRunning` 互斥鎖進出邏輯與 `try ... finally` 邊界。
-  * **預期結果**：第 2、3 次點擊因 `if (isMusePreviewRunning) return;` 立即靜默退回，不重複注入橋接、不重複開關卡片或選單；第 1 次執行結束或拋錯時必定經 `finally` 釋放鎖。
-  * **AST 語意錨點推演**：核對 `handleMusePreviewAction` 緊鄰 `if (isMusePreviewRunning) return;` 處。
+* **TC-RISK-02：視窗停留期間目標字典遭外部修改之寫入競爭與二次防重測試**  
+  * *語意錨點*：`NovelRegexToolApp.add_category_to_dict` 內二次讀取 `read_file_content` 與 `_evaluate_tab3_conflict` 處。  
+  * *風險推演*：使用者在 `tab3` 輸入合法綠燈字詞後，於點擊寫入前由外部編輯器先將同名分類寫入字典；推演點擊 `btn_tab3_save` 時是否能透過即時重讀磁碟攔截重複寫入並刷新總覽燈號，不產生重複分類標頭。
 
-* **TC-RISK-03｜`Muse` 單輪多層巢狀卡片 `.prose` 誤納風險推演**
-  * **測試情境**：若 `span[data-testid^="hatch-chat-file-card-"]` 內部渲染了預覽 Markdown 的 `div.prose` 子元素，檢查是否會被 `Adapters.Muse.getMarkdownAsync` 誤納入 `proseNodes`。
-  * **操作步驟**：追蹤 `proseNodes` 過濾條件 `!p.closest('span[data-testid^="hatch-chat-file-card-"]')`。
-  * **預期結果**：無論預覽卡片內巢狀多少層容器，`closest()` 均精準將其排除於單輪 `.prose` 清單外，僅提取對話正文。
-  * **AST 語意錨點推演**：核對 `Adapters.Muse.getMarkdownAsync` 緊鄰 `const proseNodes = Array.from(bodyRoot.querySelectorAll('div.prose')).filter` 處。
+* **TC-RISK-03：`Tab 3` 滾輪綁定跨頁衝突與切換頁籤後狀態同步測試**  
+  * *語意錨點*：`NovelRegexToolApp.build_tab2` 內 `_unbind_tab2_wheel` 與 `NovelRegexToolApp.build_tab3` 內 `_unbind_tab3_wheel`、`_on_tab3_changed` 處。  
+  * *風險推演*：推演在 `tab2` 與 `tab3` 之間快速切換頁籤或移出滑鼠時，兩者之 `bind_all`／`unbind_all` 是否正確隔離不相互劫持滾輪，且在 `tab2` 變更並儲存新字典路徑後切換至 `tab3` 是否自動同步顯示新路徑與分類清單。
 
-* **TC-RISK-04｜可視邊界限制、5px 拖曳防誤觸與 150ms 滾輪節流存活檢查**
-  * **測試情境**：拖曳主卡片／小光球／Toast 超過 `5px` 後放開，以及在按住左鍵或拖曳結束 `50ms` 內滾動滑鼠滾輪。
-  * **操作步驟**：檢驗 `clampContainerToViewport`、`setupDraggableUI` 與 `attachWheelSwitch`。
-  * **預期結果**：所有浮動元件維持距離視窗四邊至少 `10px`；拖曳放開時 capture 單次攔截誤觸點擊；`(e.buttons & 1) || isPointerDragging` 與 `150ms` 冷卻防止滾輪誤觸切換模組。
-  * **AST 語意錨點推演**：核對 `setupDraggableUI` 緊鄰 `Math.abs(dx) > 5` 與 `attachWheelSwitch` 緊鄰 `lastWheelTimestamp < 150` 處。
+* **TC-RISK-04：目標字典缺 `[特殊符號/拼音/網文避諱修復]` 或為無標頭單區塊檔之插入極端測試**  
+  * *語意錨點*：`NovelRegexToolApp.add_category_to_dict` 內 `if "__ALL__" in orig_sections:` 與 `if insert_pos_mode == "before_misc":` 處。  
+  * *風險推演*：測試目標字典為空檔、無 `# [分類]` 標頭單塊、或不含雜項避諱區時，選取 `before_misc` 是否不拋出索引異常而安全降級附加至檔案末尾並維持前後完整換行隔離。
 
-* **TC-RISK-05｜AI Studio 切片按鈕多檔輸入與跨平台 `applyLocalOnlyOverrides` 隔離推演**
-  * **測試情境**：透過雲端同步或本機 JSON 匯入覆蓋設定時，檢驗本機已變更之座標、`isCollapsed`、排版、與已清空讓渡 AHK 之熱鍵（`captureHotkey: ''`）。
-  * **操作步驟**：追蹤 `syncFromJsonDoc` 與 `renderPaneCloud` 匯入流程之 `applyLocalOnlyOverrides` 及 `preservedHotkeys` 寫回邏輯。
-  * **預期結果**：所有本機座標、排版與空字串熱鍵 100% 免疫覆蓋，僅更新純內容規則與 `configSchemaVersion`。
-  * **AST 語意錨點推演**：核對 `applyLocalOnlyOverrides`、`syncFromJsonDoc` 與 `renderPaneCloud` 緊鄰 `const preservedHotkeys` 處。
+---
 
-#### 🏛️ 維度四：靜態資料庫殘缺自癒推演 (Static Mock Data-Flow Trace) (TC-DEBT-xx)
+#### 🏛️ 維度四：靜態資料庫殘缺自癒與變數活性推演 (TC-DEBT-xx)
 
-* **TC-DEBT-01｜全新安裝（`null`／空物件）與殘缺節點零崩潰推演**
-  * **測試情境**：傳入 `null`、`{}`、`{ profiles: {}, aiStudioSettings: { modules: { module_2: {} } } }` 至 `sanitizeConfig`。
-  * **操作步驟**：逐欄位追蹤 `sanitizeConfig` 補齊邏輯與各 `renderPane*` 讀取路徑。
-  * **預期結果**：全數 15 站、`3` 套 Profile（含 `muse` 前綴 `'12th'`／後綴 `'\n\n'`）、`3` 模組 `15` 組按鈕、Toast 與 QA 佇列設定均獲安全補全，`configSchemaVersion` 定版為 `2`，無 `TypeError`。
-  * **AST 語意錨點推演**：核對 `sanitizeConfig` 全部 `forEach` 補齊區塊。
+* **TC-DEBT-01：變數讀寫計數雙向核驗（Write-Only 殭屍變數排查）**  
+  * *語意錨點*：`NovelRegexToolApp.__init__` 內 `rr_counter`、`tab3_dict_ready`、`tab3_scanned_dict_path`、`tab3_existing_sections`、`_tab3_last_input_sig` 等實例屬性處。  
+  * *驗證項目*：逐一統計本次新增與既有實例屬性之「讀取次數」與「寫入次數」。若發現讀取計數為 0 之 Write-Only 變數（須同步核查 `tab3_scanned_dict_path` 是否僅賦值未被讀取），必須於 3.3.1 登錄回報為 `🟡 疑似風險` 或 `🔴 死代碼`，嚴禁在審查中無條件略過。
 
-* **TC-DEBT-02｜`v1` 老用戶自訂欄位保護與不重複遷移冪等性推演**
-  * **測試情境**：傳入含 `configSchemaVersion: 1`、僅含 14 站 `siteTabOrder`、自訂 `m1_btn_1.prefix` 與已改寫 `m2_btn_1`（非舊預設）之物件，連續呼叫 `sanitizeConfig` 兩次。
-  * **操作步驟**：比對第 1 次遷移後與第 2 次呼叫後輸出結構。
-  * **預期結果**：第 1 次自動補齊第 15 站 `'muse'` 至 `siteTabOrder` 尾端、保留自訂 `m1_btn_1.prefix` 與客製 `m2_btn_1`、升版 `configSchemaVersion: 2`；第 2 次呼叫結果完全冪等一致。
-  * **AST 語意錨點推演**：核對 `sanitizeConfig` 緊鄰 `defaultSites.forEach` 與 `isPreV2Schema` 分支處。
+* **TC-DEBT-02：毀損或缺少關鍵路徑之 `config.json` 殘缺自癒推演**  
+  * *語意錨點*：`NovelRegexToolApp.load_config` 與 `NovelRegexToolApp._refresh_tab3_overview` 處。  
+  * *驗證項目*：模擬 `config.json` 不存在、含 UTF-8 BOM、或 `repair_dict_path` 為空字串／指向不存在路徑時啟動程式，推演 `load_config` 18 鍵深層補全與 `Tab 3` 總覽區是否皆不拋出未捕獲例外且正確鎖死 `btn_tab3_save`。
 
-* **TC-DEBT-03｜`qaQueueSettings` 異常值（`ttlHours: -5`、`siteActions.muse: 'INVALID'`）自癒推演**
-  * **測試情境**：傳入負數 `ttlHours`、非數字 `targetCount` 與非法 `siteActions.muse` 字串。
-  * **操作步驟**：追蹤 `sanitizeConfig` 第 2 節 `qaQueueSettings` 校驗區。
-  * **預期結果**：`ttlHours` 回退 `2`、`targetCount` 回退 `6`、`siteActions.muse` 回退預設 `'PREVIEW'`。
-  * **AST 語意錨點推演**：核對 `sanitizeConfig` 緊鄰 `const validActions` 處。
-
-* **TC-DEBT-04｜全檔變數讀寫活性雙向核驗（無 Write-Only 殭屍變數）**
-  * **測試情境**：對比 `v4.3.10` 新增及修改之頂層變數、常數與旗標（`isMusePreviewRunning`、`isPreV2Schema`、`cachedGearCount`、`lastGearPollTimestamp`、`hasWarnedQueueGmFallback`、`pendingStorageCorruptToast`、`pendingQueueCorruptToast`、`toastSettings` 等）之寫入點與讀取點。
-  * **操作步驟**：靜態交叉檢查每個新增／保留變數之 Read Count 是否均 ≥ 1，並確認無僅寫不讀之遺留變數（如舊 `anchor` 已徹底刪除）。
-  * **預期結果**：全部變數讀寫計數均為有效閉環（Read Count ≥ 1），零 Write-Only 殭屍變數。
-  * **AST 語意錨點推演**：核對頂層狀態旗標宣告區與對應消費函式（`handleMusePreviewAction`、`sanitizeConfig`、`updateGearIndicator`、`getQaQueue`、`init`）。
+* **TC-DEBT-03：全新安裝（0 金鑰、無 SDK、無歷史 `bak/` 與 `relay_exports/`）零狀態啟動推演**  
+  * *語意錨點*：頂層 `GENAI_MODE` 區塊、`NovelRegexToolApp.build_tab1`、`NovelRegexToolApp.build_tab3`、`NovelRegexToolApp.relay_export_eng` 與 `NovelRegexToolApp.add_category_to_dict` 處。  
+  * *驗證項目*：推演無任何外部前置資料夾與金鑰下啟動工具並執行 `Tab 3` 建檔或 `Tab 1` 接力匯出時，`os.makedirs(..., exist_ok=True)` 與按需快照解耦是否保證 0 崩潰啟動與閉環運作。
 
 ---
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
+請 QA 嚴格依下列章節結構回傳報告：
+
 #### 3.1 測試環境與涵蓋範圍總覽
-* 報告頂部必須顯式對齊規格四項定錨確認：
-  `目標版本號: 4.3.10 | 目標語系: 繁體中文 (正體中文) ＋ Markdown／多語系程式碼 | By-Design 豁免清單: 見第 1 節 | Profile: Profile-WebScript`
+* 明確複核表頭四項規格定錨：目標版本號 `1.5.7`、目標語系 `Python 3.10+ (Tkinter GUI)`、By-Design 豁免清單適用範圍、Profile `Profile-BackendScript`。
 
 #### 3.2 四大維度逐項檢驗表格
-* 嚴格針對全部靜態案例給出四態終審標籤之一：`[PASS]` ｜ `[PASS (By-Design)]` ｜ `[PASS (Retired)]` ｜ `[FAIL]`；若遇越界、爭議或待補證項目，標註 `[🟡 未決待處置]` 並附說明。禁止於此表填寫 `[HOLD]`。
+| 測項 ID | 驗證目標摘要 | 實體代碼語意錨點 | 靜態白箱推演依據 | 終審標籤 |
+| :--- | :--- | :--- | :--- | :--- |
+| `TC-NEW-01` ～ `TC-DEBT-03` | `{逐項展開}` | `{函式名 內 緊鄰 字面量 處}` | `{邏輯推演結果}` | `[PASS]` ／ `[PASS (By-Design)]` ／ `[PASS (Retired)]` ／ `[FAIL]` ／ `[🟡 未決待處置]` |
+
+*(註：動態實機依賴項目禁止留置於 3.2 佔位，須全數移入下方 3.2.1 專區追蹤)*
 
 #### 3.2.1 🕹️ 人類實機操作核對專區 (Manual Live Verification Area)
 
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | Dola 2500ms 開門早退紅警實測 | `ensureDolaPreviewOpen` 內 緊鄰 `Date.now() - startTime ＞ 2500` 處 | 貼回無卡片或手動攔截展開時逾 2500ms 早退紅警截圖與時間紀錄（承接 `v4.3.9`） | 待回填 |
-| **MV-02** | Grok 檔案卡片開卡、`memoizedProps.text` 與 `"文字"` 標籤轉換實測 | `ensureGrokPreviewOpen`、`extractGrokDrawerFiberViaBridge` 與 `normalizeCodeLanguageTag` | 貼回具檔案卡片帳號之開卡複製日誌，及 `"文字"` 轉 `'text'` 輸出截圖（承接 `v4.3.9`） | 待回填 |
-| **MV-03** | `m1_btn_2`、`m1_btn_3` 與新版 `m1_btn_5`/`m2_btn_1`/`m2_btn_2` 實機切片驗證 | `DEFAULT_CONFIG.aiStudioSettings.modules` 內 `m1_btn_2`～`m2_btn_2` 與 `executeMatchSlice` | 貼回 AI Studio 實機截取四段 Hotfix、`toml`＋`rust` 混排僅取 `rust`（`m1_btn_5`）與僅取 `toml`（`m2_btn_2`）、及前哨 BN（`m2_btn_1`）之結果對照（含 `m1_btn_1.prefix` 等自訂保留驗證） | 待回填 |
-| **MV-04** | Toast 行內外觀即時覆寫與冷啟動雙損毀合併告警 | `showToast` 內 `setProperty` 與 `init()` 雙旗標合併分支 | 貼回免重整變更 Toast 色彩／字級實機截圖，及模擬雙儲存同時損毀觸發單一紅警截圖（承接 `v4.3.9`） | 待回填 |
-| **MV-05** | `QP-Track1-DualLayer-Rescue` 雙層環境脫困實測 | `Storage.get` 與 `getQaQueue` 緊鄰 `readFromLocal = true` 處 | 分別於 DevTools 預設 Context（驗證黃字警告＋`localStorage` 降級）與擴充套件沙盒 Context（驗證 `GM_*` 優先路徑）執行脫困指令並貼回截圖（承接 `v4.3.9`） | 待回填 |
-| **MV-06** | Muse 多卡同頁預覽抽屜切換實測 | `ensureMusePreviewOpen` 內 緊鄰 `needsSwitch` 處 | 於 Muse 預先開啟舊卡片抽屜後切換另一張卡片點擊翡翠綠鍵，驗證 `[data-testid="hatch-file-editor-file-name"]` 比對、關舊重開與輸出一致性 | 待回填 |
-| **MV-07** | Muse 正式版（無探針腳本殘留）雙軌提取與斷行存活性實測 | `Adapters.Muse.getMarkdownAsync` 與 `handleMusePreviewAction` | 停用拋棄式探針腳本後，實測藍鍵／紫鍵單輪去重提取（無雙倍疊加）與綠鍵抽屜 `79` 行無損複製及無卡片降級 | 待回填 |
+| **MV-01** | `FIX-01` 中間區塊外部接力存檔零黏行實機驗證 | `stitch_repair_sections` 內 `normalized_blocks` 與 `save_and_backup_dict` 處 | 貼回執行外部接力存檔後目標字典前後相鄰區塊接縫實況片段（確認含空行、0 黏行、UTF-8 BOM ＋ LF） | 待回填 |
+| **MV-02** | `FIX-02` 分析工具真實日誌切片降噪實機驗證 | `detect_active_repair_sections` 內 `is_analyzer_log` 狀態機處 | 貼回真實含 `目標詞:` 與長 `正則式:` 區塊之分析工具日誌切片結果清單，確認僅命中目標分類 | 待回填 |
+| **MV-03** | `Tab 3` 紅黃綠衝突檢查與原子新增分類實機驗證 | `build_tab3`、`add_category_to_dict` 與 `self.last_task_snapshot = None` 處 | 回填測試 `[沖/衝]`（紅燈）、`[干/幹]`（黃燈＋強制勾選）、`[吊/弔]`（綠燈寫入至雜項前＋`bak/` 備份＋切回 `tab1`）操作結果 | 待回填 |
+| **MV-04** | `1000x750` 視窗與三檔字體無裁切實機渲染驗證 | `build_tab1` `_on_relay_bottom_configure` 與 `build_tab3` 動態 `wraplength` 處 | 確認預設／放大／最大三檔字體下 `tab_relay`、`tab2`、`tab3` 皆無文字截斷與按鈕遮蔽 | 待回填 |
 
 *專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常轉升格 3.3 缺陷並附 4 要素}`*
 
 #### 3.3 🚨 發現之缺陷與異常清單 (Defects & Observations)
-* 凡判定 `[FAIL]` 或發現實機異常者，必須附帶缺陷復現 4 要素（具體語意錨點零行號 ／ 最小復現邏輯推演 ／ 實際行為 vs 預期行為 ／ 置信度標記與證據鏈）。
+凡判定 `[FAIL]` 或回報異常者，必須附帶 **缺陷復現 4 要素**：
+1. **具體代碼位置**：語意錨點格式（嚴禁使用行號）。
+2. **最小復現邏輯推演**：觸發極端前置輸入之逐步步驟。
+3. **實際行為 vs 預期行為**：代碼實體行為佐證與規格要求對比。
+4. **置信度標記與證據鏈**：`🔴 確認缺陷` ／ `🟡 疑似風險` ／ `⚪ 需實機驗證/人審回報`。
 
 #### 3.3.1 🧬 清單外白箱代碼缺陷 (Off-List Static Vulnerabilities)
-* 承接 Phase 0（0.1 至 0.5 項）排查結果於此專屬區塊登錄回報。
+承接 Phase 0（0.1 至 0.5）與變數讀寫雙向稽核發現之清單外靜態問題，在此專屬區塊附 4 要素回報。
 
 #### 3.4 最終 PASS / FAIL 簽核結論與發布建議
-* **階段 6-A 技術封存觸發條件**：當 3.2 表格內全部靜態案例（`TC-NEW`、`TC-REG`、`TC-RISK`、`TC-DEBT`）均達成四態閉環（`[PASS]`／`[PASS (By-Design)]`／`[PASS (Retired)]`）、全檔讀寫活性閉環無誤且無未處置之 `[🟡 未決待處置]` 項時，請主審於結論明確簽發 **【6-A 技術手冊封存核准（解除 ENG 交付責任）】**，並將 3.2.1 專區尚未回填項目獨立移入 **【6-B 維運與動態追蹤待辦】**（`MV-01`～`MV-07` 不得阻礙 6-A 封存）。
-* **雙門禁 Fallback 回退條件**：若 3.2 表格仍存在 `[FAIL]` 或未處置之 `[🟡 未決待處置]`，嚴禁簽發 6-A 封存，須依實況改出具「靜態審查完成，暫緩最終簽核（待處置／待補證）」結論並具體條列阻斷項。
+* **6-A 技術手冊封存（解耦交付責任）**：當 3.2 表格全量靜態案例均達四態閉環標籤、AST 數學閉環無誤且所有 🟡 標記已處置完畢時，立即簽發【6-A 技術手冊封存核准】，解除 ENG 交付責任並允許進入階段 5 與技術手冊封存。
+* **6-B 維運追蹤管理（解耦動態實機）**：3.2.1 專區之 `MV-01` ～ `MV-04` 項目獨立移入【6-B 維運與動態追蹤待辦】，不反向阻礙 6-A 技術封存。
+* **雙門禁 Fallback 回退**：若 3.2 表格仍存在未決之 `[FAIL]` 或 `[🟡 未決待處置]`，嚴禁啟動 6-A 封存，強制退回對應暫緩簽核狀態並開立處置清單。
+
+---
+
+### 4. 執行輸入區 (Data Input)
+
+```Text
+=== TARGET_VERSION: 1.5.7 ===
+=== BASELINE_VERSION: 1.5.6 ===
+=== TARGET_LANGUAGE: Python 3.10+ (Tkinter GUI) ===
+=== PROFILE_TYPE: Profile-BackendScript ===
+=== RETIREMENT_REQUESTED: NO ===
+=== PRD_ACCEPTANCE_SUMMARY: AC-01(頭部版本1.5.7與18鍵Schema保持) / AC-02(FIX-01縫合強制換行正規化零黏行) / AC-03(FIX-02標題純淨萃取與分析工具日誌正則式區塊降噪) / AC-04(FIX-03單行標頭防跨行+AI重複標頭攔截+接力提示初繪寬度) / AC-05(Tab3新增字詞分類總覽/三色防呆/原子插入/快照重置) / AC-06(1000x750與三檔字體無裁切) / AC-07(SDK原樣透傳與雙軌零迴歸) ===
+=== TARGET_CODE_START ===
+（請直接讀取對話中所附之《本地正則修復維護工具 v1.5.7.py》完整原始碼）
+=== TARGET_CODE_END ===
+```
+
+---
+
+### 5. 跨輪次任務切換解除鎖定協定
+完成本 QATP 報告後，保持待命切換能力；若後續接收到技術交接檔特徵文本，立即切換為交接檔審查模式，依 Track 2 AST 口徑執行 `A + B + C + D = N` 數學閉環核驗、變數讀寫活性審查、歷史妥協繼承核驗與安全港檢查。
