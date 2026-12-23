@@ -4,8 +4,8 @@ import sys
 sys.setrecursionlimit(5000)
 
 
-# 頂層版本號規範宣告 (AC-01: 於前 10 行內明確宣告)
-__version__ = "1.5.7"
+# 頂層版本號規範宣告 (AC-HF-01: 於前 10 行內明確宣告)
+__version__ = "1.5.7.1"
 
 
 import copy
@@ -38,17 +38,17 @@ RELAY_EXPORT_DIR = os.path.join(SCRIPT_DIR, "relay_exports")
 
 
 # ---------------------------------------------------------------------------
-# 1. 嘗試導入 Gemini 官方 SDK (google-genai 或 google-generativeai)
+# 1. 嘗試導入 Gemini 官方 SDK (google-genai 或 google-generativeai，H-08 異常降級容錯)
 # ---------------------------------------------------------------------------
 GENAI_MODE = None
 try:
     from google import genai
     GENAI_MODE = "google.genai"
-except ImportError:
+except Exception:
     try:
         import google.generativeai as genai_legacy
         GENAI_MODE = "google.generativeai"
-    except ImportError:
+    except Exception:
         GENAI_MODE = None
 
 
@@ -147,7 +147,7 @@ class Toast:
 
 
 # ---------------------------------------------------------------------------
-# 3. 主應用程式 GUI 類別 (v1.5.7 雙Bug根治 + 輕量加固 + 新增字詞分類精靈)
+# 3. 主應用程式 GUI 類別 (v1.5.7.1 Hotfix：全量縫合守恆 + 外部改檔雜湊門禁 + 關窗/UI加固)
 # ---------------------------------------------------------------------------
 class NovelRegexToolApp:
     CONFIG_FILE = os.path.join(SCRIPT_DIR, "config.json")
@@ -219,7 +219,6 @@ class NovelRegexToolApp:
         # 實例狀態與互斥旗標
         self.is_running = False
         self.last_task_snapshot = None
-        self.rr_counter = 0  # 依序輪動計數器 (保留實例屬性相容性)
 
 
         # 碼錶世代隔離相關實例屬性
@@ -234,7 +233,6 @@ class NovelRegexToolApp:
 
         # Tab 3 純記憶體掃描狀態
         self.tab3_dict_ready = False
-        self.tab3_scanned_dict_path = ""
         self.tab3_existing_sections = OrderedDict()
         self._tab3_last_input_sig = ("", "嚴格修復")
 
@@ -990,10 +988,7 @@ class NovelRegexToolApp:
 
 
         def _on_relay_bottom_configure(event):
-            if self.btn_relay_verify.winfo_exists():
-                btn_w = max(self.btn_relay_verify.winfo_width(), self.btn_relay_verify.winfo_reqwidth())
-            else:
-                btn_w = 220
+            btn_w = max(self.btn_relay_verify.winfo_width(), self.btn_relay_verify.winfo_reqwidth(), 220) if self.btn_relay_verify.winfo_exists() else 220
             lbl_relay_hint.config(wraplength=max(260, event.width - btn_w - 30))
 
 
@@ -1190,7 +1185,7 @@ class NovelRegexToolApp:
 
 
     # -----------------------------------------------------------------------
-    # 頁籤 2: 預設路徑與單帳號階梯管理 (含高精度觸控板保底、Linux 相容與長冷卻設定)
+    # 頁籤 2: 預設路徑與單帳號階梯管理 (含高精度觸控板保底、Linux 相容、長冷卻與策略卡折行)
     # -----------------------------------------------------------------------
     def build_tab2(self, parent):
         tab2_canvas = tk.Canvas(parent, highlightthickness=0)
@@ -1215,7 +1210,7 @@ class NovelRegexToolApp:
         tab2_canvas.configure(yscrollcommand=v_scrollbar.set)
 
 
-        # 滑鼠滾輪事件綁定 (含高精度觸控板 ±1 保底、Linux Button-4/5 與頁籤主動解綁防護)
+        # 滑鼠滾輪事件綁定 (含高精度觸控板 ±1 保底、Linux Button-4/5 與頁籤主動綁定/解綁防護)
         def _on_mousewheel(event):
             try:
                 if self.notebook.select() != str(parent):
@@ -1258,7 +1253,9 @@ class NovelRegexToolApp:
 
         def _on_tab_changed(event=None):
             try:
-                if self.notebook.select() != str(parent):
+                if self.notebook.select() == str(parent):
+                    _bind_tab2_wheel()
+                else:
                     _unbind_tab2_wheel()
             except tk.TclError:
                 pass
@@ -1386,7 +1383,7 @@ class NovelRegexToolApp:
         self.combo_dispatch.bind("<<ComboboxSelected>>", self.on_dispatch_mode_changed)
 
 
-        # 起手策略即時說明看板
+        # 起手策略即時說明看板 (動態 wraplength 防溢出)
         card_disp_frame = tk.Frame(frame_strategy, bg="#f8fafc", highlightbackground="#cbd5e1", highlightthickness=1)
         card_disp_frame.pack(fill=tk.X, padx=2, pady=1)
         self.lbl_card_dispatch = tk.Label(
@@ -1397,9 +1394,14 @@ class NovelRegexToolApp:
             font=self.default_font,
             justify=tk.LEFT,
             anchor="w",
-            padx=8, pady=3
+            padx=8, pady=3,
+            wraplength=900
         )
         self.lbl_card_dispatch.pack(fill=tk.X)
+        card_disp_frame.bind(
+            "<Configure>",
+            lambda e: self.lbl_card_dispatch.config(wraplength=max(320, e.width - 28))
+        )
 
 
         # 3.2 遇阻重試路線選單
@@ -1429,7 +1431,7 @@ class NovelRegexToolApp:
         self.combo_route.bind("<<ComboboxSelected>>", self.on_retry_route_changed)
 
 
-        # 重試路線即時說明看板
+        # 重試路線即時說明看板 (動態 wraplength 防溢出)
         card_route_frame = tk.Frame(frame_strategy, bg="#f8fafc", highlightbackground="#cbd5e1", highlightthickness=1)
         card_route_frame.pack(fill=tk.X, padx=2, pady=1)
         self.lbl_card_retry = tk.Label(
@@ -1440,9 +1442,14 @@ class NovelRegexToolApp:
             font=self.default_font,
             justify=tk.LEFT,
             anchor="w",
-            padx=8, pady=3
+            padx=8, pady=3,
+            wraplength=900
         )
         self.lbl_card_retry.pack(fill=tk.X)
+        card_route_frame.bind(
+            "<Configure>",
+            lambda e: self.lbl_card_retry.config(wraplength=max(320, e.width - 28))
+        )
 
 
         self.refresh_strategy_cards()
@@ -1701,10 +1708,11 @@ class NovelRegexToolApp:
 
         def _on_tab3_changed(event=None):
             try:
-                if self.notebook.select() != str(parent):
-                    _unbind_tab3_wheel()
-                else:
+                if self.notebook.select() == str(parent):
+                    _bind_tab3_wheel()
                     self._refresh_tab3_overview(silent=True)
+                else:
+                    _unbind_tab3_wheel()
             except tk.TclError:
                 pass
 
@@ -1747,7 +1755,7 @@ class NovelRegexToolApp:
 
         def _on_ov_top_configure(event):
             if self.btn_tab3_rescan.winfo_exists():
-                btn_w = max(self.btn_tab3_rescan.winfo_width(), self.btn_tab3_rescan.winfo_reqwidth())
+                btn_w = max(self.btn_tab3_rescan.winfo_width(), self.btn_tab3_rescan.winfo_reqwidth(), 140)
             else:
                 btn_w = 140
             self.lbl_tab3_dict_path.config(wraplength=max(260, event.width - btn_w - 30))
@@ -1969,7 +1977,6 @@ class NovelRegexToolApp:
         dict_path = self.config.get("repair_dict_path", "")
         if not dict_path or not os.path.isfile(dict_path):
             self.tab3_dict_ready = False
-            self.tab3_scanned_dict_path = dict_path
             self.tab3_existing_sections = OrderedDict()
             if hasattr(self, "lbl_tab3_dict_path"):
                 self.lbl_tab3_dict_path.config(text=f"目標字典：{dict_path or '(未設定路徑)'} [⚠️ 檔案不存在]")
@@ -1987,7 +1994,6 @@ class NovelRegexToolApp:
             dict_content = self.read_file_content(dict_path, "嚴格正則修復字典")
             _, orig_sections = self.parse_repair_dict_sections(dict_content, strict_unique=False)
             self.tab3_dict_ready = True
-            self.tab3_scanned_dict_path = dict_path
             self.tab3_existing_sections = orig_sections
 
 
@@ -2013,6 +2019,8 @@ class NovelRegexToolApp:
         except Exception as e:
             self.tab3_dict_ready = False
             self.tab3_existing_sections = OrderedDict()
+            if hasattr(self, "lbl_tab3_dict_path"):
+                self.lbl_tab3_dict_path.config(text=f"目標字典：{dict_path} [⚠️ 讀取失敗]")
             if hasattr(self, "lbl_tab3_sec_count"):
                 self.lbl_tab3_sec_count.config(text="目前已收錄 0 個分類（讀取失敗）")
             if hasattr(self, "txt_tab3_sections"):
@@ -2178,7 +2186,6 @@ class NovelRegexToolApp:
 
 
         self.tab3_dict_ready = True
-        self.tab3_scanned_dict_path = dict_path
         self.tab3_existing_sections = orig_sections
 
 
@@ -2385,11 +2392,11 @@ class NovelRegexToolApp:
 
 
     # -----------------------------------------------------------------------
-    # 【核心演算法 1】字典分組區塊解析器 (FIX-03: 單行防跨行 + 重複標頭嚴格攔截)
+    # 【核心演算法 1】字典分組區塊解析器 (H-06: 水平空白收斂 + 重複標頭嚴格攔截)
     # -----------------------------------------------------------------------
     def parse_repair_dict_sections(self, dict_content: str, strict_unique: bool = False):
         sec_pattern = re.compile(
-            r'^(#\s*={5,}[^\r\n]*\r?\n#\s*\[\s*([^\]\r\n]+?)\s*\][^\r\n]*\r?\n#\s*={5,}[^\r\n]*)',
+            r'^(#[^\S\r\n]*={5,}[^\r\n]*\r?\n#[^\S\r\n]*\x5B[^\S\r\n]*([^\x5D\r\n]+?)[^\S\r\n]*\x5D[^\r\n]*\r?\n#[^\S\r\n]*={5,}[^\r\n]*)',
             re.MULTILINE
         )
         matches = list(sec_pattern.finditer(dict_content))
@@ -2397,7 +2404,7 @@ class NovelRegexToolApp:
 
         if not matches:
             fallback_pattern = re.compile(
-                r'^(#\s*\x5B\s*([^\x5D\r\n]+?)\s*\x5D[^\r\n]*)',
+                r'^(#[^\S\r\n]*\x5B[^\S\r\n]*([^\x5D\r\n]+?)[^\S\r\n]*\x5D[^\r\n]*)',
                 re.MULTILINE
             )
             matches = list(fallback_pattern.finditer(dict_content))
@@ -2581,7 +2588,7 @@ class NovelRegexToolApp:
 
     # -----------------------------------------------------------------------
     # 【核心演算法 4】存檔靜態語法檢查防線
-    # (PCRE2 記憶體寬容臨時中和 + 7 項致命黑名單 + 消除反斜線二義性脫殼)
+    # (PCRE2 記憶體寬容臨時中和 + 13 項致命黑名單 + 消除反斜線二義性脫殼 + H-06 fail-closed 兜底)
     # -----------------------------------------------------------------------
     def validate_dict_syntax(self, dict_text: str):
         current_section = "預設分類"
@@ -2654,7 +2661,7 @@ class NovelRegexToolApp:
                     continue
 
 
-                # 7 項致命語法錯誤黑名單嚴格裁決
+                # 13 項致命語法錯誤黑名單嚴格裁決
                 fatal_tokens = (
                     "unterminated subpattern",
                     "unbalanced parenthesis",
@@ -2685,13 +2692,15 @@ class NovelRegexToolApp:
 
                 # 其餘未歸類之 re.error 採保守阻斷
                 return False, f"正則語法編譯錯誤「{pattern_str}」(第 {line_num} 行): {err_msg}"
+            except Exception as e:
+                return False, f"正則編譯預檢異常「{pattern_str}」(第 {line_num} 行): {str(e)}"
 
 
         return True, ""
 
 
     # -----------------------------------------------------------------------
-    # 【核心演算法 5】記憶體原地原子縫合器 (FIX-01 強制換行正規化 + FIX-03 重複標頭攔截)
+    # 【核心演算法 5】記憶體原地原子縫合器 (H-01 全量集合守恆 + 換行正規化 + 重複標頭攔截)
     # -----------------------------------------------------------------------
     def stitch_repair_sections(self, original_header: str, original_sections: OrderedDict,
                                active_sections: list, ai_output_text: str, is_sliced: bool):
@@ -2699,16 +2708,54 @@ class NovelRegexToolApp:
             raise Exception("微創縫合阻斷：目標字典檔案不含任何分類區塊標頭，無法匹配切片區塊，已終止寫入！")
 
 
-        _, ai_sections_map = self.parse_repair_dict_sections(ai_output_text, strict_unique=True)
+        ai_header, ai_sections_map = self.parse_repair_dict_sections(ai_output_text, strict_unique=True)
 
 
         if not is_sliced or "__ALL__" in original_sections:
-            if len(ai_sections_map) < len(original_sections):
-                raise Exception(
-                    f"全量覆蓋阻斷：AI 輸出分類數 ({len(ai_sections_map)}) 少於原字典分類數 ({len(original_sections)})！"
-                    f"檢測到模型偷懶截斷，已終止覆蓋以防壞檔。"
-                )
-            return ai_output_text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n"
+            if "__ALL__" not in original_sections:
+                orig_clean_map = {k.replace(" ", ""): k for k in original_sections.keys()}
+                ai_clean_set = {k.replace(" ", "") for k in ai_sections_map.keys()}
+                missing_secs = [
+                    orig_name for clean_k, orig_name in orig_clean_map.items()
+                    if clean_k not in ai_clean_set
+                ]
+                if missing_secs:
+                    raise Exception(
+                        f"全量覆蓋阻斷：AI 輸出遺失或擅改原字典分類 [{', '.join(missing_secs)}]！"
+                        f"已終止覆蓋以防壞檔。"
+                    )
+                if len(ai_sections_map) < len(original_sections):
+                    raise Exception(
+                        f"全量覆蓋阻斷：AI 輸出分類數 ({len(ai_sections_map)}) 少於原字典分類數 ({len(original_sections)})！"
+                        f"檢測到模型偷懶截斷，已終止覆蓋以防壞檔。"
+                    )
+            else:
+                if len(ai_sections_map) < len(original_sections):
+                    raise Exception(
+                        f"全量覆蓋阻斷：AI 輸出分類數 ({len(ai_sections_map)}) 少於原字典分類數 ({len(original_sections)})！"
+                        f"檢測到模型偷懶截斷，已終止覆蓋以防壞檔。"
+                    )
+                if "__ALL__" in ai_sections_map:
+                    return ai_output_text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n"
+
+
+            normalized_header = ""
+            if ai_header and ai_header.strip():
+                normalized_header = ai_header.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n\n"
+
+
+            normalized_blocks = []
+            items = list(ai_sections_map.values())
+            total_items = len(items)
+            for idx, sec_body in enumerate(items):
+                cleaned_body = sec_body.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+                if idx < total_items - 1:
+                    normalized_blocks.append(cleaned_body + "\n\n")
+                else:
+                    normalized_blocks.append(cleaned_body + "\n")
+
+
+            return normalized_header + "".join(normalized_blocks)
 
 
         new_sections = OrderedDict(original_sections)
@@ -2758,7 +2805,7 @@ class NovelRegexToolApp:
 
 
     # -----------------------------------------------------------------------
-    # 提示詞雙軌自適應路徑嗅探引擎
+    # 提示詞雙軌自適應路徑嗅探引擎 (含 H-05 關窗 root.after 守衛)
     # -----------------------------------------------------------------------
     def resolve_prompt_path(self, configured_path: str, role_type: str) -> str:
         if configured_path and os.path.isfile(configured_path):
@@ -2834,25 +2881,49 @@ class NovelRegexToolApp:
             self.save_config()
 
 
+            def _sync_eng_entry(p=best_file_path):
+                try:
+                    if self.root.winfo_exists() and hasattr(self, "entry_eng_path") and self.entry_eng_path.winfo_exists():
+                        self.entry_eng_path.delete(0, tk.END)
+                        self.entry_eng_path.insert(0, p)
+                except tk.TclError:
+                    pass
+
+
+            def _sync_qa_entry(p=best_file_path):
+                try:
+                    if self.root.winfo_exists() and hasattr(self, "entry_qa_path") and self.entry_qa_path.winfo_exists():
+                        self.entry_qa_path.delete(0, tk.END)
+                        self.entry_qa_path.insert(0, p)
+                except tk.TclError:
+                    pass
+
+
             if role_type_lower == "eng" and hasattr(self, "entry_eng_path"):
-                self.root.after(0, lambda p=best_file_path: (
-                    self.entry_eng_path.delete(0, tk.END),
-                    self.entry_eng_path.insert(0, p)
-                ))
+                try:
+                    if self.root.winfo_exists():
+                        self.root.after(0, _sync_eng_entry)
+                except tk.TclError:
+                    pass
             elif role_type_lower == "qa" and hasattr(self, "entry_qa_path"):
-                self.root.after(0, lambda p=best_file_path: (
-                    self.entry_qa_path.delete(0, tk.END),
-                    self.entry_qa_path.insert(0, p)
-                ))
+                try:
+                    if self.root.winfo_exists():
+                        self.root.after(0, _sync_qa_entry)
+                except tk.TclError:
+                    pass
 
 
-            self.root.after(0, lambda fn=best_file_name: Toast.show(
-                self.root,
-                f"💡 提示詞已自動適配最新版：\n[{fn}]",
-                duration=2500,
-                bg="#2563eb",
-                fg="#ffffff"
-            ))
+            try:
+                if self.root.winfo_exists():
+                    self.root.after(0, lambda fn=best_file_name: Toast.show(
+                        self.root,
+                        f"💡 提示詞已自動適配最新版：\n[{fn}]",
+                        duration=2500,
+                        bg="#2563eb",
+                        fg="#ffffff"
+                    ))
+            except tk.TclError:
+                pass
 
 
         return best_file_path
@@ -2898,7 +2969,7 @@ class NovelRegexToolApp:
 
 
     # -----------------------------------------------------------------------
-    # 任務快照封裝演算法 (Main Thread 完成按需提示詞解析、切片與高負載前哨檢測)
+    # 任務快照封裝演算法 (Main Thread 按需提示詞解析、切片、H-02 雜湊指紋與高負載前哨檢測)
     # -----------------------------------------------------------------------
     def create_task_snapshot(self, require_eng_prompt: bool = True, require_qa_prompt: bool = True) -> dict:
         self._warn_unsaved_path_diffs(self.config)
@@ -2921,6 +2992,10 @@ class NovelRegexToolApp:
 
 
         dict_full_content = self.read_file_content(repair_dict_path, "嚴格正則修復字典")
+        normalized_orig_dict = dict_full_content.replace("\r\n", "\n").replace("\r", "\n")
+        orig_dict_sha256 = hashlib.sha256(normalized_orig_dict.encode("utf-8")).hexdigest()
+
+
         orig_header, orig_sections = self.parse_repair_dict_sections(dict_full_content, strict_unique=False)
         active_secs = self.detect_active_repair_sections(log_content, list(orig_sections.keys()))
         sliced_dict_text, is_sliced = self.slice_repair_sections(orig_sections, active_secs, orig_header)
@@ -2961,6 +3036,7 @@ class NovelRegexToolApp:
             "candidate_profiles": candidate_profiles,
             "primary_model": primary_model,
             "repair_dict_path": repair_dict_path,
+            "orig_dict_sha256": orig_dict_sha256,
             "eng_prompt_path": eng_prompt_path,
             "qa_prompt_path": qa_prompt_path,
             "original_header": orig_header,
@@ -3055,7 +3131,7 @@ class NovelRegexToolApp:
 
 
     # -----------------------------------------------------------------------
-    # API 連通性測試探針 (優先測試頂部選定帳號，含 BK-SISTER-03 回退提示與接力引導)
+    # API 連通性測試探針 (優先測試頂部選定帳號，含 BK-SISTER-03/04 守衛與接力引導)
     # -----------------------------------------------------------------------
     def test_api_connection(self):
         if self.is_running:
@@ -3129,13 +3205,17 @@ class NovelRegexToolApp:
                 self._stop_stopwatch()
 
 
-                self.root.after(0, lambda: Toast.show(
-                    self.root,
-                    f"✅ API 通暢！[{a_name}] 模型 [{m}] 回應正常 ({cost_t}s)",
-                    duration=2200,
-                    bg="#10b981",
-                    fg="#ffffff"
-                ))
+                try:
+                    if self.root.winfo_exists():
+                        self.root.after(0, lambda: Toast.show(
+                            self.root,
+                            f"✅ API 通暢！[{a_name}] 模型 [{m}] 回應正常 ({cost_t}s)",
+                            duration=2200,
+                            bg="#10b981",
+                            fg="#ffffff"
+                        ))
+                except tk.TclError:
+                    pass
                 self.update_status(f"💡 API 就緒 [{a_name} | {m} / {cost_t}s]", fg_color="#059669")
             except Exception as e:
                 self._stop_stopwatch()
@@ -3987,6 +4067,10 @@ class NovelRegexToolApp:
             Toast.show(self.root, "⚠️ 外部接力文字框為空，請先貼入外部 AI 回覆內容！", bg="#f59e0b", fg="#000000")
             return
         self._update_text_box(self.txt_stage1, relay_text)
+        # H-03：清除舊 Stage 2 數位印章與 Meta，避免新 Stage 1 提案下殘留過期印章
+        if self.last_task_snapshot is not None:
+            self.last_task_snapshot.pop("s2_hash", None)
+            self.last_task_snapshot.pop("s2_meta", None)
         self.frame_s1.config(text="階段一：工程師修復提案預覽 (Stage 1) [外部接力貼入]")
         self.nb_preview.select(self.tab_preview)
         Toast.show(
@@ -4107,14 +4191,25 @@ class NovelRegexToolApp:
             return
 
 
-        # 檢查並同步/補建基準快照 (確保日誌與目標字典路徑與當前畫面一致)
+        # H-02：檢查並同步/補建基準快照 (確保日誌、字典路徑與磁碟雜湊指紋與當前狀態一致)
         current_log = self.txt_log.get("1.0", tk.END).strip()
         current_dict_path = self._norm_path_or_empty(self.config.get("repair_dict_path", ""))
         need_rebuild = (
             self.last_task_snapshot is None
+            or not self.last_task_snapshot.get("orig_dict_sha256")
             or self.last_task_snapshot.get("log_content", "") != current_log
             or self._norm_path_or_empty(self.last_task_snapshot.get("repair_dict_path", "")) != current_dict_path
         )
+        if not need_rebuild and current_dict_path and os.path.isfile(current_dict_path):
+            try:
+                disk_content = self.read_file_content(current_dict_path, "嚴格正則修復字典")
+                disk_sha256 = hashlib.sha256(
+                    disk_content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+                ).hexdigest()
+                if disk_sha256 != self.last_task_snapshot.get("orig_dict_sha256"):
+                    need_rebuild = True
+            except Exception:
+                need_rebuild = True
 
 
         if need_rebuild:
@@ -4164,7 +4259,7 @@ class NovelRegexToolApp:
                     return
 
 
-        # 3. 記憶體試縫合預演 (檢驗缺塊、重複標頭與雙重分類數量守恆門禁)
+        # 3. 記憶體試縫合預演 (檢驗缺塊、全量原分類守恆、重複標頭與雙重分類數量守恆門禁)
         try:
             self.stitch_repair_sections(
                 original_header=snapshot["original_header"],
@@ -4211,7 +4306,7 @@ class NovelRegexToolApp:
 
 
     # -----------------------------------------------------------------------
-    # 【安全存檔演算法】(共用靜態檢驗 + 印章核驗 + 動態重讀換檔再解析縫合 + 雙保險原子落盤)
+    # 【安全存檔演算法】(共用靜態檢驗 + 印章核驗 + H-02 外部修改雜湊門禁 + 換檔再解析縫合 + 原子落盤)
     # -----------------------------------------------------------------------
     def save_and_backup_dict(self):
         if self.is_running:
@@ -4292,9 +4387,32 @@ class NovelRegexToolApp:
             return
 
 
-        # 比對目標路徑是否變更，若指向新目標檔則重讀再解析
+        # H-02：比對目標路徑與磁碟指紋，同路徑必重讀並校驗 SHA-256 防外部修改覆蓋；換檔則執行再解析縫合
         snap_dict_path = self._norm_path_or_empty(self.last_task_snapshot.get("repair_dict_path", ""))
         if dict_path == snap_dict_path:
+            try:
+                current_disk_content = self.read_file_content(dict_path, "目標修復字典")
+            except Exception as e:
+                err_txt = f"讀取目標字典失敗: {str(e)}"
+                Toast.show(self.root, f"❌ {err_txt}", duration=3500, bg="#ef4444", fg="#ffffff")
+                self._show_alert_banner("目標字典讀取失敗", str(e))
+                return
+
+
+            current_disk_sha256 = hashlib.sha256(
+                current_disk_content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+            ).hexdigest()
+            expected_orig_sha256 = self.last_task_snapshot.get("orig_dict_sha256")
+            if not expected_orig_sha256 or current_disk_sha256 != expected_orig_sha256:
+                err_txt = (
+                    "寫入阻斷：目標字典檔案在任務啟動後曾被外部修改，"
+                    "為防止覆蓋遺失變更已終止寫入！請重新執行任務或重新驗證外部成果。"
+                )
+                Toast.show(self.root, f"❌ {err_txt}", duration=3800, bg="#ef4444", fg="#ffffff")
+                self._show_alert_banner("外部修改衝突阻斷", err_txt, show_goto_relay=False)
+                return
+
+
             target_header = self.last_task_snapshot["original_header"]
             target_sections = self.last_task_snapshot["original_sections"]
         else:
@@ -4308,7 +4426,7 @@ class NovelRegexToolApp:
                 return
 
 
-        # 記憶體原地原子縫合 (實裝雙重分類數量守恆物理熔斷門禁 + FIX-01 換行正規化 + FIX-03 重複攔截)
+        # 記憶體原地原子縫合 (實裝雙重分類數量守恆物理熔斷門禁 + H-01 全量集合守恆/換行正規化 + 重複攔截)
         try:
             final_stitched_dict = self.stitch_repair_sections(
                 original_header=target_header,
@@ -4347,6 +4465,14 @@ class NovelRegexToolApp:
 
 
             os.replace(temp_file_path, dict_path)
+
+
+            # H-02：同步更新快照基準雜湊與解析結構，保持同檔或換檔一致性
+            new_header, new_sections = self.parse_repair_dict_sections(normalized_lf, strict_unique=False)
+            self.last_task_snapshot["orig_dict_sha256"] = hashlib.sha256(normalized_lf.encode("utf-8")).hexdigest()
+            self.last_task_snapshot["original_header"] = new_header
+            self.last_task_snapshot["original_sections"] = new_sections
+            self.last_task_snapshot["repair_dict_path"] = dict_path
 
 
             # 存檔覆蓋成功，自癒關閉告警橫幅並同步刷新 Tab 3 總覽
