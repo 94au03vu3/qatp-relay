@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AI 雙模式乾淨複製器
 // @namespace    https://github.com/
-// @version      4.3.11
-// @description  精準過濾 AI 思考過程與工具欄雜訊，一鍵複製 Markdown。支援 ChatGPT、Claude、DeepSeek、通義千問、Kimi、Google AI Studio、智譜 AI、Mistral AI Playground、Perplexity AI、Z.AI、MiniMax Agent、Dola、小米 MiMo、Grok 及 Muse 旗艦 15 合 1（含 Claude、Qwen、Z.AI、MiniMax、Dola、Grok、Muse 7 站雙軌抽屜直取）。v4.3.11 重構 getMuseLastCard() 改採全域檔案卡片末項優先與氣泡倒序備援（解決末輪問候贅字吞噬卡片），並重構 getClaudeDeliverableText() 為三階梯防線（活 DOM 右半側 Prose/CM/Pre 直取 ➔ 具語意與剪貼簿差量驗真之複製鈕 ➔ 同源 iframe 穿透備援，拔除外殼誤抓與無語意 SVG 盲點），完整保留既有 15 站與安全基線。
+// @version      4.3.11.1
+// @description  精準過濾 AI 思考過程與工具欄雜訊，一鍵複製 Markdown。支援 ChatGPT、Claude、DeepSeek、通義千問、Kimi、Google AI Studio、智譜 AI、Mistral AI Playground、Perplexity AI、Z.AI、MiniMax Agent、Dola、小米 MiMo、Grok 及 Muse 旗艦 15 合 1（含 Claude、Qwen、Z.AI、MiniMax、Dola、Grok、Muse 7 站雙軌抽屜直取）。v4.3.11.1 承接 v4.3.11 並補齊三項防禦性硬化：Claude 第一防線排除對話氣泡血緣祖先、Muse getMuseLastCard() 補齊 aside 排除與可視性檢查、Claude handleClaudePreviewAction() 補齊併發互斥鎖與第二防線點擊 try/catch 防護，完整保留既有 15 站與安全基線。
 // @author       Frontend Integration Engineering Team
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -54,7 +54,7 @@
 
 
     // ==========================================
-    // 0. 全局常數與預設資料結構 (Global Config v4.3.11)
+    // 0. 全局常數與預設資料結構 (Global Config v4.3.11.1)
     // ==========================================
     const CONFIG_KEY = 'ai_copy_global_config_v3';
     const QA_QUEUE_KEY = 'ai_copy_qa_queue_v1';
@@ -3974,9 +3974,21 @@
 
 
     function getMuseLastCard() {
-        const globalCards = Array.from(document.querySelectorAll('span[data-testid^="hatch-chat-file-card-"][role="button"]')).filter(c => {
-            return !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`) && !c.closest(`#${MODAL_OVERLAY_ID}`);
-        });
+        const isValidMuseCard = (c) => {
+            if (!c) return false;
+            if (c.closest('aside') || c.closest(`#${UI_CONTAINER_ID}`) || c.closest(`#${FLOATING_ORB_ID}`) || c.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+            try {
+                const cs = window.getComputedStyle(c);
+                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+                const rect = c.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            } catch (_) {
+                return false;
+            }
+        };
+
+
+        const globalCards = Array.from(document.querySelectorAll('span[data-testid^="hatch-chat-file-card-"][role="button"]')).filter(isValidMuseCard);
         if (globalCards.length > 0) {
             return globalCards[globalCards.length - 1];
         }
@@ -3984,9 +3996,7 @@
 
         const aiNodes = Adapters.Muse.getAiNodes().slice().reverse();
         for (const node of aiNodes) {
-            const bubbleCards = Array.from(node.querySelectorAll('[data-testid*="file-card"]')).filter(c => {
-                return !c.closest(`#${UI_CONTAINER_ID}`) && !c.closest(`#${FLOATING_ORB_ID}`) && !c.closest(`#${MODAL_OVERLAY_ID}`);
-            });
+            const bubbleCards = Array.from(node.querySelectorAll('[data-testid*="file-card"]')).filter(isValidMuseCard);
             if (bubbleCards.length > 0) {
                 return bubbleCards[bubbleCards.length - 1];
             }
@@ -4521,6 +4531,7 @@
         // 第一防線：活 DOM 右半側專屬容器直取 (div.prose, .cm-content, pre code, pre)
         const rawCandidates = Array.from(document.querySelectorAll('div.prose, .cm-content, pre code, pre')).filter(el => {
             if (el.closest(`#${UI_CONTAINER_ID}`) || el.closest(`#${FLOATING_ORB_ID}`) || el.closest(`#${MODAL_OVERLAY_ID}`)) return false;
+            if (el.closest('.standard-markdown, [class*="font-claude-message"], [data-testid="user-message"], [class*="user-message"]')) return false;
             try {
                 const cs = window.getComputedStyle(el);
                 if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
@@ -4613,9 +4624,9 @@
 
 
                 if (canReadBefore) {
-                    targetBtn.click();
-                    await new Promise(r => setTimeout(r, 200));
                     try {
+                        targetBtn.click();
+                        await new Promise(r => setTimeout(r, 200));
                         const afterClip = await navigator.clipboard.readText();
                         if (typeof afterClip === 'string' && afterClip.trim().length > 0 && afterClip !== beforeClip) {
                             const normalizedClip = afterClip.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -4625,7 +4636,7 @@
                             }
                         }
                     } catch (clipErr) {
-                        console.warn('⚠️ [AI Copy] Claude 剪貼簿差量讀回受阻，轉入第三防線:', clipErr);
+                        console.warn('⚠️ [AI Copy] Claude 複製按鈕點擊或剪貼簿差量讀回受阻，轉入第三防線:', clipErr);
                     }
                 }
             }
@@ -4685,15 +4696,24 @@
     }
 
 
+    let isClaudePreviewRunning = false;
+
+
     async function handleClaudePreviewAction() {
-        const text = await getClaudeDeliverableText();
-        if (!text || !text.trim()) {
-            showToast('⚠️ 右側無 Artifacts 成果物，已為您複製最後對話內容！', false, 2600);
-            await handleCopyAction('SINGLE_CLEAN');
-            return;
+        if (isClaudePreviewRunning) return;
+        isClaudePreviewRunning = true;
+        try {
+            const text = await getClaudeDeliverableText();
+            if (!text || !text.trim()) {
+                showToast('⚠️ 右側無 Artifacts 成果物，已為您複製最後對話內容！', false, 2600);
+                await handleCopyAction('SINGLE_CLEAN');
+                return;
+            }
+            copyToClipboard(text);
+            showToast(`✅ 已複製右側 Artifacts 成果物 (共 ${text.length} 字)！`);
+        } finally {
+            isClaudePreviewRunning = false;
         }
-        copyToClipboard(text);
-        showToast(`✅ 已複製右側 Artifacts 成果物 (共 ${text.length} 字)！`);
     }
 
 
@@ -6731,7 +6751,7 @@
 
 
         const title = document.createElement('span');
-        title.textContent = '⚙️ AI 雙模式乾淨複製器 - 參數設定管理器 v4.3.11';
+        title.textContent = '⚙️ AI 雙模式乾淨複製器 - 參數設定管理器 v4.3.11.1';
 
 
         const btnCloseX = document.createElement('button');
