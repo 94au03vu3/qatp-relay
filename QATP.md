@@ -147,50 +147,57 @@
 
 ## 貳、QA 測試驗證任務書
 
-* **目標版本號**：`v1.4.1`
-* **基準版本號**：`v1.4`
-* **受審標的基線**：本次提交之完整實檔 `probe-dispatcher.js`（v1.4.1：含 `process.exit(2)`、`matchExactUrl` Hash 精準比對、`runBrave` `navCmdId`／`navigatedWithinDocument` 收斂）、`執行探針.bat`（v1.4.1：含入口先啟 AHK、`equ 2` 退出分流）與 `最新檔案極速發射器.ahk2`（v1.4.1：含 `#SingleInstance Ignore` 與標題更新）。
+* **目標版本號**：`v1.4.1.2`
+* **基準版本號**：`v1.4`（承接 `v1.4.1` 與 `v1.4.1.1` 整合演進，本任務書已完全吸收所有修補項，為本輪唯一驗收基線）
+* **受審標的基線**：三支獨立完整實檔 `probe-dispatcher.js`（`v1.4.1.2`）、`執行探針.bat`（`v1.4.1.2`）與 `最新檔案極速發射器.ahk2`（`v1.4.1.2`）。
 
-### Phase 0：實測靶標身分與靜態核對（必填前置）
-請於測試報告頂部如實回報以下三支待測實檔之實測身分資訊（字數與位元組數請明確標註單位，不作跨工具換算）：
+### Phase 0：實測靶標身分與靜態編碼核對（必填前置）
+請於測試報告頂部如實回報各受審實檔之實測身分資訊（字數與位元組數請明確標明單位；若為合併檔或無計算工具環境，請依實際取得狀態如實降級聲明）：
 1. **實測頭部前 10 行法定版本宣告**：
-   * `probe-dispatcher.js`（須含 `// @version      1.4.1`）
-   * `執行探針.bat`（須含 `:: Version: 1.4.1`）
-   * `最新檔案極速發射器.ahk2`（須含 `; Version: 1.4.1`）
-2. **檔案總行數與位元組數**（若測試環境具 CLI／雜湊工具，可加列依嚴格正規化口徑：嚴格 UTF-8 解碼 ➔ 剝除 UTF-8 BOM ➔ CRLF／孤立 CR 轉 LF 計算之 SHA-256 前 8 碼）。
-3. **檔案編碼與安全靜態複核**：
-   * `[QP-Track3-Bat-Encoding]`：以十六進位或編碼工具驗證磁碟上的 `執行探針.bat` 為 **UTF-8 無 BOM**（前 3 位元組不得為 `EF BB BF`），且無新增獨立 `--user-data-dir` 參數或外包 IIFE。
+   * `probe-dispatcher.js`：第 2 行須為 `// @version      1.4.1.2`
+   * `執行探針.bat`：第 2 行須為 `:: Version: 1.4.1.2`
+   * `最新檔案極速發射器.ahk2`：第 3 行須為 `; Version: 1.4.1.2`（且 `MainGui` 標題含 `v1.4.1.2`）
+2. **檔案總行數與位元組數**（若具備工具，加列依嚴格正規化口徑：嚴格 UTF-8 解碼 ➔ 剝除 UTF-8 BOM ➔ CRLF／孤立 CR 統一轉 LF ➔ 檔尾正規化為單一 LF 計算之 SHA-256 前 8 碼）。
+3. **`[QP-Track3-Bat-Encoding]`（編碼、紅線與語法靜態檢查）**：
+   * 磁碟上 `執行探針.bat` 必須為 **UTF-8 無 BOM**（前 3 位元組不得為 `EF BB BF`）且建議為 CRLF 行尾。
+   * `最新檔案極速發射器.ahk2` 啟動 Brave 命令列嚴禁出現 `--user-data-dir`。
+   * `probe-dispatcher.js` 兩引擎（`Runtime.evaluate` 與 `script.evaluate`）必須直接傳入 `probeCode` 原文，嚴禁外包 IIFE；並執行 `node --check probe-dispatcher.js` 驗證零語法錯誤。
 
-### Phase 1：SendTo 入口分流與 AHK 單例防呆驗證（Profile-DesktopScript ＋ CLI）
+### Phase 1：SendTo 分流、剪貼簿專碼 3 與 AHK 防護驗證（Profile-DesktopScript ＋ CLI）
 1. **`[QP-Track3-SendTo-Cold]`（冷啟動 SendTo 不卡黑窗並喚起 AHK）**
-   * **前置條件**：關閉所有 AHK 實例與所有 Brave／除錯瀏覽器進程。
-   * **操作步驟**：對下載目錄內任一合法 `.js` 探針右鍵執行 `傳送到 (SendTo) -> 執行探針`。
-   * **預期結果**：`cmd.exe` 黑窗於偵測連線失敗（退出碼 `2`）後**自動關閉**，嚴禁停留在 `pause` 黑窗；不暫存或自動補射該 `.js`；同時成功啟動 `最新檔案極速發射器.ahk2`（v1.4.1），並跳出 Brave 9222 除錯啟動檢查確認視窗。
-2. **`[QP-Track3-SendTo-Hot]`（熱啟動 SendTo 秒射與 AHK 狀態保真）**
-   * **前置條件**：透過 AHK 開啟除錯模式 Brave（Port 9222）；刻意將 AHK 介面切換至 `Firefox (9223)` 並於「指定目標網址」列貼入一段測試網址（不關閉 AHK）。
-   * **操作步驟**：對任一可執行 `.js` 探針右鍵執行 `傳送到 -> 執行探針`。
-   * **預期結果**：探針正常注入 Brave 9222 並寫入 `probe_result.json` 及系統剪貼簿（中文與換行符 `\r\n`／`\n` 完整無亂碼）；同時既有 AHK 視窗**無重複實例警告彈窗**、**不被重啟**，原本切換之 Firefox 選項與目標網址列文字完整保留未被洗掉。
-3. **`[QP-Track3-SendTo-Error]`（非連線錯誤保留 CMD 診斷）**
-   * **前置條件**：除錯模式 Brave（Port 9222）已開啟。
-   * **操作步驟**：對一支故意含有語法錯誤（如未閉合括號或 `throw new Error("test")`）的 `.js` 檔執行 `傳送到 -> 執行探針`；另於 `cmd.exe` 測試執行 `執行探針.bat "不存在的路徑.js"`。
-   * **預期結果**：`probe-dispatcher.js` 回傳退出碼 `1`，CMD 黑窗必須**停留於 `pause`（請按任意鍵繼續...）**並清楚顯示錯誤詳情，不自動關閉。
-4. **`[QP-Track3-DoubleClick-Batch]`（雙擊啟動與多螢幕 DPI 檢視）**
-   * **前置條件**：AHK 未開啟；測試於 Windows 10 22H2 螢幕 3（150%）與螢幕 1／2／4（100%）環境。
-   * **操作步驟**：直接雙擊 `執行探針.bat`，並將 AHK GUI 視窗拖曳至 150% 與 100% 螢幕檢視。
-   * **預期結果**：`執行探針.bat` 喚起 AHK 後黑窗立即自動關閉；GUI 標題顯示 `v1.4.1`，各文字與按鈕無裁切或重疊。
+   * **操作**：關閉 AHK 與所有 Brave 進程，對任一合法 `.js` 右鍵執行 `傳送到 -> 執行探針`。
+   * **預期**：`runBrave` 因連線拒絕以 `process.exit(2)` 退出；`.bat` 命中 `if %errorlevel% equ 2 exit /b 0` 自動關閉 CMD 黑窗（禁止停留 `pause`、禁止背景排隊補射）；成功喚起 AHK `v1.4.1.2` 並觸發開機 Brave 除錯啟動檢查。
+2. **`[QP-Track3-SendTo-Hot]`（熱啟動 SendTo、過期報告清理與鎖檔容錯）**
+   * **操作**：開啟除錯 Brave (`9222`) 與 AHK（刻意切換為 Firefox `9223` 並於網址列填入測試字元）；分別測試回傳含 `capturedReport` 與不含 `capturedReport` 之探針，並測試當 `last_report.txt` 被其他程式鎖定時執行無報告探針。
+   * **預期**：`#SingleInstance Ignore` 靜默保真，無重複彈窗且不洗掉 AHK 既有狀態；正常時寫入 `probe_result.json`、`last_report.txt`（無報告時清除舊檔）與 Base64 剪貼簿（中文與換行無損）；`last_report.txt` 遭鎖定時僅輸出警告，**嚴禁中斷後續剪貼簿寫入**。
+3. **`[QP-Track3-SendTo-Error]`（非連線異常保留 CMD 診斷）**
+   * **操作**：除錯 Brave 已開下，送入含語法錯誤之 `.js`、不存在路徑、或模擬 `/json/list` 5 秒 `TimeoutError`／HTTP 非 2xx／非陣列回應。
+   * **預期**：一律走 `process.exit(1)`，`.bat` 落入 `if errorlevel 1 pause` 保留黑窗顯示錯誤詳情。
+4. **`[QP-Track3-Clipboard-FailCode3]`（剪貼簿失敗專碼 3 與防偽報）**
+   * **操作**：模擬 PowerShell `Set-Clipboard` 擲出異常、空白輸入或阻塞超過 10 秒超時（分別於 `SendTo` 與 AHK 熱鍵路徑檢視）。
+   * **預期**：`probe_result.json` 仍正常落盤；Node 輸出警告並以 **`process.exit(3)`** 結束（超時須終止子進程不懸停）；`.bat` 因 `3 >= 1` 且不等於 `2` 而停留 `pause` 顯示警告；AHK 進入 `exitCode == 3` 分支顯示警告狀態與 `TrayTip`，**嚴禁播放成功音效或宣稱已寫入剪貼簿**。
+5. **`[QP-Track3-DoubleClick-Batch]`（雙擊無參啟動與混合 DPI 檢視）**
+   * **操作**：無參數雙擊 `執行探針.bat`，將 AHK 視窗於 Windows 10 22H2 螢幕 3 (`150%`) 與螢幕 1／2／4 (`100%`) 間拖曳檢視。
+   * **預期**：CMD 黑窗喚起 AHK 後即自動關閉；GUI 標題顯示 `v1.4.1.2`，字元與控制項無裁切或重疊。
+6. **`[QP-Track3-AHK-Hardening]`（溫和重啟、互斥鎖、等價熱鍵與非 JS 防護）**
+   * **操作**：① 一般版 Brave 開啟下觸發溫和重啟，模擬逾時 8 秒未退出；② 發射中連點按鈕／熱鍵並嘗試切換單選鈕；③ 綁定等價修飾鍵順序（如 `^!a` 改 `!^a`）或語法錯誤熱鍵；④ `--override-url` 貼入含雙引號字串；⑤ 觸發 `.py`／`.ahk2` 路徑及缺執行環境異常。
+   * **預期**：① 等候 8 秒後跳出置頂二次確認，選「否」取消不強殺、選「是」才清理；② `IsDispatching` 攔截重入且 `RadioBrave`／`RadioFirefox` 發射期間禁用、`finally` 必釋放；③ 等價熱鍵不誤關原鍵、非法熱鍵保留舊鍵；④ 雙引號遭剝除；⑤ 非 JS 分支具 `try / catch` 回報、工作目錄為 `A_ScriptDir`、`.py` 採 `/c` 不永久鎖死互斥旗標。
 
-### Phase 2：SPA Hash 路由與雙引擎零回歸驗證
-1. **`[QP-SPA-Hash-ExactMatch]`（階梯 1 SPA Hash 精準隔離）**
-   * **前置條件**：分別於 Brave（9222）與 Firefox（9223）同時開啟分頁 A：`https://mimo.mi.com/studio/#/`（排在分頁列較前位置）與分頁 B：`https://mimo.mi.com/studio/#/chat/test01`。
-   * **操作步驟**：發射首部宣告 `// @targetUrl https://mimo.mi.com/studio/#/chat/test01` 且回傳 `location.href` 的測試探針（Brave 與 Firefox 分別實測）。
-   * **預期結果**：階梯 1 必須精準命中分頁 B（`#/chat/test01`）原地注入且不重整頁面，嚴禁誤射排在前面的分頁 A（`#/`）。
-2. **`[QP-SPA-Hash-SameDocNav]`（階梯 2 同頁 Hash 導航防懸停）**
-   * **前置條件**：瀏覽器僅開啟分頁 A：`https://mimo.mi.com/studio/#/`（無 `#/chat/test02` 分頁）。
-   * **操作步驟**：發射首部宣告 `// @targetUrl https://mimo.mi.com/studio/#/chat/test02` 之探針（Brave 9222 與 Firefox 9223 分別實測）。
-   * **預期結果**：兩引擎皆落入階梯 2 並觸發導航至 `#/chat/test02`；Brave 須經 `navigatedWithinDocument`／無 `loaderId` 收斂機制於 1.5 秒緩衝後順利完成注入並寫入結果（**嚴禁無限懸停**）；Firefox BiDi 亦須正常完成導航與注入，且結尾順利釋放 Session。
-3. **`[QP-Regression-Root-Override]`（既有根網域防洗頁、同源覆寫與單一設定檔回歸）**
-   * **操作步驟**：
-     1. 於開啟對話子頁的 `claude.ai`（或同類根網域站點）發射僅宣告 `// @targetUrl https://claude.ai` 之探針。
-     2. 於 AHK 網址列填入同源網址與異源網址分別觸發 `--override-url`。
-     3. 透過 AHK 溫和重啟一般版 Brave 切換至除錯 Brave，檢查目標網站登入態與擴充功能。
-   * **預期結果**：純根網域探針原地注入不跳回首頁；`--override-url` 同源覆寫生效、異源安全略過且不修改磁碟 `.js` 原檔；Brave 原有免安裝設定檔登入態完整保留；熱鍵 `sc122` 在 Brave 與 Firefox 雙引擎皆可正常切換與收發音效／寫入 `probe_result.json`、`last_report.txt` 及剪貼簿。
+### Phase 2：SPA Hash、CMoney 邊界、雙引擎容錯與回歸驗證
+1. **`[QP-SPA-Hash-ExactMatch]`（SPA Hash 階梯 1 精準隔離與具名查詢參數）**
+   * **操作**：於 Brave 與 Firefox 同開分頁 A：`https://mimo.mi.com/studio/#/`（排前）與分頁 B：`https://mimo.mi.com/studio/#/chat/test01`，發射目標 `#/chat/test01`；另驗證目標帶 `?id=200` 時不誤中 `?id=100` 分頁，而目標不帶查詢參數時仍相容含查詢參數之既有分頁。
+   * **預期**：精準命中分頁 B 原地注入不重整；具名查詢參數嚴格匹配、無查詢參數目標不誤殺既有動態頁。
+2. **`[QP-SPA-Hash-SameDocNav]`（同頁 Hash 導航與 CDP／BiDi 收斂保護）**
+   * **操作**：僅開 `#/` 分頁發射目標 `#/chat/test02`（Brave 與 Firefox 分別實測）；另白箱核對 Brave `earlyLoadFired`、`navAcked`、`Page.navigatedWithinDocument`、90 秒看門狗、`ws.onclose` 斷線退 `exit(1)`、Tier 3 `/json/new` 5 秒超時，以及 Firefox `waitFirefoxContextReady` 逾時停 `about:blank` 主動中止並經 `finally` 釋放 `session.end`。
+   * **預期**：雙引擎皆於階梯 2 順利完成同頁導航並於 1.5 秒緩衝後注入完成（無懸停、無早到事件漏接、無斷線假成功退出碼 `0`、BiDi Session 必釋放）。
+3. **`[QP-CMoney-Domain-Boundary]`（CMoney 嚴格網域與股號路徑段邊界）**
+   * **操作**：宣告 `@targetStock 2330`（及 `2881`），分別比對 `https://www.google.com/search?q=cmoney.tw/forum/stock/2330`、`https://cmoney.tw.evil.com/forum/stock/2330`、`https://www.cmoney.tw/forum/stock/2881A`（對目標 `2881`）與合法 `https://www.cmoney.tw/forum/stock/2330`／`m.cmoney.tw`。
+   * **預期**：第三方搜尋頁、偽裝網域與前綴股號衝突頁皆回傳 `false`，僅合法 CMoney 主機／子網域且符合邊界股號段回傳 `true`。
+4. **`[QP-Regression-Root-Override]`（純根網域防洗頁、同源覆寫與單一設定檔回歸）**
+   * **操作**：對已開子頁之 `https://claude.ai` 發射純根網域探針；測試同源／異源 `--override-url`；經 AHK 切換除錯 Brave 後核對登入態、擴充功能、熱鍵 `sc122` 與雙音效。
+   * **預期**：純根網域於階梯 2 原地注入不跳回首頁；同源覆寫僅改記憶體不改磁碟 `.js` 原檔、異源安全略過；Brave 單一設定檔登入態完整保留；雙引擎切換與三項落地正常。
+
+### 專案已確認 By-Design 豁免清單（請勿判為 FAIL 或阻斷項）
+1. **Brave 單一設定檔紅線**：不強加獨立 `--user-data-dir` 為刻意保留登入態之設計紅線。
+2. **`SendTo` 預設引擎與最小化視窗行為**：`SendTo` 固定面向預設 Brave (`9222`)；AHK 已開啟且遭手動最小化時，`#SingleInstance Ignore` 不會自動由工作列還原，須手動點擊還原。
+3. **無查詢參數之 `@targetUrl`**：探針未宣告查詢字串時不比對分頁 `search` 欄位，以維持 MOPS 等既有動態查詢頁之階梯 1 原地命中能力。
