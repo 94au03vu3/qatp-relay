@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QA 切片接力器
 // @namespace    http://tampermonkey.net/
-// @version      1.0.0
+// @version      1.0.0.1
 // @description  DeepSeek 與 Xiaomi MiMo 雙站省記憶體惰性切片與多檔接力送審工具
 // @match        https://chat.deepseek.com/*
 // @match        https://mimo.mi.com/*
@@ -17,7 +17,7 @@
 
 
     // ==================== 常數與預設設定 ====================
-    const SCRIPT_VERSION = '1.0.0';
+    const SCRIPT_VERSION = '1.0.0.1';
     const ROOT_ID = 'qatp-relay-root';
     const CHUNK_SIZE_BYTES = 262144; // 256 KB
     const UPLOAD_PILL_TIMEOUT_MS = 10000;
@@ -895,9 +895,11 @@
         if (item.fileRef) {
             return item.fileRef;
         }
-        const sliceBlob = sourceFile.slice(item.start, item.end, 'text/plain;charset=utf-8');
+        const ext = splitFileName(item.name).ext.toLowerCase();
+        const bareMime = ext === 'md' ? 'text/markdown' : 'text/plain';
+        const sliceBlob = sourceFile.slice(item.start, item.end, bareMime);
         return new File([sliceBlob], item.name, {
-            type: 'text/plain;charset=utf-8',
+            type: bareMime,
             lastModified: sourceFile.lastModified || Date.now(),
         });
     }
@@ -1166,7 +1168,6 @@
 }
 #qatp-relay-dropzone.qatp-disabled {
     opacity: 0.5;
-    pointer-events: none;
 }
 .qatp-btn-row {
     display: flex;
@@ -1419,7 +1420,12 @@
         let machineState = STATE.IDLE;
         let currentRunId = 0;
         let startHref = '';
+        let startOrigin = '';
+        let startPathname = '';
+        let allowInitialRouteUpgrade = false;
         let activeTimerId = null;
+        let activeSleepResolve = null;
+        let inInterPacketGap = false;
 
 
         let sourceFile = null; // 自動切片模式下單一原始 File（僅用於 slice()）
@@ -1541,8 +1547,8 @@
         // 拖曳區 + 選檔按鈕
         const dropzone = createEl('div', {
             id: 'qatp-relay-dropzone',
-            title: '拖曳單一原檔（自動切片）或多檔／資料夾（手動模式）',
-        }, '拖曳檔案到此處（自動切片：限單檔）');
+            title: '拖曳單一原檔（自動切片）或多檔／資料夾（手動模式）；Sleipnir 150% 縮放建議優先點「選檔案」',
+        }, '拖曳檔案到此處（Sleipnir 150% 縮放建議優先點「選檔案」）');
 
 
         const pickRow = createEl('div', { className: 'qatp-btn-row' });
@@ -2053,10 +2059,10 @@
 
             if (config.autoSliceEnabled) {
                 filePicker.removeAttribute('multiple');
-                dropzone.textContent = '拖曳單一原檔至此（自動切片模式）';
+                dropzone.textContent = '拖曳單一原檔至此（自動切片｜Sleipnir 150% 縮放建議優先點「選檔案」）';
             } else {
                 filePicker.setAttribute('multiple', '');
-                dropzone.textContent = '拖曳多檔或資料夾至此（手動接力模式）';
+                dropzone.textContent = '拖曳多檔或資料夾至此（手動接力｜Sleipnir 150% 縮放建議優先點「選檔案」）';
             }
 
 
@@ -2136,6 +2142,11 @@
             pausedAtFinalConfirm = false;
             finalPauseConfirmed = false;
             completedAll = false;
+            startHref = '';
+            startOrigin = '';
+            startPathname = '';
+            allowInitialRouteUpgrade = false;
+            inInterPacketGap = false;
             machineState = STATE.IDLE;
             warningText = '';
             if (!silent) {
@@ -2349,18 +2360,74 @@
 
 
         // ==================== 非同步世代鎖與 SPA 換頁煞車 ====================
+        function isBlankNewChatPath(adapterId, pathname) {
+            const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+            if (cleanPath === '/') return true;
+            if (adapterId === 'mimo') {
+                return cleanPath === '/chat' || cleanPath === '/new' || cleanPath === '/home';
+            }
+            return false;
+        }
+
+
+        function isNewSessionPath(adapterId, pathname) {
+            const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+            if (cleanPath === '/') return false;
+            if (adapterId === 'deepseek') {
+                return cleanPath.indexOf('/a/chat/s/') === 0 && cleanPath.length > '/a/chat/s/'.length;
+            }
+            if (adapterId === 'mimo') {
+                return cleanPath !== '/chat' && cleanPath !== '/new' && cleanPath !== '/home';
+            }
+            return false;
+        }
+
+
+        function captureStartRoute() {
+            startHref = location.href;
+            startOrigin = location.origin;
+            startPathname = location.pathname;
+            allowInitialRouteUpgrade = isBlankNewChatPath(adapter.id, location.pathname);
+        }
+
+
+        function isRouteStillValid() {
+            if (!startHref || location.href === startHref) return true;
+            const inFirstPacketWindow =
+                currentIndex === 0 || (inInterPacketGap && currentIndex === 1);
+            if (
+                allowInitialRouteUpgrade &&
+                location.origin === startOrigin &&
+                inFirstPacketWindow &&
+                isNewSessionPath(adapter.id, location.pathname)
+            ) {
+                allowInitialRouteUpgrade = false;
+                startHref = location.href;
+                startPathname = location.pathname;
+                return true;
+            }
+            return false;
+        }
+
+
         function invalidateRun() {
             currentRunId += 1;
+            inInterPacketGap = false;
             if (activeTimerId !== null) {
                 window.clearTimeout(activeTimerId);
                 activeTimerId = null;
+            }
+            if (activeSleepResolve !== null) {
+                const resolvePending = activeSleepResolve;
+                activeSleepResolve = null;
+                resolvePending(false);
             }
         }
 
 
         function isRunValid(myRunId) {
             if (myRunId !== currentRunId) return false;
-            if (startHref && location.href !== startHref) {
+            if (!isRouteStillValid()) {
                 pauseDueToNavigation();
                 return false;
             }
@@ -2385,10 +2452,26 @@
                     resolve(false);
                     return;
                 }
+                activeSleepResolve = resolve;
                 activeTimerId = window.setTimeout(function () {
                     activeTimerId = null;
-                    resolve(isRunValid(myRunId));
+                    const doneResolve = activeSleepResolve;
+                    activeSleepResolve = null;
+                    if (doneResolve) {
+                        doneResolve(isRunValid(myRunId));
+                    }
                 }, ms);
+            });
+        }
+
+
+        function startRunLoop() {
+            const myRunId = currentRunId;
+            runLoop(myRunId).catch(function (err) {
+                pauseWithError(
+                    '未預期執行錯誤：' + (err && err.message ? err.message : String(err)),
+                    currentIndex
+                );
             });
         }
 
@@ -2405,7 +2488,7 @@
         }
 
 
-        // ==================== 單包完整派發時序鏈（14 步） ====================
+        // ==================== 單包完整派發時序鏈（13 步） ====================
         async function runLoop(myRunId) {
             while (currentIndex < queue.length) {
                 if (!isRunValid(myRunId)) return;
@@ -2675,7 +2758,9 @@
                 // 步驟 13：推進下一包或宣告完成
                 if (currentIndex < queue.length - 1) {
                     currentIndex += 1;
+                    inInterPacketGap = true;
                     const okGap = await sleep(INTER_PACKET_DELAY_MS, myRunId);
+                    inInterPacketGap = false;
                     if (!okGap) return;
                 } else {
                     currentIndex = queue.length;
@@ -2826,30 +2911,61 @@
         });
 
 
-        // 拖曳載入
-        dropzone.addEventListener('dragover', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (isBusy() || isScanning) return;
-            dropzone.classList.add('qatp-dragover');
-        });
+        // 全容器拖曳攔截（capture 階段阻斷冒泡／穿透至宿主全頁遮罩與瀏覽器開檔）
+        function isInDropzone(target) {
+            return Boolean(target && dropzone.contains(target));
+        }
 
 
-        dropzone.addEventListener('dragleave', function (e) {
+        function stopDragEvent(e) {
             e.preventDefault();
             e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') {
+                e.stopImmediatePropagation();
+            }
+        }
+
+
+        root.addEventListener('dragenter', function (e) {
+            stopDragEvent(e);
+            if (!isBusy() && !isScanning && isInDropzone(e.target)) {
+                dropzone.classList.add('qatp-dragover');
+            }
+        }, true);
+
+
+        root.addEventListener('dragover', function (e) {
+            stopDragEvent(e);
+            if (!isBusy() && !isScanning && isInDropzone(e.target)) {
+                dropzone.classList.add('qatp-dragover');
+            } else {
+                dropzone.classList.remove('qatp-dragover');
+            }
+        }, true);
+
+
+        root.addEventListener('dragleave', function (e) {
+            stopDragEvent(e);
+            if (!e.relatedTarget || !dropzone.contains(e.relatedTarget)) {
+                dropzone.classList.remove('qatp-dragover');
+            }
+        }, true);
+
+
+        root.addEventListener('drop', async function (e) {
+            stopDragEvent(e);
             dropzone.classList.remove('qatp-dragover');
-        });
-
-
-        dropzone.addEventListener('drop', async function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-            dropzone.classList.remove('qatp-dragover');
-            if (isBusy() || isScanning) return;
+            if (isBusy() || isScanning) {
+                setStatus('忙碌／掃描中已攔截拖曳，避免穿透至網頁或開檔。', 'warn');
+                return;
+            }
+            if (!isInDropzone(e.target)) {
+                setStatus('請將檔案拖放至虛線拖曳區，或改用「選檔案／選資料夾」。', 'warn');
+                return;
+            }
             const droppedFiles = await extractDroppedFiles(e.dataTransfer);
             await handleIncomingFiles(droppedFiles);
-        });
+        }, true);
 
 
         // 狀態機控制按鈕
@@ -2868,8 +2984,8 @@
                 pausedAtFinalConfirm = false;
             }
             invalidateRun();
-            startHref = location.href;
-            runLoop(currentRunId);
+            captureStartRoute();
+            startRunLoop();
         });
 
 
@@ -2886,17 +3002,42 @@
         });
 
 
-        // 逃生門：⏭ 手動下一包（於任何等待／暫停態直接推進）
+        // 逃生門：⏭ 手動下一包（包間空檔或未送出包僅提早開跑，不標 done、不跳號）
         btnNext.addEventListener('click', function () {
             if (isScanning || queue.length === 0) return;
+            const wasInGap = inInterPacketGap;
+            const curItem = queue[currentIndex];
+            const isCurIdleNotInitial = Boolean(
+                curItem && curItem.status === 'idle' && machineState !== STATE.IDLE
+            );
+
+
+            if (wasInGap) {
+                if (!isRouteStillValid()) {
+                    pauseDueToNavigation();
+                    return;
+                }
+                invalidateRun();
+                startRunLoop();
+                return;
+            }
+
+
             invalidateRun();
 
 
             if (pausedAtFinalConfirm) {
                 pausedAtFinalConfirm = false;
                 finalPauseConfirmed = true;
-                startHref = location.href;
-                runLoop(currentRunId);
+                captureStartRoute();
+                startRunLoop();
+                return;
+            }
+
+
+            if (isCurIdleNotInitial) {
+                captureStartRoute();
+                startRunLoop();
                 return;
             }
 
@@ -2906,8 +3047,8 @@
                 machineState === STATE.RUNNING ||
                 machineState === STATE.PAUSED
             ) {
-                if (queue[currentIndex]) {
-                    queue[currentIndex].status = 'done';
+                if (curItem) {
+                    curItem.status = 'done';
                 }
                 currentIndex += 1;
 
@@ -2943,8 +3084,8 @@
                 }
 
 
-                startHref = location.href;
-                runLoop(currentRunId);
+                captureStartRoute();
+                startRunLoop();
                 return;
             }
 
@@ -2959,8 +3100,8 @@
                     queue[i].status = 'idle';
                 }
             }
-            startHref = location.href;
-            runLoop(currentRunId);
+            captureStartRoute();
+            startRunLoop();
         });
 
 
@@ -2972,6 +3113,10 @@
             pausedAtFinalConfirm = false;
             finalPauseConfirmed = false;
             completedAll = false;
+            startHref = '';
+            startOrigin = '';
+            startPathname = '';
+            allowInitialRouteUpgrade = false;
             for (let i = 0; i < queue.length; i += 1) {
                 queue[i].status = 'idle';
             }
@@ -2986,9 +3131,9 @@
         });
 
 
-        // 監聽歷史導航事件，加速 SPA 換頁煞車
+        // 監聽歷史導航事件，加速 SPA 換頁煞車（與 isRunValid 共用單一判斷函式）
         const handleNavEvent = function () {
-            if (isBusy() && startHref && location.href !== startHref) {
+            if (isBusy() && !isRouteStillValid()) {
                 pauseDueToNavigation();
             }
         };
