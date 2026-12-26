@@ -1,5 +1,5 @@
-// probe-dispatcher.js (v1.4.1 同源網址覆寫、SPA Hash 精準分流與雙軌退出碼版)
-// @version      1.4.1
+// probe-dispatcher.js (v1.4.1.1 嚴格網域邊界、CDP看門狗與剪貼簿誠實回報版)
+// @version      1.4.1.1
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -164,44 +164,55 @@ function sleep(ms) {
 }
 
 
+function isCMoneyHost(hostname) {
+  if (!hostname || typeof hostname !== 'string') return false;
+  const h = hostname.toLowerCase();
+  return h === 'cmoney.tw' || h.endsWith('.cmoney.tw');
+}
+
+
 function matchExactUrl(tabUrl, urlObj, stock) {
   if (!tabUrl || !urlObj) return false;
-  const targetHost = urlObj.hostname;
-  const isCMoneyTarget = targetHost.includes('cmoney.tw');
+  const isCMoneyTarget = isCMoneyHost(urlObj.hostname);
   const targetBase = `${urlObj.origin}${urlObj.pathname}`.replace(/\/$/, '');
 
 
+  let u;
+  try {
+    u = new URL(tabUrl);
+  } catch {
+    return false;
+  }
+
+
   if (isCMoneyTarget && stock) {
+    if (!isCMoneyHost(u.hostname)) return false;
     return (
-      tabUrl.includes('cmoney.tw') &&
-      (tabUrl.includes(`/stock/${stock}`) || tabUrl.includes(`/${stock}/`))
+      u.pathname.endsWith('/stock/' + stock) ||
+      u.pathname.includes('/stock/' + stock + '/') ||
+      u.pathname.includes('/' + stock + '/')
     );
   }
 
 
-  try {
-    const u = new URL(tabUrl);
-    const pBase = `${u.origin}${u.pathname}`.replace(/\/$/, '');
-    if (pBase !== targetBase) return false;
-    if (urlObj.hash) {
-      return u.hash === urlObj.hash;
-    }
-    return true;
-  } catch {
-    return false;
+  const pBase = `${u.origin}${u.pathname}`.replace(/\/$/, '');
+  if (pBase !== targetBase) return false;
+  if (urlObj.hash) {
+    return u.hash === urlObj.hash;
   }
+  return true;
 }
 
 
 function matchSameDomain(tabUrl, urlObj) {
   if (!tabUrl || !urlObj) return false;
   const targetHost = urlObj.hostname;
-  const isCMoneyTarget = targetHost.includes('cmoney.tw');
+  const isCMoneyTarget = isCMoneyHost(targetHost);
 
 
   try {
     const u = new URL(tabUrl);
-    return isCMoneyTarget ? u.hostname.includes('cmoney.tw') : u.hostname === targetHost;
+    return isCMoneyTarget ? isCMoneyHost(u.hostname) : u.hostname === targetHost;
   } catch {
     return false;
   }
@@ -231,12 +242,19 @@ function finalizeResult(probeResult) {
     console.log(
       `📄 [防吞噬落地] 原始報告書已儲存至：${REPORT_FILE} (${capturedReport.length} 字元)`
     );
+  } else {
+    fs.rmSync(REPORT_FILE, { force: true });
+    console.log('🧹 [清理] 本輪無報告書內容，已清除過期 last_report.txt（若存在）。');
   }
 
 
-  copyToClipboard(jsonText, () => {
-    console.log('📋 [5/5] ✅【已自動寫入系統剪貼簿！】');
-    console.log('👉 現在可以直接回到 AI 對話框按下 Ctrl + V 貼上結果！');
+  copyToClipboard(jsonText, (clipboardOk) => {
+    if (clipboardOk === true) {
+      console.log('📋 [5/5] ✅【已自動寫入系統剪貼簿！】');
+      console.log('👉 現在可以直接回到 AI 對話框按下 Ctrl + V 貼上結果！');
+    } else {
+      console.warn('⚠️ [5/5] 剪貼簿寫入失敗，請改為直接取用本地 probe_result.json！');
+    }
     process.exit(0);
   });
 }
@@ -257,30 +275,41 @@ function copyToClipboard(text, callback) {
 
 
   let doneCalled = false;
-  const finish = () => {
+  let spawnFailed = false;
+  let stdinFailed = false;
+
+
+  const finish = (ok) => {
     if (!doneCalled) {
       doneCalled = true;
-      if (callback) callback();
+      if (callback) callback(Boolean(ok));
     }
   };
 
 
+  ps.stdin.on('error', (err) => {
+    stdinFailed = true;
+    console.warn('⚠️ 寫入剪貼簿管線異常：', err.message);
+  });
+
+
   ps.on('error', (err) => {
+    spawnFailed = true;
     console.warn('⚠️ 無法啟動 PowerShell 寫入剪貼簿：', err.message);
-    finish();
+    finish(false);
+  });
+
+
+  ps.on('close', (code) => {
+    if (code !== 0) {
+      console.warn(`⚠️ 剪貼簿寫入異常 (ExitCode: ${code})，但本地 probe_result.json 已就緒。`);
+    }
+    finish(!spawnFailed && !stdinFailed && code === 0);
   });
 
 
   ps.stdin.write(b64);
   ps.stdin.end();
-
-
-  ps.on('close', (code) => {
-    if (code !== 0) {
-      console.warn('⚠️ 剪貼簿寫入可能失敗，但本地 probe_result.json 已就緒。');
-    }
-    finish();
-  });
 }
 
 
@@ -293,19 +322,35 @@ async function runBrave(cdpPort) {
   if (targetUrl) console.log(`🔗 [目標網址] ${targetUrl}`);
 
 
-  let tabs;
+  let res;
   try {
-    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} ${res.statusText}`);
-    }
-    tabs = await res.json();
-    if (!Array.isArray(tabs)) {
-      throw new Error('CDP /json/list 回傳格式非陣列');
-    }
+    res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`, {
+      signal: AbortSignal.timeout(5000)
+    });
   } catch (err) {
     console.error(`❌ [連線失敗] 無法連線至 127.0.0.1:${cdpPort}！請先開啟除錯模式 Brave。`);
     process.exit(2);
+  }
+
+
+  if (!res.ok) {
+    console.error(`❌ [CDP 異常] /json/list 回傳 HTTP ${res.status} ${res.statusText}`);
+    process.exit(1);
+  }
+
+
+  let tabs;
+  try {
+    tabs = await res.json();
+  } catch (err) {
+    console.error('❌ [CDP 異常] /json/list 回應非有效 JSON：', err?.message || err);
+    process.exit(1);
+  }
+
+
+  if (!Array.isArray(tabs)) {
+    console.error('❌ [CDP 異常] /json/list 回傳格式非陣列！');
+    process.exit(1);
   }
 
 
@@ -383,7 +428,22 @@ async function runBrave(cdpPort) {
   const ws = new WebSocket(targetTab.webSocketDebuggerUrl);
   let messageId = 1;
   let navCmdId = null;
+  let navAcked = false;
   let probeExecuted = false;
+  let probeDone = false;
+
+
+  const WATCHDOG_TIMEOUT_MS = 90000;
+  const watchdogTimer = setTimeout(() => {
+    if (!probeDone) {
+      probeDone = true;
+      console.error(`❌ [執行逾時] Brave CDP 流程超過 ${WATCHDOG_TIMEOUT_MS / 1000} 秒未完成，強制終止！`);
+      try {
+        ws.close();
+      } catch (_) {}
+      process.exit(1);
+    }
+  }, WATCHDOG_TIMEOUT_MS);
 
 
   const scheduleProbeOnce = (reasonMsg = '✅ 目標頁面載入完成，等待 1.5 秒渲染就緒...') => {
@@ -428,6 +488,8 @@ async function runBrave(cdpPort) {
 
     if (navCmdId !== null && response.id === navCmdId) {
       if (response.error || response.result?.errorText) {
+        clearTimeout(watchdogTimer);
+        probeDone = true;
         console.error('❌ [頁面導航失敗]：', response.error || response.result?.errorText);
         try {
           ws.close();
@@ -436,6 +498,7 @@ async function runBrave(cdpPort) {
       }
 
 
+      navAcked = true;
       if (!response.result?.loaderId) {
         scheduleProbeOnce('✅ 目標頁面同頁切換完成，等待 1.5 秒渲染就緒...');
       }
@@ -443,7 +506,7 @@ async function runBrave(cdpPort) {
     }
 
 
-    if (response.method === 'Page.loadEventFired' && !probeExecuted) {
+    if (response.method === 'Page.loadEventFired' && !probeExecuted && (!needNavigate || navAcked)) {
       scheduleProbeOnce('✅ 目標頁面載入完成，等待 1.5 秒渲染就緒...');
       return;
     }
@@ -456,16 +519,24 @@ async function runBrave(cdpPort) {
 
 
     if (response.id === 999) {
-      ws.close();
+      clearTimeout(watchdogTimer);
 
 
       if (response.error || response.result?.exceptionDetails) {
+        probeDone = true;
+        try {
+          ws.close();
+        } catch (_) {}
         console.error('❌ [探針執行錯誤]：');
         console.dir(response.error || response.result?.exceptionDetails, { depth: null });
         process.exit(1);
       }
 
 
+      probeDone = true;
+      try {
+        ws.close();
+      } catch (_) {}
       const probeResult = response.result?.result?.value;
       finalizeResult(probeResult);
     }
@@ -473,8 +544,20 @@ async function runBrave(cdpPort) {
 
 
   ws.onerror = (err) => {
+    clearTimeout(watchdogTimer);
+    probeDone = true;
     console.error('❌ WebSocket 連線異常：', err);
     process.exit(1);
+  };
+
+
+  ws.onclose = () => {
+    if (!probeDone) {
+      clearTimeout(watchdogTimer);
+      probeDone = true;
+      console.error('❌ [連線中斷] Brave CDP WebSocket 提前關閉，未取得探針結果！');
+      process.exit(1);
+    }
   };
 }
 
@@ -924,7 +1007,7 @@ main().catch((err) => {
 
 
 @echo off
-:: Version: 1.4.1
+:: Version: 1.4.1.1
 chcp 65001 >nul
 start "" "%~dp0最新檔案極速發射器.ahk2"
 if "%~1"=="" exit /b 0
@@ -938,7 +1021,7 @@ if errorlevel 1 pause
 
 #Requires AutoHotkey v2.0
 #SingleInstance Ignore
-; Version: 1.4.1
+; Version: 1.4.1.1
 
 
 ; ==============================================================================
@@ -1016,13 +1099,14 @@ EngineRegistry := Map(
 DispatcherJs        := A_ScriptDir . "\probe-dispatcher.js"
 CurrentActiveHotkey := ""
 CurrentEngine       := "brave" ; 生命週期鐵律：每次啟動固定預設選取 Brave
+IsDispatching       := false
 FirefoxVer          := GetFirefoxRealVersion(FirefoxExe)
 
 
 ; ==============================================================================
-; 🖥️ GUI 介面建置（v1.4.1 不記憶同源目標網址列 + 雙引擎切換 + 多媒體鍵提示）
+; 🖥️ GUI 介面建置（v1.4.1.1 不記憶同源目標網址列 + 雙引擎切換 + 多媒體鍵提示）
 ; ==============================================================================
-MainGui := Gui("+AlwaysOnTop", "🚀 前哨探針‧最新檔案自動發射器 (雙引擎守護版 v1.4.1)")
+MainGui := Gui("+AlwaysOnTop", "🚀 前哨探針‧最新檔案自動發射器 (雙引擎守護版 v1.4.1.1)")
 MainGui.SetFont("s10", "Microsoft JhengHei")
 
 
@@ -1229,19 +1313,36 @@ EnsureBraveDebug(isStartup := false) {
 
 
         UpdateStatus("🔄 正在溫和關閉並重啟 Brave (" . BravePort . ")...", "Blue")
-        ; 先溫和關閉，減少髒關閉與還原分頁提示、保護網頁暫存
+        ; 先溫和關閉，放寬至 8 秒（40 x 200ms），減少髒關閉與保護網頁暫存
         try RunWait('taskkill /IM brave.exe', , 'Hide')
-        loop 15 {
+        loop 40 {
             if !ProcessExist("brave.exe")
                 break
             Sleep(200)
         }
-        ; 若還有殘留進程才強制收尾
-        loop 15 {
-            if !ProcessExist("brave.exe")
-                break
-            ProcessClose("brave.exe")
-            Sleep(200)
+        ; 若逾時仍有殘留進程，跳出置頂確認詢問是否強制清理
+        if ProcessExist("brave.exe") {
+            forceAns := MsgBox(
+                "Brave 溫和關閉超過 8 秒仍有殘留進程（可能出現關閉確認視窗或背景程序尚未釋放）。`n`n"
+                . "是否強制結束殘留的 brave.exe 進程？`n"
+                . "（選「否」將取消本次發射，方便您手動關閉保護資料）",
+                "Brave 殘留進程確認",
+                0x4 | 0x30 | 0x40000
+            )
+            if (forceAns != "Yes")
+                return false
+
+
+            loop 15 {
+                if !ProcessExist("brave.exe")
+                    break
+                try ProcessClose("brave.exe")
+                Sleep(200)
+            }
+            if ProcessExist("brave.exe") {
+                MsgBox("仍有無法結束的 brave.exe 殘留進程，請手動關閉後再試。", "清理未完全", 0x30 | 0x40000)
+                return false
+            }
         }
     } else {
         msg := isStartup
@@ -1380,116 +1481,128 @@ PlaySelectedSound(soundPath) {
 
 
 ; ==============================================================================
-; 🚀 發射調度與進程生命週期同步（直呼 Node + 同源網址覆寫傳參）
+; 🚀 發射調度與進程生命週期同步（互斥鎖 + 直呼 Node + 同源網址覆寫傳參）
 ; ==============================================================================
 TriggerDispatch(*) {
-    global CurrentEngine, BravePort, FirefoxPort, DispatcherJs, EditTargetUrl
+    global CurrentEngine, BravePort, FirefoxPort, DispatcherJs, EditTargetUrl, IsDispatching
 
 
-    watchDir := EditDir.Value
-    ext := DDLExt.Text
-
-
-    if !DirExist(watchDir) {
-        UpdateStatus("❌ 目錄不存在：" . watchDir, "Red")
+    if (IsDispatching) {
+        UpdateStatus("⏳ 已有探針執行中，請稍候完成後再發射！", "Blue")
         return
     }
 
 
-    latestTime := 0
-    latestFile := ""
-    searchPattern := RTrim(watchDir, "\") . "\*." . ext
+    IsDispatching := true
+    try {
+        watchDir := EditDir.Value
+        ext := DDLExt.Text
 
 
-    Loop Files, searchPattern, "F" {
-        if (A_LoopFileTimeModified > latestTime) {
-            latestTime := A_LoopFileTimeModified
-            latestFile := A_LoopFileFullPath
+        if !DirExist(watchDir) {
+            UpdateStatus("❌ 目錄不存在：" . watchDir, "Red")
+            return
         }
-    }
 
 
-    if (latestFile == "") {
-        UpdateStatus("⚠️ 在目錄中找不到任何 *." . ext . " 檔案！", "Red")
-        return
-    }
+        latestTime := 0
+        latestFile := ""
+        searchPattern := RTrim(watchDir, "\") . "\*." . ext
 
 
-    SplitPath(latestFile, &fileName, , &fileExt)
-    lowerExt := StrLower(fileExt)
-    engineLabel := (CurrentEngine == "firefox") ? "Firefox" : "Brave"
-    targetPort  := (CurrentEngine == "firefox") ? FirefoxPort : BravePort
-    overrideUrl := Trim(EditTargetUrl.Value, ' `t`r`n"')
+        Loop Files, searchPattern, "F" {
+            if (A_LoopFileTimeModified > latestTime) {
+                latestTime := A_LoopFileTimeModified
+                latestFile := A_LoopFileFullPath
+            }
+        }
 
-    ; 🛡️ 執行期檢查：若目標是 JS 探針，依當前所選引擎檢查對應通道
-    if (lowerExt == "js") {
-        if (CurrentEngine == "firefox") {
-            if !EnsureFirefoxDebug() {
-                UpdateStatus("⛔ 已取消發射：Firefox 未開啟 " . FirefoxPort . " 除錯端口", "Red")
+
+        if (latestFile == "") {
+            UpdateStatus("⚠️ 在目錄中找不到任何 *." . ext . " 檔案！", "Red")
+            return
+        }
+
+
+        SplitPath(latestFile, &fileName, , &fileExt)
+        lowerExt := StrLower(fileExt)
+        engineLabel := (CurrentEngine == "firefox") ? "Firefox" : "Brave"
+        targetPort  := (CurrentEngine == "firefox") ? FirefoxPort : BravePort
+        overrideUrl := StrReplace(StrReplace(StrReplace(Trim(EditTargetUrl.Value, ' `t`r`n"'), "`r", ""), "`n", ""), '"', "")
+
+
+        ; 🛡️ 執行期檢查：若目標是 JS 探針，依當前所選引擎檢查對應通道
+        if (lowerExt == "js") {
+            if (CurrentEngine == "firefox") {
+                if !EnsureFirefoxDebug() {
+                    UpdateStatus("⛔ 已取消發射：Firefox 未開啟 " . FirefoxPort . " 除錯端口", "Red")
+                    return
+                }
+            } else {
+                if !EnsureBraveDebug(false) {
+                    UpdateStatus("⛔ 已取消發射：Brave 未開啟 " . BravePort . " 除錯端口", "Red")
+                    return
+                }
+            }
+
+
+            if !FileExist(DispatcherJs) {
+                MsgBox("找不到調度器核心檔案：`n" . DispatcherJs, "錯誤", 0x10 | 0x40000)
                 return
             }
+        }
+
+
+        UpdateStatus("🚀 [出發 ➔ " . engineLabel . "] 鎖定：" . fileName . " 執行中...", "Blue")
+
+
+        ; 🔔 1. 播放「出門音效」
+        PlaySelectedSound(EditSoundStart.Value)
+        TrayTip("探針出發 (" . engineLabel . ")：`n" . fileName, "前哨發射中...", 1)
+
+
+        ; ⏳ 2. 同步執行（JS 探針直接呼叫 node，拿掉 .bat 跳板延遲）
+        exitCode := 0
+        if (lowerExt == "js") {
+            cmd := 'node "' . DispatcherJs . '" "' . latestFile . '" --engine=' . CurrentEngine . ' --port=' . targetPort
+            if (overrideUrl != "") {
+                cmd .= ' --override-url="' . overrideUrl . '"'
+            }
+            try {
+                exitCode := RunWait(cmd, A_ScriptDir, "Hide")
+            } catch as err {
+                UpdateStatus("❌ 無法啟動 Node.js：" . err.Message, "Red")
+                MsgBox("無法執行 Node.js 調度器，請確認環境已安裝 Node.js 並加入 PATH。`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
+                return
+            }
+        } else if (lowerExt == "ahk2" || lowerExt == "ahk") {
+            exitCode := RunWait('"' . latestFile . '"')
+        } else if (lowerExt == "py") {
+            exitCode := RunWait(A_ComSpec . ' /k python "' . latestFile . '"')
         } else {
-            if !EnsureBraveDebug(false) {
-                UpdateStatus("⛔ 已取消發射：Brave 未開啟 " . BravePort . " 除錯端口", "Red")
+            cmd := 'node "' . DispatcherJs . '" "' . latestFile . '" --engine=' . CurrentEngine . ' --port=' . targetPort
+            if (overrideUrl != "") {
+                cmd .= ' --override-url="' . overrideUrl . '"'
+            }
+            try {
+                exitCode := RunWait(cmd, A_ScriptDir, "Hide")
+            } catch as err {
+                UpdateStatus("❌ 無法啟動 Node.js：" . err.Message, "Red")
                 return
             }
         }
 
 
-        if !FileExist(DispatcherJs) {
-            MsgBox("找不到調度器核心檔案：`n" . DispatcherJs, "錯誤", 0x10 | 0x40000)
-            return
+        ; 🎺 3. 播放「回來音效」（零額外等待，完成即響）
+        if (exitCode == 0) {
+            PlaySelectedSound(EditSoundDone.Value)
+            UpdateStatus("🎉 [" . engineLabel . " 回來了] 已寫入剪貼簿！可直接 Ctrl+V 貼上", "Green")
+            TrayTip("✅ " . engineLabel . " 探針完成！已覆蓋剪貼簿", "請 Ctrl+V 交卷", 1)
+        } else {
+            UpdateStatus("❌ [" . engineLabel . "] 執行異常結束 (ExitCode: " . exitCode . ")", "Red")
         }
-    }
-
-
-    UpdateStatus("🚀 [出發 ➔ " . engineLabel . "] 鎖定：" . fileName . " 執行中...", "Blue")
-
-
-    ; 🔔 1. 播放「出門音效」
-    PlaySelectedSound(EditSoundStart.Value)
-    TrayTip("探針出發 (" . engineLabel . ")：`n" . fileName, "前哨發射中...", 1)
-
-
-    ; ⏳ 2. 同步執行（JS 探針直接呼叫 node，拿掉 .bat 跳板延遲）
-    exitCode := 0
-    if (lowerExt == "js") {
-        cmd := 'node "' . DispatcherJs . '" "' . latestFile . '" --engine=' . CurrentEngine . ' --port=' . targetPort
-        if (overrideUrl != "") {
-            cmd .= ' --override-url="' . overrideUrl . '"'
-        }
-        try {
-            exitCode := RunWait(cmd, A_ScriptDir, "Hide")
-        } catch as err {
-            UpdateStatus("❌ 無法啟動 Node.js：" . err.Message, "Red")
-            MsgBox("無法執行 Node.js 調度器，請確認環境已安裝 Node.js 並加入 PATH。`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
-            return
-        }
-    } else if (lowerExt == "ahk2" || lowerExt == "ahk") {
-        exitCode := RunWait('"' . latestFile . '"')
-    } else if (lowerExt == "py") {
-        exitCode := RunWait(A_ComSpec . ' /k python "' . latestFile . '"')
-    } else {
-        cmd := 'node "' . DispatcherJs . '" "' . latestFile . '" --engine=' . CurrentEngine . ' --port=' . targetPort
-        if (overrideUrl != "") {
-            cmd .= ' --override-url="' . overrideUrl . '"'
-        }
-        try {
-            exitCode := RunWait(cmd, A_ScriptDir, "Hide")
-        } catch as err {
-            UpdateStatus("❌ 無法啟動 Node.js：" . err.Message, "Red")
-            return
-        }
-    }
-
-
-    ; 🎺 3. 播放「回來音效」（零額外等待，完成即響）
-    if (exitCode == 0) {
-        PlaySelectedSound(EditSoundDone.Value)
-        UpdateStatus("🎉 [" . engineLabel . " 回來了] 已寫入剪貼簿！可直接 Ctrl+V 貼上", "Green")
-        TrayTip("✅ " . engineLabel . " 探針完成！已覆蓋剪貼簿", "請 Ctrl+V 交卷", 1)
-    } else {
-        UpdateStatus("❌ [" . engineLabel . "] 執行異常結束 (ExitCode: " . exitCode . ")", "Red")
+    } finally {
+        IsDispatching := false
     }
 }
 
@@ -1499,7 +1612,7 @@ TriggerDispatch(*) {
 ; ==============================================================================
 PasteTargetUrl() {
     global EditTargetUrl
-    cleaned := StrReplace(StrReplace(Trim(A_Clipboard, " `t`r`n"), "`r", ""), "`n", "")
+    cleaned := StrReplace(StrReplace(StrReplace(Trim(A_Clipboard, " `t`r`n"), "`r", ""), "`n", ""), '"', "")
     EditTargetUrl.Value := cleaned
 }
 
@@ -1555,19 +1668,25 @@ RegisterNewHotkey(keyStr) {
         return false
 
 
+    oldHotkey := CurrentActiveHotkey
     try {
-        if (CurrentActiveHotkey != "")
-            Hotkey(CurrentActiveHotkey, "Off")
-
-
         Hotkey(keyStr, (*) => TriggerDispatch(), "On")
+        if (oldHotkey != "" && StrLower(oldHotkey) != StrLower(keyStr)) {
+            try Hotkey(oldHotkey, "Off")
+        }
         CurrentActiveHotkey := keyStr
         BtnLaunch.Text := BuildLaunchButtonText(CurrentEngine, CurrentActiveHotkey)
         HotkeyHintText.Text := FormatHotkeyHintLine(CurrentActiveHotkey)
         UpdateStatus("快捷鍵成功綁定為：[" . CurrentActiveHotkey . "]", "Green")
         return true
     } catch {
-        UpdateStatus("❌ 快捷鍵語法錯誤或衝突：" . keyStr, "Red")
+        if (oldHotkey != "") {
+            try Hotkey(oldHotkey, "On")
+            CurrentActiveHotkey := oldHotkey
+            UpdateStatus("❌ 快捷鍵語法錯誤或衝突：" . keyStr . "（已保留原熱鍵 [" . oldHotkey . "]）", "Red")
+        } else {
+            UpdateStatus("❌ 快捷鍵語法錯誤或衝突：" . keyStr, "Red")
+        }
         return false
     }
 }
