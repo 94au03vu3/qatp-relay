@@ -1,5 +1,1137 @@
-// probe-dispatcher.js (v1.4.1.2 剪貼簿專碼3、雙向導航安全閘與容錯補強版)
-// @version      1.4.1.2
+#Requires AutoHotkey v2.0
+#SingleInstance Ignore
+; Version: 1.4.1.3
+
+
+; ==============================================================================
+; 🎨 專屬圖示載入 (圖檔與音效\il7nfw...ico)
+; ==============================================================================
+DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "WStr", "Probe.v1")
+
+
+IcoFile := A_ScriptDir . "\圖檔與音效\il7nfw_fotor_agent_2026-12-13_ico_128x128.ico"
+if FileExist(IcoFile) {
+    TraySetIcon(IcoFile)
+}
+
+
+; ==============================================================================
+; ⚙️ 配置讀取（純 UTF-8 無 BOM + Big5 無痛遷移，全碼禁用 IniRead / IniWrite）
+; ==============================================================================
+IniFile := A_ScriptDir . "\launcher_config.ini"
+
+
+DefaultBraveExe   := "E:\備份\Desktop\瀏覽器\Brave\brave.exe"
+DefaultFirefoxExe := "E:\備份\Desktop\瀏覽器\FirefoxPortable\FirefoxPortable.exe"
+
+
+ConfigLines := []
+ConfigMap   := Map()
+ConfigMap.CaseSense := "Off"
+
+
+LoadConfig(IniFile)
+
+
+BraveExe          := GetConfigVal("Settings", "BraveExe", DefaultBraveExe)
+BravePort         := ParsePort(GetConfigVal("Settings", "BravePort", "9222"), 9222)
+FirefoxExe        := GetConfigVal("Settings", "FirefoxExe", DefaultFirefoxExe)
+FirefoxPort       := ParsePort(GetConfigVal("Settings", "FirefoxPort", "9223"), 9223)
+DefaultWatchDir   := GetConfigVal("Settings", "WatchDir", "F:\IDM下載")
+DefaultExt        := GetConfigVal("Settings", "Extension", "js")
+DefaultHotkey     := GetConfigVal("Settings", "Hotkey", "sc122")
+DefaultSoundStart := GetConfigVal("Settings", "SoundStart", "圖檔與音效\clear-combo-7.mp3")
+DefaultSoundDone  := GetConfigVal("Settings", "SoundDone", "圖檔與音效\Fanfare 1.wma")
+
+
+if (Trim(BraveExe) == "")
+    BraveExe := DefaultBraveExe
+if (Trim(FirefoxExe) == "")
+    FirefoxExe := DefaultFirefoxExe
+if (Trim(DefaultHotkey) == "")
+    DefaultHotkey := "sc122"
+if (Trim(DefaultWatchDir) == "")
+    DefaultWatchDir := "F:\IDM下載"
+if (Trim(DefaultExt) == "")
+    DefaultExt := "js"
+
+
+; 引擎組態抽象結構（預留未來拆分 HotkeyBrave / HotkeyFirefox 擴充空間）
+EngineRegistry := Map(
+    "brave", {
+        id: "brave",
+        label: "Brave",
+        port: BravePort,
+        exe: BraveExe,
+        hotkey: DefaultHotkey
+    },
+    "firefox", {
+        id: "firefox",
+        label: "Firefox",
+        port: FirefoxPort,
+        exe: FirefoxExe,
+        hotkey: DefaultHotkey
+    }
+)
+
+
+DispatcherJs        := A_ScriptDir . "\probe-dispatcher.js"
+CurrentActiveHotkey := ""
+CurrentEngine       := "brave" ; 生命週期鐵律：每次啟動固定預設選取 Brave
+IsDispatching       := false
+FirefoxVer          := GetFirefoxRealVersion(FirefoxExe)
+
+
+; ==============================================================================
+; 🖥️ GUI 介面建置（v1.4.1.3 不記憶同源目標網址列 + 雙引擎切換 + 多媒體鍵提示）
+; ==============================================================================
+MainGui := Gui("+AlwaysOnTop", "🚀 前哨探針‧最新檔案自動發射器 (雙引擎守護版 v1.4.1.3)")
+MainGui.SetFont("s10", "Microsoft JhengHei")
+
+
+; 1. 目錄配置
+MainGui.Add("Text", "w480", "【監控下載資料夾】")
+EditDir := MainGui.Add("Edit", "w390 r1", DefaultWatchDir)
+BtnBrowseDir := MainGui.Add("Button", "x+10 w80", "瀏覽...")
+
+
+; 1.5 指定目標網址列（嚴禁記憶：每次啟動空白，不讀寫 INI）
+MainGui.Add("Text", "xm y+12 w480", "【指定目標網址 (選填，同源才覆寫，關閉即清空)】：")
+EditTargetUrl := MainGui.Add("Edit", "xm y+4 w370 r1", "")
+BtnPasteUrl   := MainGui.Add("Button", "x+6 w50", "貼上")
+BtnClearUrl   := MainGui.Add("Button", "x+4 w50", "清空")
+
+
+; 2. 副檔名與快捷鍵
+MainGui.Add("Text", "xm y+15", "【目標副檔名】：")
+DDLExt := MainGui.Add("DropDownList", "x+5 w90", ["js", "py", "ahk2", "ahk", "*"])
+for index, item in ["js", "py", "ahk2", "ahk", "*"] {
+    if (item = DefaultExt) {
+        DDLExt.Choose(index)
+        break
+    }
+}
+
+
+MainGui.Add("Text", "x+15", "【快捷鍵】：")
+EditHK := MainGui.Add("Edit", "x+5 w90 Center", DefaultHotkey)
+BtnApplyHK := MainGui.Add("Button", "x+5 w75", "套用熱鍵")
+
+
+HotkeyHintText := MainGui.Add("Text", "xm y+6 w480 cGray", FormatHotkeyHintLine(DefaultHotkey))
+
+
+; 3. 雙音效配置 (留空即代表不發聲)
+MainGui.Add("Text", "xm y+12", "【出門音效 (開始)】：")
+EditSoundStart := MainGui.Add("Edit", "x+5 w220 r1", DefaultSoundStart)
+BtnBrowseSnd1  := MainGui.Add("Button", "x+5 w60", "瀏覽")
+BtnTestSnd1    := MainGui.Add("Button", "x+5 w65", "試聽 ▶")
+
+
+MainGui.Add("Text", "xm y+10", "【回來音效 (完成)】：")
+EditSoundDone  := MainGui.Add("Edit", "x+5 w220 r1", DefaultSoundDone)
+BtnBrowseSnd2  := MainGui.Add("Button", "x+5 w60", "瀏覽")
+BtnTestSnd2    := MainGui.Add("Button", "x+5 w65", "試聽 ▶")
+
+
+; 4. 目標瀏覽器切換列（置於回來音效下方、發射按鈕正上方）
+MainGui.Add("Text", "xm y+14", "【目標瀏覽器】：")
+RadioBrave     := MainGui.Add("Radio", "x+6 yp Checked", "🦁 Brave (" . BravePort . ")")
+RadioFirefox   := MainGui.Add("Radio", "x+10 yp", "🦊 Firefox (" . FirefoxPort . ")")
+TextFirefoxVer := MainGui.Add("Text", "x+8 yp w100 cGray", FormatVersionBadge(FirefoxVer))
+
+
+; 5. 發射按鈕與狀態欄
+BtnLaunch  := MainGui.Add("Button", "xm y+16 w480 h45 Default", BuildLaunchButtonText(CurrentEngine, DefaultHotkey))
+StatusText := MainGui.Add("Text", "xm y+10 w480 cGray", "狀態：初始化檢查中...")
+
+
+; 事件綁定
+BtnBrowseDir.OnEvent("Click", (*) => SelectFolder())
+BtnPasteUrl.OnEvent("Click", (*) => PasteTargetUrl())
+BtnClearUrl.OnEvent("Click", (*) => ClearTargetUrl())
+BtnApplyHK.OnEvent("Click", (*) => ApplyHotkeyFromUI())
+BtnBrowseSnd1.OnEvent("Click", (*) => SelectSoundFile(EditSoundStart))
+BtnTestSnd1.OnEvent("Click", (*) => PlaySelectedSound(EditSoundStart.Value))
+BtnBrowseSnd2.OnEvent("Click", (*) => SelectSoundFile(EditSoundDone))
+BtnTestSnd2.OnEvent("Click", (*) => PlaySelectedSound(EditSoundDone.Value))
+RadioBrave.OnEvent("Click", (*) => OnEngineChanged("brave"))
+RadioFirefox.OnEvent("Click", (*) => OnEngineChanged("firefox"))
+BtnLaunch.OnEvent("Click", (*) => TriggerDispatch())
+MainGui.OnEvent("Close", (*) => SaveAndExit())
+
+
+MainGui.Show()
+RegisterNewHotkey(DefaultHotkey)
+
+
+; 啟動時僅自檢 Brave 9222 除錯狀態（不彈窗問 Firefox）
+if !EnsureBraveDebug(true) {
+    UpdateStatus("⚠️ 注意：Brave 尚未開啟 " . BravePort . " 除錯模式（發射時將再次確認）", "Red")
+} else {
+    UpdateStatus("就緒待命中！快捷鍵 [" . CurrentActiveHotkey . "] (Brave " . BravePort . " 通道正常)", "Green")
+}
+
+
+; ==============================================================================
+; 🔀 引擎切換與版本探測（切換時禁止彈窗，僅秒測並更新狀態）
+; ==============================================================================
+OnEngineChanged(engineId) {
+    global CurrentEngine, CurrentActiveHotkey, BravePort, FirefoxPort, FirefoxExe, FirefoxVer, TextFirefoxVer
+
+
+    CurrentEngine := engineId
+    hk := (CurrentActiveHotkey != "") ? CurrentActiveHotkey : EditHK.Value
+    BtnLaunch.Text := BuildLaunchButtonText(CurrentEngine, hk)
+
+
+    if (CurrentEngine == "firefox") {
+        FirefoxVer := GetFirefoxRealVersion(FirefoxExe)
+        TextFirefoxVer.Text := FormatVersionBadge(FirefoxVer)
+        if (IsFirefoxPortAlive()) {
+            UpdateStatus("就緒待命中！快捷鍵 [" . hk . "] (Firefox " . FirefoxPort . " 通道正常)", "Green")
+        } else {
+            UpdateStatus("Firefox " . FirefoxPort . " 未就緒（發射時將自動確認）", "Red")
+        }
+    } else {
+        if (IsBravePortAlive()) {
+            UpdateStatus("就緒待命中！快捷鍵 [" . hk . "] (Brave " . BravePort . " 通道正常)", "Green")
+        } else {
+            UpdateStatus("Brave " . BravePort . " 未就緒（發射時將自動確認）", "Red")
+        }
+    }
+}
+
+
+GetFirefoxRealVersion(exePath) {
+    if (Trim(exePath) == "")
+        return "版本未知"
+
+
+    SplitPath(exePath, &fileName, &dirPath)
+    candidates := []
+    if (StrLower(fileName) != "firefox.exe") {
+        candidates.Push(dirPath . "\App\firefox64\firefox.exe")
+        candidates.Push(dirPath . "\App\firefox\firefox.exe")
+    }
+    candidates.Push(exePath)
+
+
+    for _, path in candidates {
+        if FileExist(path) {
+            try {
+                ver := Trim(FileGetVersion(path))
+                if (ver != "")
+                    return ver
+            }
+        }
+    }
+    return "版本未知"
+}
+
+
+FormatVersionBadge(verStr) {
+    return (verStr == "版本未知" || verStr == "") ? "[版本未知]" : "[v" . verStr . "]"
+}
+
+
+; ==============================================================================
+; 🛡️ 雙引擎除錯通道自檢與溫和重啟守護
+; ==============================================================================
+IsBravePortAlive() {
+    global BravePort
+    try {
+        http := ComObject("WinHttp.WinHttpRequest.5.1")
+        http.Open("GET", "http://127.0.0.1:" . BravePort . "/json/version", false)
+        http.SetTimeouts(300, 300, 300, 300)
+        http.Send()
+        return (http.Status == 200)
+    } catch {
+        return false
+    }
+}
+
+
+IsFirefoxPortAlive() {
+    global FirefoxPort
+    try {
+        http := ComObject("WinHttp.WinHttpRequest.5.1")
+        http.Open("GET", "http://127.0.0.1:" . FirefoxPort . "/", false)
+        http.SetTimeouts(300, 300, 300, 300)
+        http.Send()
+        return (http.Status == 200)
+    } catch {
+        return false
+    }
+}
+
+
+EnsureBraveDebug(isStartup := false) {
+    global BraveExe, BravePort
+
+
+    ; 1. 端口活著就直接秒過（耗時約 1~3ms）
+    if (IsBravePortAlive())
+        return true
+
+
+    if !FileExist(BraveExe) {
+        MsgBox("找不到免安裝版 Brave 執行檔：`n" . BraveExe, "路徑錯誤", 0x10 | 0x40000)
+        return false
+    }
+
+
+    ; 2. 端口沒開，依 Brave 是否已運行分別詢問
+    if ProcessExist("brave.exe") {
+        msg := isStartup
+            ? "偵測到 Brave 正在運行，但未開啟 " . BravePort . " 除錯端口。`n`n是否自動重啟 Brave 並開啟除錯模式？"
+            : "偵測到 Brave 目前處於【未除錯狀態】（可能剛由排程重啟過）。`n`n是否立即重啟 Brave 開啟 " . BravePort . " 端口後繼續發射？"
+        ans := MsgBox(msg, "Brave 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
+        if (ans = "No")
+            return false
+
+
+        UpdateStatus("🔄 正在溫和關閉並重啟 Brave (" . BravePort . ")...", "Blue")
+        ; 先溫和關閉，放寬至 8 秒（40 x 200ms），減少髒關閉與保護網頁暫存
+        try RunWait('taskkill /IM brave.exe', , 'Hide')
+        loop 40 {
+            if !ProcessExist("brave.exe")
+                break
+            Sleep(200)
+        }
+        ; 若逾時仍有殘留進程，跳出置頂確認詢問是否強制清理
+        if ProcessExist("brave.exe") {
+            forceAns := MsgBox(
+                "Brave 溫和關閉超過 8 秒仍有殘留進程（可能出現關閉確認視窗或背景程序尚未釋放）。`n`n"
+                . "是否強制結束殘留的 brave.exe 進程？`n"
+                . "（選「否」將取消本次發射，方便您手動關閉保護資料）",
+                "Brave 殘留進程確認",
+                0x4 | 0x30 | 0x40000
+            )
+            if (forceAns != "Yes")
+                return false
+
+
+            loop 15 {
+                if !ProcessExist("brave.exe")
+                    break
+                try ProcessClose("brave.exe")
+                Sleep(200)
+            }
+            if ProcessExist("brave.exe") {
+                MsgBox("仍有無法結束的 brave.exe 殘留進程，請手動關閉後再試。", "清理未完全", 0x30 | 0x40000)
+                return false
+            }
+        }
+    } else {
+        msg := isStartup
+            ? "Brave 尚未開啟（" . BravePort . " 除錯通道未就緒）。`n`n是否立即以除錯模式啟動 Brave？"
+            : "Brave 尚未開啟，無法注入探針。`n`n是否立即以除錯模式啟動 Brave 後繼續發射？"
+        ans := MsgBox(msg, "Brave 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
+        if (ans = "No")
+            return false
+
+
+        UpdateStatus("🚀 正在啟動除錯模式 Brave (Port " . BravePort . ")...", "Blue")
+    }
+
+
+    ; 3. 帶參數啟動免安裝版 Brave（鐵律：絕不混加 --user-data-dir）
+    Run('"' . BraveExe . '" --remote-debugging-port=' . BravePort)
+
+
+    ; 4. 等待端口就緒（最多 10 秒）
+    loop 20 {
+        Sleep(500)
+        if (IsBravePortAlive()) {
+            Sleep(1200) ; 給剛重啟的還原分頁一點就緒緩衝
+            TrayTip("✅ Brave 除錯通道已就緒 (Port " . BravePort . ")", "前哨發射器", 1)
+            return true
+        }
+    }
+
+
+    MsgBox("Brave 已啟動，但 " . BravePort . " 端口逾時未響應，請檢查防火牆或殘留進程。", "連線逾時", 0x30 | 0x40000)
+    return false
+}
+
+
+EnsureFirefoxDebug() {
+    global FirefoxExe, FirefoxPort
+
+
+    ; 1. 端口活著就直接秒過
+    if (IsFirefoxPortAlive())
+        return true
+
+
+    if !FileExist(FirefoxExe) {
+        MsgBox("找不到免安裝版 Firefox 執行檔：`n" . FirefoxExe, "路徑錯誤", 0x10 | 0x40000)
+        return false
+    }
+
+
+    ; 2. 依 firefox.exe 進程狀態詢問（外殼啟動後會退出，固定偵測 firefox.exe）
+    if ProcessExist("firefox.exe") {
+        msg := "偵測到 Firefox 正在運行，但未開啟 " . FirefoxPort . " 除錯端口。`n`n是否溫和重啟 Firefox 並開啟 WebDriver BiDi (" . FirefoxPort . ") 後繼續發射？"
+        ans := MsgBox(msg, "Firefox 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
+        if (ans = "No")
+            return false
+
+
+        UpdateStatus("🔄 正在溫和關閉並重啟 Firefox (" . FirefoxPort . ")...", "Blue")
+        try RunWait('taskkill /IM firefox.exe', , 'Hide')
+        loop 50 { ; 放寬至 10 秒，讓 FirefoxPortable 充裕寫回 Profile
+            if !ProcessExist("firefox.exe")
+                break
+            Sleep(200)
+        }
+
+
+        ; 溫和關閉防呆：嚴禁強殺，保護未儲存分頁與帳號狀態
+        if ProcessExist("firefox.exe") {
+            MsgBox(
+                "Firefox 關閉逾時（可能出現「關閉多個分頁」確認視窗或正在寫入設定檔）。`n`n"
+                . "為保護您的未儲存分頁與帳號登入態，系統不會強制結束進程。`n"
+                . "請手動關閉 Firefox 後再重新發射！",
+                "請手動關閉 Firefox",
+                0x30 | 0x40000
+            )
+            return false
+        }
+    } else {
+        msg := "Firefox 尚未開啟（" . FirefoxPort . " 除錯通道未就緒）。`n`n是否立即以除錯模式啟動 Firefox 後繼續發射？"
+        ans := MsgBox(msg, "Firefox 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
+        if (ans = "No")
+            return false
+
+
+        UpdateStatus("🚀 正在啟動除錯模式 Firefox (Port " . FirefoxPort . ")...", "Blue")
+    }
+
+
+    ; 3. 帶參數啟動免安裝版 Firefox
+    Run('"' . FirefoxExe . '" --remote-debugging-port=' . FirefoxPort)
+
+
+    ; 4. 等待端口就緒（最多 10 秒）
+    loop 20 {
+        Sleep(500)
+        if (IsFirefoxPortAlive()) {
+            Sleep(2000) ; 給剛重啟的還原分頁多一點緩衝，配合調度器端就緒檢查雙保險
+            TrayTip("✅ Firefox 除錯通道已就緒 (Port " . FirefoxPort . ")", "前哨發射器", 1)
+            return true
+        }
+    }
+
+
+    MsgBox("Firefox 已啟動，但 " . FirefoxPort . " 端口逾時未響應，請檢查防火牆或殘留進程。", "連線逾時", 0x30 | 0x40000)
+    return false
+}
+
+
+; ==============================================================================
+; 🔊 智慧音效播放核心（留空不播、支援系統音與相對路徑）
+; ==============================================================================
+PlaySelectedSound(soundPath) {
+    soundPath := Trim(soundPath)
+    if (soundPath == "")
+        return
+
+
+    if (SubStr(soundPath, 1, 1) == "*") {
+        SoundPlay(soundPath)
+        return
+    }
+
+
+    fullPath := soundPath
+    if !FileExist(fullPath) {
+        fullPath := A_ScriptDir . "\" . soundPath
+    }
+
+
+    if FileExist(fullPath) {
+        try {
+            SoundPlay(fullPath)
+        }
+    }
+}
+
+
+; ==============================================================================
+; 🚀 發射調度與進程生命週期同步（雙軌分流 + 互斥鎖 + 單選鎖定 + 剪貼簿專碼3）
+; ==============================================================================
+TriggerDispatch(*) {
+    global CurrentEngine, BravePort, FirefoxPort, DispatcherJs, EditTargetUrl, IsDispatching
+    global RadioBrave, RadioFirefox
+
+
+    if (IsDispatching) {
+        UpdateStatus("⏳ 已有探針執行中，請稍候完成後再發射！", "Blue")
+        return
+    }
+
+
+    IsDispatching := true
+    RadioBrave.Enabled := false
+    RadioFirefox.Enabled := false
+    try {
+        activeEngine := CurrentEngine
+        engineLabel  := (activeEngine == "firefox") ? "Firefox" : "Brave"
+        targetPort   := (activeEngine == "firefox") ? FirefoxPort : BravePort
+
+
+        watchDir := EditDir.Value
+        ext := DDLExt.Text
+
+
+        if !DirExist(watchDir) {
+            UpdateStatus("❌ 目錄不存在：" . watchDir, "Red")
+            return
+        }
+
+
+        latestTime := 0
+        latestFile := ""
+        searchPattern := RTrim(watchDir, "\") . "\*." . ext
+
+
+        Loop Files, searchPattern, "F" {
+            if (A_LoopFileTimeModified > latestTime) {
+                latestTime := A_LoopFileTimeModified
+                latestFile := A_LoopFileFullPath
+            }
+        }
+
+
+        if (latestFile == "") {
+            UpdateStatus("⚠️ 在目錄中找不到任何 *." . ext . " 檔案！", "Red")
+            return
+        }
+
+
+        SplitPath(latestFile, &fileName, , &fileExt)
+        lowerExt := StrLower(fileExt)
+        usesDispatcher := (lowerExt != "ahk2" && lowerExt != "ahk" && lowerExt != "py")
+        overrideUrl := StrReplace(StrReplace(StrReplace(Trim(EditTargetUrl.Value, ' `t`r`n"'), "`r", ""), "`n", ""), '"', "")
+
+
+        ; 🛡️ 執行期檢查：凡交由 probe-dispatcher.js 調度之檔案，皆先檢查對應瀏覽器除錯通道
+        if (usesDispatcher) {
+            if (activeEngine == "firefox") {
+                if !EnsureFirefoxDebug() {
+                    UpdateStatus("⛔ 已取消發射：Firefox 未開啟 " . FirefoxPort . " 除錯端口", "Red")
+                    return
+                }
+            } else {
+                if !EnsureBraveDebug(false) {
+                    UpdateStatus("⛔ 已取消發射：Brave 未開啟 " . BravePort . " 除錯端口", "Red")
+                    return
+                }
+            }
+
+
+            if !FileExist(DispatcherJs) {
+                MsgBox("找不到調度器核心檔案：`n" . DispatcherJs, "錯誤", 0x10 | 0x40000)
+                return
+            }
+        }
+
+
+        UpdateStatus("🚀 [出發 ➔ " . engineLabel . "] 鎖定：" . fileName . " 執行中...", "Blue")
+
+
+        ; 🔔 1. 播放「出門音效」
+        PlaySelectedSound(EditSoundStart.Value)
+        TrayTip("任務出發 (" . engineLabel . ")：`n" . fileName, "前哨執行中...", 1)
+
+
+        ; ⏳ 2. 同步執行（調度器直呼 Node，非探針腳本採獨立安全執行）
+        exitCode := 0
+        if (usesDispatcher) {
+            cmd := 'node "' . DispatcherJs . '" "' . latestFile . '" --engine=' . activeEngine . ' --port=' . targetPort
+            if (overrideUrl != "") {
+                cmd .= ' --override-url="' . overrideUrl . '"'
+            }
+            try {
+                exitCode := RunWait(cmd, A_ScriptDir, "Hide")
+            } catch as err {
+                UpdateStatus("❌ 無法啟動 Node.js：" . err.Message, "Red")
+                MsgBox("無法執行 Node.js 調度器，請確認環境已安裝 Node.js 並加入 PATH。`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
+                return
+            }
+        } else if (lowerExt == "ahk2" || lowerExt == "ahk") {
+            try {
+                exitCode := RunWait('"' . latestFile . '"', A_ScriptDir)
+            } catch as err {
+                UpdateStatus("❌ 無法啟動 AHK 腳本：" . err.Message, "Red")
+                MsgBox("無法執行 AHK 腳本：`n" . latestFile . "`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
+                return
+            }
+        } else if (lowerExt == "py") {
+            try {
+                exitCode := RunWait(A_ComSpec . ' /c python "' . latestFile . '"', A_ScriptDir)
+            } catch as err {
+                UpdateStatus("❌ 無法啟動 Python 腳本：" . err.Message, "Red")
+                MsgBox("無法執行 Python 腳本，請確認環境已安裝 Python 並加入 PATH。`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
+                return
+            }
+        }
+
+
+        ; 🎺 3. 依是否由調度器執行分流狀態回報
+        if (usesDispatcher) {
+            if (exitCode == 0) {
+                PlaySelectedSound(EditSoundDone.Value)
+                UpdateStatus("🎉 [" . engineLabel . " 回來了] 已寫入剪貼簿！可直接 Ctrl+V 貼上", "Green")
+                TrayTip("✅ " . engineLabel . " 探針完成！已覆蓋剪貼簿", "請 Ctrl+V 交卷", 1)
+            } else if (exitCode == 3) {
+                UpdateStatus("⚠️ [" . engineLabel . "] 探針完成但剪貼簿寫入失敗，請改開 probe_result.json", "Red")
+                TrayTip("⚠️ " . engineLabel . " 剪貼簿寫入失敗", "請改開 probe_result.json 取用結果", 2)
+            } else {
+                UpdateStatus("❌ [" . engineLabel . "] 執行異常結束 (ExitCode: " . exitCode . ")", "Red")
+            }
+        } else {
+            if (exitCode == 0) {
+                PlaySelectedSound(EditSoundDone.Value)
+                UpdateStatus("🎉 [" . engineLabel . "] 腳本執行完成（非探針調度，未更動剪貼簿）", "Green")
+                TrayTip("✅ 腳本執行完成", fileName . " 已執行完畢（未更動剪貼簿）", 1)
+            } else {
+                UpdateStatus("❌ [" . engineLabel . "] 腳本執行異常結束 (ExitCode: " . exitCode . ")", "Red")
+            }
+        }
+    } finally {
+        RadioBrave.Enabled := true
+        RadioFirefox.Enabled := true
+        IsDispatching := false
+    }
+}
+
+
+; ==============================================================================
+; 🛠️ 目標網址列、熱鍵、多媒體鍵提示與 UI 輔助函式
+; ==============================================================================
+PasteTargetUrl() {
+    global EditTargetUrl
+    cleaned := StrReplace(StrReplace(StrReplace(Trim(A_Clipboard, " `t`r`n"), "`r", ""), "`n", ""), '"', "")
+    EditTargetUrl.Value := cleaned
+}
+
+
+ClearTargetUrl() {
+    global EditTargetUrl
+    EditTargetUrl.Value := ""
+}
+
+
+NormalizeHotkeyKey(keyStr) {
+    k := StrLower(Trim(keyStr))
+    if (k == "")
+        return ""
+
+
+    if RegExMatch(k, "^([*~$]*)([\^\!\+\#]*)(.+)$", &m) {
+        prefix := m[1]
+        mods   := m[2]
+        rest   := m[3]
+
+
+        orderedPrefix := ""
+        for _, p in ["*", "~", "$"] {
+            if InStr(prefix, p)
+                orderedPrefix .= p
+        }
+
+
+        orderedMods := ""
+        for _, sym in ["^", "!", "+", "#"] {
+            if InStr(mods, sym)
+                orderedMods .= sym
+        }
+        return orderedPrefix . orderedMods . rest
+    }
+    return k
+}
+
+
+IsSameHotkeyBaseVariant(normA, normB) {
+    if (normA == "" || normB == "")
+        return false
+    baseA := RegExReplace(normA, "^(\*?)[~$]+", "$1")
+    baseB := RegExReplace(normB, "^(\*?)[~$]+", "$1")
+    return (baseA == baseB)
+}
+
+
+GetHotkeyMediaMeta(keyStr) {
+    clean := StrLower(Trim(keyStr))
+    baseKey := RegExReplace(clean, "^[*~$\^\!\+\#]+", "")
+    switch baseKey {
+        case "sc122", "media_play_pause":
+            return { icon: "⏯", label: "⏯ 播放/暫停" }
+        case "sc110", "media_prev":
+            return { icon: "⏮", label: "⏮ 上一首" }
+        case "sc119", "media_next":
+            return { icon: "⏭", label: "⏭ 下一首" }
+        case "sc124", "media_stop":
+            return { icon: "⏹", label: "⏹ 停止" }
+        default:
+            return { icon: "", label: "" }
+    }
+}
+
+
+FormatHotkeyHintLine(keyStr) {
+    k := Trim(keyStr)
+    if (k == "")
+        return "💡 熱鍵提示：未設定"
+    meta := GetHotkeyMediaMeta(k)
+    if (meta.label != "")
+        return "💡 熱鍵提示：" . k . " ➔ " . meta.label
+    return "💡 熱鍵提示：目前綁定 [" . k . "]"
+}
+
+
+BuildLaunchButtonText(engineId, keyStr) {
+    engineLabel := (engineId == "firefox") ? "Firefox" : "Brave"
+    k := Trim(keyStr)
+    meta := GetHotkeyMediaMeta(k)
+    hkDisplay := (meta.icon != "") ? (k . " " . meta.icon) : k
+    return "🎯 立即發射至 " . engineLabel . " (" . hkDisplay . ")"
+}
+
+
+RegisterNewHotkey(keyStr) {
+    global CurrentActiveHotkey, CurrentEngine, BtnLaunch, HotkeyHintText
+    keyStr := Trim(keyStr)
+    if (keyStr == "")
+        return false
+
+
+    oldHotkey := CurrentActiveHotkey
+    normNew := NormalizeHotkeyKey(keyStr)
+    normOld := NormalizeHotkeyKey(oldHotkey)
+
+
+    try {
+        Hotkey(keyStr, (*) => TriggerDispatch(), "On")
+        offWarn := ""
+        if (oldHotkey != "" && !IsSameHotkeyBaseVariant(normOld, normNew)) {
+            try {
+                Hotkey(oldHotkey, "Off")
+            } catch as offErr {
+                offWarn := "舊熱鍵 [" . oldHotkey . "] 停用失敗：" . offErr.Message
+            }
+        }
+        CurrentActiveHotkey := keyStr
+        BtnLaunch.Text := BuildLaunchButtonText(CurrentEngine, CurrentActiveHotkey)
+        HotkeyHintText.Text := FormatHotkeyHintLine(CurrentActiveHotkey)
+        if (offWarn != "") {
+            UpdateStatus("⚠️ 新熱鍵 [" . CurrentActiveHotkey . "] 已綁定，但" . offWarn, "Red")
+        } else {
+            UpdateStatus("快捷鍵成功綁定為：[" . CurrentActiveHotkey . "]", "Green")
+        }
+        return true
+    } catch {
+        if (oldHotkey != "") {
+            try Hotkey(oldHotkey, "On")
+            CurrentActiveHotkey := oldHotkey
+            UpdateStatus("❌ 快捷鍵語法錯誤或衝突：" . keyStr . "（已保留原熱鍵 [" . oldHotkey . "]）", "Red")
+        } else {
+            UpdateStatus("❌ 快捷鍵語法錯誤或衝突：" . keyStr, "Red")
+        }
+        return false
+    }
+}
+
+
+ApplyHotkeyFromUI(*) {
+    if RegisterNewHotkey(EditHK.Value) {
+        SaveCurrentConfig()
+        TrayTip("快捷鍵更新為：" . EditHK.Value, "前哨發射器", 1)
+    }
+}
+
+
+SelectFolder() {
+    selected := DirSelect("*" . EditDir.Value, 3, "請選取下載資料夾：")
+    if (selected != "")
+        EditDir.Value := selected
+}
+
+
+SelectSoundFile(editCtrl) {
+    selected := FileSelect(3, A_ScriptDir . "\圖檔與音效", "選取音效檔案 (或按取消留空)", "音訊檔案 (*.wma; *.wav; *.mp3)")
+    if (selected != "") {
+        if InStr(selected, A_ScriptDir . "\") {
+            selected := StrReplace(selected, A_ScriptDir . "\", "")
+        }
+        editCtrl.Value := selected
+        PlaySelectedSound(selected)
+    }
+}
+
+
+UpdateStatus(msg, color := "Black") {
+    StatusText.SetFont("c" . color)
+    StatusText.Text := "狀態：" . msg
+}
+
+
+ParsePort(valStr, fallbackPort) {
+    v := Trim(valStr)
+    if (RegExMatch(v, "^\d+$")) {
+        p := Integer(v)
+        if (p >= 1 && p <= 65535)
+            return p
+    }
+    return fallbackPort
+}
+
+
+; ==============================================================================
+; 📄 純 UTF-8 無 BOM 配置讀寫核心（含 Big5 自動偵測遷移與未知鍵保留）
+; ==============================================================================
+LoadConfig(iniPath) {
+    global ConfigLines, ConfigMap
+    ConfigLines := []
+    ConfigMap := Map()
+    ConfigMap.CaseSense := "Off"
+
+
+    if !FileExist(iniPath)
+        return
+
+
+    needsMigrate := false
+    text := ReadIniTextAuto(iniPath, &needsMigrate)
+    if (text == "")
+        return
+
+
+    currentSection := ""
+    Loop Parse, text, "`n", "`r" {
+        line := A_LoopField
+        trimmed := Trim(line)
+
+
+        if (trimmed == "" || SubStr(trimmed, 1, 1) == ";" || SubStr(trimmed, 1, 1) == "#") {
+            ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
+            continue
+        }
+
+
+        if RegExMatch(trimmed, "^\[([^\]]+)\]$", &secMatch) {
+            currentSection := Trim(secMatch[1])
+            EnsureSectionMap(currentSection)
+            ConfigLines.Push({ type: "section", section: currentSection, raw: line })
+            continue
+        }
+
+
+        eqPos := InStr(line, "=")
+        if (eqPos > 0) {
+            rawKey := Trim(SubStr(line, 1, eqPos - 1))
+            rawVal := Trim(SubStr(line, eqPos + 1), " `t")
+            if (rawKey != "") {
+                secMap := EnsureSectionMap(currentSection)
+                secMap[rawKey] := rawVal
+                ConfigLines.Push({ type: "kv", section: currentSection, key: rawKey, raw: line })
+                continue
+            }
+        }
+
+
+        ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
+    }
+
+
+    if (needsMigrate) {
+        SaveConfig(iniPath, Map())
+    }
+}
+
+
+ReadIniTextAuto(filePath, &needsMigrate) {
+    needsMigrate := false
+    f := FileOpen(filePath, "r")
+    if !f
+        return ""
+
+
+    rawSize := f.Length
+    if (rawSize <= 0) {
+        f.Close()
+        return ""
+    }
+
+
+    buf := Buffer(rawSize)
+    bytesRead := f.RawRead(buf, rawSize)
+    f.Close()
+    if (bytesRead <= 0)
+        return ""
+
+
+    offset := 0
+    hasUtf8Bom := false
+    if (bytesRead >= 3 && NumGet(buf, 0, "UChar") == 0xEF && NumGet(buf, 1, "UChar") == 0xBB && NumGet(buf, 2, "UChar") == 0xBF) {
+        offset := 3
+        hasUtf8Bom := true
+    }
+
+
+    ptr := buf.Ptr + offset
+    len := bytesRead - offset
+    if (len <= 0) {
+        if (hasUtf8Bom)
+            needsMigrate := true
+        return ""
+    }
+
+
+    cch := DllCall("kernel32\MultiByteToWideChar", "UInt", 65001, "UInt", 0x00000008, "Ptr", ptr, "Int", len, "Ptr", 0, "Int", 0, "Int")
+    if (cch > 0) {
+        wbuf := Buffer(cch * 2)
+        DllCall("kernel32\MultiByteToWideChar", "UInt", 65001, "UInt", 0x00000008, "Ptr", ptr, "Int", len, "Ptr", wbuf, "Int", cch, "Int")
+        text := StrGet(wbuf, cch, "UTF-16")
+        if (hasUtf8Bom || (SubStr(text, 1, 1) == Chr(0xFEFF))) {
+            needsMigrate := true
+            text := LTrim(text, Chr(0xFEFF))
+        }
+        return text
+    }
+
+
+    cchAnsi := DllCall("kernel32\MultiByteToWideChar", "UInt", 0, "UInt", 0, "Ptr", buf.Ptr, "Int", bytesRead, "Ptr", 0, "Int", 0, "Int")
+    if (cchAnsi > 0) {
+        wbuf := Buffer(cchAnsi * 2)
+        DllCall("kernel32\MultiByteToWideChar", "UInt", 0, "UInt", 0, "Ptr", buf.Ptr, "Int", bytesRead, "Ptr", wbuf, "Int", cchAnsi, "Int")
+        needsMigrate := true
+        return LTrim(StrGet(wbuf, cchAnsi, "UTF-16"), Chr(0xFEFF))
+    }
+
+
+    return ""
+}
+
+
+EnsureSectionMap(secName) {
+    global ConfigMap
+    if !ConfigMap.Has(secName) {
+        m := Map()
+        m.CaseSense := "Off"
+        ConfigMap[secName] := m
+    }
+    return ConfigMap[secName]
+}
+
+
+GetConfigVal(secName, keyName, defaultVal := "") {
+    global ConfigMap
+    if ConfigMap.Has(secName) {
+        secMap := ConfigMap[secName]
+        if secMap.Has(keyName)
+            return secMap[keyName]
+    }
+    return defaultVal
+}
+
+
+SaveConfig(iniPath, updatesBySection) {
+    global ConfigLines, ConfigMap
+
+
+    pendingBySection := Map()
+    pendingBySection.CaseSense := "Off"
+
+
+    for secName, kvMap in updatesBySection {
+        secMap := EnsureSectionMap(secName)
+        pend := Map()
+        pend.CaseSense := "Off"
+        for k, v in kvMap {
+            secMap[k] := v
+            pend[k] := v
+        }
+        pendingBySection[secName] := pend
+    }
+
+
+    outLines := []
+    seenSections := Map()
+    seenSections.CaseSense := "Off"
+    currentSection := ""
+
+
+    FlushPendingForSection := (secName) => (
+        (secName != "" && pendingBySection.Has(secName) && pendingBySection[secName].Count > 0)
+            ? AppendPendingLines(outLines, pendingBySection[secName])
+            : 0
+    )
+
+
+    for _, item in ConfigLines {
+        if (item.type == "section") {
+            FlushPendingForSection(currentSection)
+            currentSection := item.section
+            seenSections[currentSection] := true
+            outLines.Push(item.raw)
+        } else if (item.type == "kv") {
+            sec := item.section
+            k := item.key
+            if (pendingBySection.Has(sec) && pendingBySection[sec].Has(k)) {
+                outLines.Push(k . "=" . pendingBySection[sec][k])
+                pendingBySection[sec].Delete(k)
+            } else {
+                outLines.Push(item.raw)
+            }
+        } else {
+            outLines.Push(item.raw)
+        }
+    }
+    FlushPendingForSection(currentSection)
+
+
+    for secName, pend in pendingBySection {
+        if (pend.Count > 0) {
+            if !seenSections.Has(secName) {
+                if (outLines.Length > 0 && Trim(outLines[outLines.Length]) != "")
+                    outLines.Push("")
+                outLines.Push("[" . secName . "]")
+            }
+            AppendPendingLines(outLines, pend)
+        }
+    }
+
+
+    outText := ""
+    for idx, line in outLines {
+        outText .= (idx > 1 ? "`r`n" : "") . line
+    }
+    if (outText != "" && SubStr(outText, -1) != "`n")
+        outText .= "`r`n"
+
+
+    tmpPath := iniPath . ".tmp"
+    f := FileOpen(tmpPath, "w", "UTF-8-RAW")
+    if !f
+        throw Error("無法寫入暫存配置檔：" . tmpPath)
+    f.Write(outText)
+    f.Close()
+
+
+    FileMove(tmpPath, iniPath, 1)
+    LoadConfigOnlyInMemory(outText)
+}
+
+
+AppendPendingLines(outLines, pendMap) {
+    toRemove := []
+    for k, v in pendMap {
+        outLines.Push(k . "=" . v)
+        toRemove.Push(k)
+    }
+    for _, k in toRemove {
+        pendMap.Delete(k)
+    }
+}
+
+
+LoadConfigOnlyInMemory(text) {
+    global ConfigLines, ConfigMap
+    ConfigLines := []
+    ConfigMap := Map()
+    ConfigMap.CaseSense := "Off"
+
+
+    currentSection := ""
+    Loop Parse, text, "`n", "`r" {
+        line := A_LoopField
+        trimmed := Trim(line)
+        if (trimmed == "" || SubStr(trimmed, 1, 1) == ";" || SubStr(trimmed, 1, 1) == "#") {
+            ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
+            continue
+        }
+        if RegExMatch(trimmed, "^\[([^\]]+)\]$", &secMatch) {
+            currentSection := Trim(secMatch[1])
+            EnsureSectionMap(currentSection)
+            ConfigLines.Push({ type: "section", section: currentSection, raw: line })
+            continue
+        }
+        eqPos := InStr(line, "=")
+        if (eqPos > 0) {
+            rawKey := Trim(SubStr(line, 1, eqPos - 1))
+            rawVal := Trim(SubStr(line, eqPos + 1), " `t")
+            if (rawKey != "") {
+                secMap := EnsureSectionMap(currentSection)
+                secMap[rawKey] := rawVal
+                ConfigLines.Push({ type: "kv", section: currentSection, key: rawKey, raw: line })
+                continue
+            }
+        }
+        ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
+    }
+}
+
+
+SaveCurrentConfig() {
+    global IniFile, BraveExe, BravePort, FirefoxExe, FirefoxPort
+    global EditDir, DDLExt, CurrentActiveHotkey, EditHK, EditSoundStart, EditSoundDone
+
+
+    hkToSave := (Trim(CurrentActiveHotkey) != "") ? CurrentActiveHotkey : Trim(EditHK.Value)
+
+
+    settingsUpdates := Map()
+    settingsUpdates.CaseSense := "Off"
+    settingsUpdates["WatchDir"]    := EditDir.Value
+    settingsUpdates["Extension"]   := DDLExt.Text
+    settingsUpdates["Hotkey"]      := hkToSave
+    settingsUpdates["SoundStart"]  := EditSoundStart.Value
+    settingsUpdates["SoundDone"]   := EditSoundDone.Value
+    settingsUpdates["BraveExe"]    := BraveExe
+    settingsUpdates["BravePort"]   := String(BravePort)
+    settingsUpdates["FirefoxExe"]  := FirefoxExe
+    settingsUpdates["FirefoxPort"] := String(FirefoxPort)
+
+
+    updates := Map()
+    updates.CaseSense := "Off"
+    updates["Settings"] := settingsUpdates
+
+
+    SaveConfig(IniFile, updates)
+}
+
+
+SaveAndExit() {
+    try {
+        SaveCurrentConfig()
+    }
+    ExitApp()
+}
+
+
+===
+
+
+@echo off
+:: Version: 1.4.1.3
+chcp 65001 >nul
+start "" "%~dp0最新檔案極速發射器.ahk2"
+if "%~1"=="" exit /b 0
+node "%~dp0probe-dispatcher.js" "%~1"
+if %errorlevel% equ 2 exit /b 0
+if errorlevel 1 pause
+
+
+===
+
+
+// probe-dispatcher.js (v1.4.1.3 靶標防盲打、安全序列化與寫檔保護版)
+// @version      1.4.1.3
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -226,10 +1358,24 @@ function finalizeResult(probeResult) {
   }
 
 
-  const jsonText =
-    probeResult === undefined ? 'null' : JSON.stringify(probeResult, null, 2);
-  fs.writeFileSync(OUTPUT_FILE, jsonText, 'utf8');
-  console.log(`💾 [備份] 狀態 JSON 已儲存至：${OUTPUT_FILE}`);
+  let jsonText;
+  try {
+    jsonText =
+      probeResult === undefined
+        ? 'null'
+        : JSON.stringify(
+            probeResult,
+            (_key, v) => (typeof v === 'bigint' ? v.toString() : v),
+            2
+          );
+    fs.writeFileSync(OUTPUT_FILE, jsonText, 'utf8');
+    console.log(`💾 [備份] 狀態 JSON 已儲存至：${OUTPUT_FILE}`);
+  } catch (writeErr) {
+    console.error(
+      `❌ [寫檔失敗] 無法序列化或寫入 probe_result.json：${writeErr?.message || writeErr}`
+    );
+    process.exit(1);
+  }
 
 
   const capturedReport =
@@ -411,7 +1557,7 @@ async function runBrave(cdpPort) {
     }
 
 
-    // 階梯 3：跨站自動開新分頁
+    // 階梯 3：跨站自動開新分頁（禁止有目標卻跌入盲打）
     if (!targetTab) {
       console.log(`🌐 [階梯 3] 未發現 ${targetHost} 分頁，自動建立新分頁...`);
       try {
@@ -425,14 +1571,20 @@ async function runBrave(cdpPort) {
         targetTab = await newTabRes.json();
         needNavigate = true;
       } catch (e) {
-        console.error('❌ 新建分頁失敗，降級尋找可用分頁：', e?.message || e);
+        console.error('❌ [階梯 3] 新建分頁失敗：', e?.message || e);
       }
+    }
+
+
+    if (!targetTab || !targetTab.webSocketDebuggerUrl) {
+      console.error('❌ [階梯 3] 無法建立目標分頁，中止注入以防誤射他站分頁！');
+      process.exit(1);
     }
   }
 
 
-  // 無標籤盲打回退（Brave /json/list 活躍頁已排在最前）
-  if (!targetTab) {
+  // 無標籤盲打回退（僅限無宣告任何目標時使用；Brave /json/list 活躍頁已排在最前）
+  if (!targetTab && !targetUrlObj) {
     targetTab =
       pages.find(
         (p) =>
@@ -1049,1127 +2201,3 @@ main().catch((err) => {
   console.error('❌ [調度異常]：', err?.message || err);
   process.exit(1);
 });
-
-
-===
-
-
-@echo off
-:: Version: 1.4.1.2
-chcp 65001 >nul
-start "" "%~dp0最新檔案極速發射器.ahk2"
-if "%~1"=="" exit /b 0
-node "%~dp0probe-dispatcher.js" "%~1"
-if %errorlevel% equ 2 exit /b 0
-if errorlevel 1 pause
-
-
-===
-
-
-#Requires AutoHotkey v2.0
-#SingleInstance Ignore
-; Version: 1.4.1.2
-
-
-; ==============================================================================
-; 🎨 專屬圖示載入 (圖檔與音效\il7nfw...ico)
-; ==============================================================================
-DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "WStr", "Probe.v1")
-
-
-IcoFile := A_ScriptDir . "\圖檔與音效\il7nfw_fotor_agent_2026-12-13_ico_128x128.ico"
-if FileExist(IcoFile) {
-    TraySetIcon(IcoFile)
-}
-
-
-; ==============================================================================
-; ⚙️ 配置讀取（純 UTF-8 無 BOM + Big5 無痛遷移，全碼禁用 IniRead / IniWrite）
-; ==============================================================================
-IniFile := A_ScriptDir . "\launcher_config.ini"
-
-
-DefaultBraveExe   := "E:\備份\Desktop\瀏覽器\Brave\brave.exe"
-DefaultFirefoxExe := "E:\備份\Desktop\瀏覽器\FirefoxPortable\FirefoxPortable.exe"
-
-
-ConfigLines := []
-ConfigMap   := Map()
-ConfigMap.CaseSense := "Off"
-
-
-LoadConfig(IniFile)
-
-
-BraveExe          := GetConfigVal("Settings", "BraveExe", DefaultBraveExe)
-BravePort         := ParsePort(GetConfigVal("Settings", "BravePort", "9222"), 9222)
-FirefoxExe        := GetConfigVal("Settings", "FirefoxExe", DefaultFirefoxExe)
-FirefoxPort       := ParsePort(GetConfigVal("Settings", "FirefoxPort", "9223"), 9223)
-DefaultWatchDir   := GetConfigVal("Settings", "WatchDir", "F:\IDM下載")
-DefaultExt        := GetConfigVal("Settings", "Extension", "js")
-DefaultHotkey     := GetConfigVal("Settings", "Hotkey", "sc122")
-DefaultSoundStart := GetConfigVal("Settings", "SoundStart", "圖檔與音效\clear-combo-7.mp3")
-DefaultSoundDone  := GetConfigVal("Settings", "SoundDone", "圖檔與音效\Fanfare 1.wma")
-
-
-if (Trim(BraveExe) == "")
-    BraveExe := DefaultBraveExe
-if (Trim(FirefoxExe) == "")
-    FirefoxExe := DefaultFirefoxExe
-if (Trim(DefaultHotkey) == "")
-    DefaultHotkey := "sc122"
-if (Trim(DefaultWatchDir) == "")
-    DefaultWatchDir := "F:\IDM下載"
-if (Trim(DefaultExt) == "")
-    DefaultExt := "js"
-
-
-; 引擎組態抽象結構（預留未來拆分 HotkeyBrave / HotkeyFirefox 擴充空間）
-EngineRegistry := Map(
-    "brave", {
-        id: "brave",
-        label: "Brave",
-        port: BravePort,
-        exe: BraveExe,
-        hotkey: DefaultHotkey
-    },
-    "firefox", {
-        id: "firefox",
-        label: "Firefox",
-        port: FirefoxPort,
-        exe: FirefoxExe,
-        hotkey: DefaultHotkey
-    }
-)
-
-
-DispatcherJs        := A_ScriptDir . "\probe-dispatcher.js"
-CurrentActiveHotkey := ""
-CurrentEngine       := "brave" ; 生命週期鐵律：每次啟動固定預設選取 Brave
-IsDispatching       := false
-FirefoxVer          := GetFirefoxRealVersion(FirefoxExe)
-
-
-; ==============================================================================
-; 🖥️ GUI 介面建置（v1.4.1.2 不記憶同源目標網址列 + 雙引擎切換 + 多媒體鍵提示）
-; ==============================================================================
-MainGui := Gui("+AlwaysOnTop", "🚀 前哨探針‧最新檔案自動發射器 (雙引擎守護版 v1.4.1.2)")
-MainGui.SetFont("s10", "Microsoft JhengHei")
-
-
-; 1. 目錄配置
-MainGui.Add("Text", "w480", "【監控下載資料夾】")
-EditDir := MainGui.Add("Edit", "w390 r1", DefaultWatchDir)
-BtnBrowseDir := MainGui.Add("Button", "x+10 w80", "瀏覽...")
-
-
-; 1.5 指定目標網址列（嚴禁記憶：每次啟動空白，不讀寫 INI）
-MainGui.Add("Text", "xm y+12 w480", "【指定目標網址 (選填，同源才覆寫，關閉即清空)】：")
-EditTargetUrl := MainGui.Add("Edit", "xm y+4 w370 r1", "")
-BtnPasteUrl   := MainGui.Add("Button", "x+6 w50", "貼上")
-BtnClearUrl   := MainGui.Add("Button", "x+4 w50", "清空")
-
-
-; 2. 副檔名與快捷鍵
-MainGui.Add("Text", "xm y+15", "【目標副檔名】：")
-DDLExt := MainGui.Add("DropDownList", "x+5 w90", ["js", "py", "ahk2", "ahk", "*"])
-for index, item in ["js", "py", "ahk2", "ahk", "*"] {
-    if (item = DefaultExt) {
-        DDLExt.Choose(index)
-        break
-    }
-}
-
-
-MainGui.Add("Text", "x+15", "【快捷鍵】：")
-EditHK := MainGui.Add("Edit", "x+5 w90 Center", DefaultHotkey)
-BtnApplyHK := MainGui.Add("Button", "x+5 w75", "套用熱鍵")
-
-
-HotkeyHintText := MainGui.Add("Text", "xm y+6 w480 cGray", FormatHotkeyHintLine(DefaultHotkey))
-
-
-; 3. 雙音效配置 (留空即代表不發聲)
-MainGui.Add("Text", "xm y+12", "【出門音效 (開始)】：")
-EditSoundStart := MainGui.Add("Edit", "x+5 w220 r1", DefaultSoundStart)
-BtnBrowseSnd1  := MainGui.Add("Button", "x+5 w60", "瀏覽")
-BtnTestSnd1    := MainGui.Add("Button", "x+5 w65", "試聽 ▶")
-
-
-MainGui.Add("Text", "xm y+10", "【回來音效 (完成)】：")
-EditSoundDone  := MainGui.Add("Edit", "x+5 w220 r1", DefaultSoundDone)
-BtnBrowseSnd2  := MainGui.Add("Button", "x+5 w60", "瀏覽")
-BtnTestSnd2    := MainGui.Add("Button", "x+5 w65", "試聽 ▶")
-
-
-; 4. 目標瀏覽器切換列（置於回來音效下方、發射按鈕正上方）
-MainGui.Add("Text", "xm y+14", "【目標瀏覽器】：")
-RadioBrave     := MainGui.Add("Radio", "x+6 yp Checked", "🦁 Brave (" . BravePort . ")")
-RadioFirefox   := MainGui.Add("Radio", "x+10 yp", "🦊 Firefox (" . FirefoxPort . ")")
-TextFirefoxVer := MainGui.Add("Text", "x+8 yp w100 cGray", FormatVersionBadge(FirefoxVer))
-
-
-; 5. 發射按鈕與狀態欄
-BtnLaunch  := MainGui.Add("Button", "xm y+16 w480 h45 Default", BuildLaunchButtonText(CurrentEngine, DefaultHotkey))
-StatusText := MainGui.Add("Text", "xm y+10 w480 cGray", "狀態：初始化檢查中...")
-
-
-; 事件綁定
-BtnBrowseDir.OnEvent("Click", (*) => SelectFolder())
-BtnPasteUrl.OnEvent("Click", (*) => PasteTargetUrl())
-BtnClearUrl.OnEvent("Click", (*) => ClearTargetUrl())
-BtnApplyHK.OnEvent("Click", (*) => ApplyHotkeyFromUI())
-BtnBrowseSnd1.OnEvent("Click", (*) => SelectSoundFile(EditSoundStart))
-BtnTestSnd1.OnEvent("Click", (*) => PlaySelectedSound(EditSoundStart.Value))
-BtnBrowseSnd2.OnEvent("Click", (*) => SelectSoundFile(EditSoundDone))
-BtnTestSnd2.OnEvent("Click", (*) => PlaySelectedSound(EditSoundDone.Value))
-RadioBrave.OnEvent("Click", (*) => OnEngineChanged("brave"))
-RadioFirefox.OnEvent("Click", (*) => OnEngineChanged("firefox"))
-BtnLaunch.OnEvent("Click", (*) => TriggerDispatch())
-MainGui.OnEvent("Close", (*) => SaveAndExit())
-
-
-MainGui.Show()
-RegisterNewHotkey(DefaultHotkey)
-
-
-; 啟動時僅自檢 Brave 9222 除錯狀態（不彈窗問 Firefox）
-if !EnsureBraveDebug(true) {
-    UpdateStatus("⚠️ 注意：Brave 尚未開啟 " . BravePort . " 除錯模式（發射時將再次確認）", "Red")
-} else {
-    UpdateStatus("就緒待命中！快捷鍵 [" . CurrentActiveHotkey . "] (Brave " . BravePort . " 通道正常)", "Green")
-}
-
-
-; ==============================================================================
-; 🔀 引擎切換與版本探測（切換時禁止彈窗，僅秒測並更新狀態）
-; ==============================================================================
-OnEngineChanged(engineId) {
-    global CurrentEngine, CurrentActiveHotkey, BravePort, FirefoxPort, FirefoxExe, FirefoxVer, TextFirefoxVer
-
-
-    CurrentEngine := engineId
-    hk := (CurrentActiveHotkey != "") ? CurrentActiveHotkey : EditHK.Value
-    BtnLaunch.Text := BuildLaunchButtonText(CurrentEngine, hk)
-
-
-    if (CurrentEngine == "firefox") {
-        FirefoxVer := GetFirefoxRealVersion(FirefoxExe)
-        TextFirefoxVer.Text := FormatVersionBadge(FirefoxVer)
-        if (IsFirefoxPortAlive()) {
-            UpdateStatus("就緒待命中！快捷鍵 [" . hk . "] (Firefox " . FirefoxPort . " 通道正常)", "Green")
-        } else {
-            UpdateStatus("Firefox " . FirefoxPort . " 未就緒（發射時將自動確認）", "Red")
-        }
-    } else {
-        if (IsBravePortAlive()) {
-            UpdateStatus("就緒待命中！快捷鍵 [" . hk . "] (Brave " . BravePort . " 通道正常)", "Green")
-        } else {
-            UpdateStatus("Brave " . BravePort . " 未就緒（發射時將自動確認）", "Red")
-        }
-    }
-}
-
-
-GetFirefoxRealVersion(exePath) {
-    if (Trim(exePath) == "")
-        return "版本未知"
-
-
-    SplitPath(exePath, &fileName, &dirPath)
-    candidates := []
-    if (StrLower(fileName) != "firefox.exe") {
-        candidates.Push(dirPath . "\App\firefox64\firefox.exe")
-        candidates.Push(dirPath . "\App\firefox\firefox.exe")
-    }
-    candidates.Push(exePath)
-
-
-    for _, path in candidates {
-        if FileExist(path) {
-            try {
-                ver := Trim(FileGetVersion(path))
-                if (ver != "")
-                    return ver
-            }
-        }
-    }
-    return "版本未知"
-}
-
-
-FormatVersionBadge(verStr) {
-    return (verStr == "版本未知" || verStr == "") ? "[版本未知]" : "[v" . verStr . "]"
-}
-
-
-; ==============================================================================
-; 🛡️ 雙引擎除錯通道自檢與溫和重啟守護
-; ==============================================================================
-IsBravePortAlive() {
-    global BravePort
-    try {
-        http := ComObject("WinHttp.WinHttpRequest.5.1")
-        http.Open("GET", "http://127.0.0.1:" . BravePort . "/json/version", false)
-        http.SetTimeouts(300, 300, 300, 300)
-        http.Send()
-        return (http.Status == 200)
-    } catch {
-        return false
-    }
-}
-
-
-IsFirefoxPortAlive() {
-    global FirefoxPort
-    try {
-        http := ComObject("WinHttp.WinHttpRequest.5.1")
-        http.Open("GET", "http://127.0.0.1:" . FirefoxPort . "/", false)
-        http.SetTimeouts(300, 300, 300, 300)
-        http.Send()
-        return (http.Status == 200)
-    } catch {
-        return false
-    }
-}
-
-
-EnsureBraveDebug(isStartup := false) {
-    global BraveExe, BravePort
-
-
-    ; 1. 端口活著就直接秒過（耗時約 1~3ms）
-    if (IsBravePortAlive())
-        return true
-
-
-    if !FileExist(BraveExe) {
-        MsgBox("找不到免安裝版 Brave 執行檔：`n" . BraveExe, "路徑錯誤", 0x10 | 0x40000)
-        return false
-    }
-
-
-    ; 2. 端口沒開，依 Brave 是否已運行分別詢問
-    if ProcessExist("brave.exe") {
-        msg := isStartup
-            ? "偵測到 Brave 正在運行，但未開啟 " . BravePort . " 除錯端口。`n`n是否自動重啟 Brave 並開啟除錯模式？"
-            : "偵測到 Brave 目前處於【未除錯狀態】（可能剛由排程重啟過）。`n`n是否立即重啟 Brave 開啟 " . BravePort . " 端口後繼續發射？"
-        ans := MsgBox(msg, "Brave 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
-        if (ans = "No")
-            return false
-
-
-        UpdateStatus("🔄 正在溫和關閉並重啟 Brave (" . BravePort . ")...", "Blue")
-        ; 先溫和關閉，放寬至 8 秒（40 x 200ms），減少髒關閉與保護網頁暫存
-        try RunWait('taskkill /IM brave.exe', , 'Hide')
-        loop 40 {
-            if !ProcessExist("brave.exe")
-                break
-            Sleep(200)
-        }
-        ; 若逾時仍有殘留進程，跳出置頂確認詢問是否強制清理
-        if ProcessExist("brave.exe") {
-            forceAns := MsgBox(
-                "Brave 溫和關閉超過 8 秒仍有殘留進程（可能出現關閉確認視窗或背景程序尚未釋放）。`n`n"
-                . "是否強制結束殘留的 brave.exe 進程？`n"
-                . "（選「否」將取消本次發射，方便您手動關閉保護資料）",
-                "Brave 殘留進程確認",
-                0x4 | 0x30 | 0x40000
-            )
-            if (forceAns != "Yes")
-                return false
-
-
-            loop 15 {
-                if !ProcessExist("brave.exe")
-                    break
-                try ProcessClose("brave.exe")
-                Sleep(200)
-            }
-            if ProcessExist("brave.exe") {
-                MsgBox("仍有無法結束的 brave.exe 殘留進程，請手動關閉後再試。", "清理未完全", 0x30 | 0x40000)
-                return false
-            }
-        }
-    } else {
-        msg := isStartup
-            ? "Brave 尚未開啟（" . BravePort . " 除錯通道未就緒）。`n`n是否立即以除錯模式啟動 Brave？"
-            : "Brave 尚未開啟，無法注入探針。`n`n是否立即以除錯模式啟動 Brave 後繼續發射？"
-        ans := MsgBox(msg, "Brave 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
-        if (ans = "No")
-            return false
-
-
-        UpdateStatus("🚀 正在啟動除錯模式 Brave (Port " . BravePort . ")...", "Blue")
-    }
-
-
-    ; 3. 帶參數啟動免安裝版 Brave（鐵律：絕不混加 --user-data-dir）
-    Run('"' . BraveExe . '" --remote-debugging-port=' . BravePort)
-
-
-    ; 4. 等待端口就緒（最多 10 秒）
-    loop 20 {
-        Sleep(500)
-        if (IsBravePortAlive()) {
-            Sleep(1200) ; 給剛重啟的還原分頁一點就緒緩衝
-            TrayTip("✅ Brave 除錯通道已就緒 (Port " . BravePort . ")", "前哨發射器", 1)
-            return true
-        }
-    }
-
-
-    MsgBox("Brave 已啟動，但 " . BravePort . " 端口逾時未響應，請檢查防火牆或殘留進程。", "連線逾時", 0x30 | 0x40000)
-    return false
-}
-
-
-EnsureFirefoxDebug() {
-    global FirefoxExe, FirefoxPort
-
-
-    ; 1. 端口活著就直接秒過
-    if (IsFirefoxPortAlive())
-        return true
-
-
-    if !FileExist(FirefoxExe) {
-        MsgBox("找不到免安裝版 Firefox 執行檔：`n" . FirefoxExe, "路徑錯誤", 0x10 | 0x40000)
-        return false
-    }
-
-
-    ; 2. 依 firefox.exe 進程狀態詢問（外殼啟動後會退出，固定偵測 firefox.exe）
-    if ProcessExist("firefox.exe") {
-        msg := "偵測到 Firefox 正在運行，但未開啟 " . FirefoxPort . " 除錯端口。`n`n是否溫和重啟 Firefox 並開啟 WebDriver BiDi (" . FirefoxPort . ") 後繼續發射？"
-        ans := MsgBox(msg, "Firefox 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
-        if (ans = "No")
-            return false
-
-
-        UpdateStatus("🔄 正在溫和關閉並重啟 Firefox (" . FirefoxPort . ")...", "Blue")
-        try RunWait('taskkill /IM firefox.exe', , 'Hide')
-        loop 50 { ; 放寬至 10 秒，讓 FirefoxPortable 充裕寫回 Profile
-            if !ProcessExist("firefox.exe")
-                break
-            Sleep(200)
-        }
-
-
-        ; 溫和關閉防呆：嚴禁強殺，保護未儲存分頁與帳號狀態
-        if ProcessExist("firefox.exe") {
-            MsgBox(
-                "Firefox 關閉逾時（可能出現「關閉多個分頁」確認視窗或正在寫入設定檔）。`n`n"
-                . "為保護您的未儲存分頁與帳號登入態，系統不會強制結束進程。`n"
-                . "請手動關閉 Firefox 後再重新發射！",
-                "請手動關閉 Firefox",
-                0x30 | 0x40000
-            )
-            return false
-        }
-    } else {
-        msg := "Firefox 尚未開啟（" . FirefoxPort . " 除錯通道未就緒）。`n`n是否立即以除錯模式啟動 Firefox 後繼續發射？"
-        ans := MsgBox(msg, "Firefox 除錯啟動檢查", 0x4 | 0x20 | 0x40000)
-        if (ans = "No")
-            return false
-
-
-        UpdateStatus("🚀 正在啟動除錯模式 Firefox (Port " . FirefoxPort . ")...", "Blue")
-    }
-
-
-    ; 3. 帶參數啟動免安裝版 Firefox
-    Run('"' . FirefoxExe . '" --remote-debugging-port=' . FirefoxPort)
-
-
-    ; 4. 等待端口就緒（最多 10 秒）
-    loop 20 {
-        Sleep(500)
-        if (IsFirefoxPortAlive()) {
-            Sleep(2000) ; 給剛重啟的還原分頁多一點緩衝，配合調度器端就緒檢查雙保險
-            TrayTip("✅ Firefox 除錯通道已就緒 (Port " . FirefoxPort . ")", "前哨發射器", 1)
-            return true
-        }
-    }
-
-
-    MsgBox("Firefox 已啟動，但 " . FirefoxPort . " 端口逾時未響應，請檢查防火牆或殘留進程。", "連線逾時", 0x30 | 0x40000)
-    return false
-}
-
-
-; ==============================================================================
-; 🔊 智慧音效播放核心（留空不播、支援系統音與相對路徑）
-; ==============================================================================
-PlaySelectedSound(soundPath) {
-    soundPath := Trim(soundPath)
-    if (soundPath == "")
-        return
-
-
-    if (SubStr(soundPath, 1, 1) == "*") {
-        SoundPlay(soundPath)
-        return
-    }
-
-
-    fullPath := soundPath
-    if !FileExist(fullPath) {
-        fullPath := A_ScriptDir . "\" . soundPath
-    }
-
-
-    if FileExist(fullPath) {
-        try {
-            SoundPlay(fullPath)
-        }
-    }
-}
-
-
-; ==============================================================================
-; 🚀 發射調度與進程生命週期同步（互斥鎖 + 單選鎖定 + 直呼 Node + 剪貼簿專碼3）
-; ==============================================================================
-TriggerDispatch(*) {
-    global CurrentEngine, BravePort, FirefoxPort, DispatcherJs, EditTargetUrl, IsDispatching
-    global RadioBrave, RadioFirefox
-
-
-    if (IsDispatching) {
-        UpdateStatus("⏳ 已有探針執行中，請稍候完成後再發射！", "Blue")
-        return
-    }
-
-
-    IsDispatching := true
-    RadioBrave.Enabled := false
-    RadioFirefox.Enabled := false
-    try {
-        activeEngine := CurrentEngine
-        engineLabel  := (activeEngine == "firefox") ? "Firefox" : "Brave"
-        targetPort   := (activeEngine == "firefox") ? FirefoxPort : BravePort
-
-
-        watchDir := EditDir.Value
-        ext := DDLExt.Text
-
-
-        if !DirExist(watchDir) {
-            UpdateStatus("❌ 目錄不存在：" . watchDir, "Red")
-            return
-        }
-
-
-        latestTime := 0
-        latestFile := ""
-        searchPattern := RTrim(watchDir, "\") . "\*." . ext
-
-
-        Loop Files, searchPattern, "F" {
-            if (A_LoopFileTimeModified > latestTime) {
-                latestTime := A_LoopFileTimeModified
-                latestFile := A_LoopFileFullPath
-            }
-        }
-
-
-        if (latestFile == "") {
-            UpdateStatus("⚠️ 在目錄中找不到任何 *." . ext . " 檔案！", "Red")
-            return
-        }
-
-
-        SplitPath(latestFile, &fileName, , &fileExt)
-        lowerExt := StrLower(fileExt)
-        overrideUrl := StrReplace(StrReplace(StrReplace(Trim(EditTargetUrl.Value, ' `t`r`n"'), "`r", ""), "`n", ""), '"', "")
-
-
-        ; 🛡️ 執行期檢查：若目標是 JS 探針，依當前鎖定引擎檢查對應通道
-        if (lowerExt == "js") {
-            if (activeEngine == "firefox") {
-                if !EnsureFirefoxDebug() {
-                    UpdateStatus("⛔ 已取消發射：Firefox 未開啟 " . FirefoxPort . " 除錯端口", "Red")
-                    return
-                }
-            } else {
-                if !EnsureBraveDebug(false) {
-                    UpdateStatus("⛔ 已取消發射：Brave 未開啟 " . BravePort . " 除錯端口", "Red")
-                    return
-                }
-            }
-
-
-            if !FileExist(DispatcherJs) {
-                MsgBox("找不到調度器核心檔案：`n" . DispatcherJs, "錯誤", 0x10 | 0x40000)
-                return
-            }
-        }
-
-
-        UpdateStatus("🚀 [出發 ➔ " . engineLabel . "] 鎖定：" . fileName . " 執行中...", "Blue")
-
-
-        ; 🔔 1. 播放「出門音效」
-        PlaySelectedSound(EditSoundStart.Value)
-        TrayTip("探針出發 (" . engineLabel . ")：`n" . fileName, "前哨發射中...", 1)
-
-
-        ; ⏳ 2. 同步執行（JS 探針直接呼叫 node，拿掉 .bat 跳板延遲）
-        exitCode := 0
-        if (lowerExt == "js") {
-            cmd := 'node "' . DispatcherJs . '" "' . latestFile . '" --engine=' . activeEngine . ' --port=' . targetPort
-            if (overrideUrl != "") {
-                cmd .= ' --override-url="' . overrideUrl . '"'
-            }
-            try {
-                exitCode := RunWait(cmd, A_ScriptDir, "Hide")
-            } catch as err {
-                UpdateStatus("❌ 無法啟動 Node.js：" . err.Message, "Red")
-                MsgBox("無法執行 Node.js 調度器，請確認環境已安裝 Node.js 並加入 PATH。`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
-                return
-            }
-        } else if (lowerExt == "ahk2" || lowerExt == "ahk") {
-            try {
-                exitCode := RunWait('"' . latestFile . '"', A_ScriptDir)
-            } catch as err {
-                UpdateStatus("❌ 無法啟動 AHK 腳本：" . err.Message, "Red")
-                MsgBox("無法執行 AHK 腳本：`n" . latestFile . "`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
-                return
-            }
-        } else if (lowerExt == "py") {
-            try {
-                exitCode := RunWait(A_ComSpec . ' /c python "' . latestFile . '"', A_ScriptDir)
-            } catch as err {
-                UpdateStatus("❌ 無法啟動 Python 腳本：" . err.Message, "Red")
-                MsgBox("無法執行 Python 腳本，請確認環境已安裝 Python 並加入 PATH。`n`n詳細訊息：" . err.Message, "執行失敗", 0x10 | 0x40000)
-                return
-            }
-        } else {
-            cmd := 'node "' . DispatcherJs . '" "' . latestFile . '" --engine=' . activeEngine . ' --port=' . targetPort
-            if (overrideUrl != "") {
-                cmd .= ' --override-url="' . overrideUrl . '"'
-            }
-            try {
-                exitCode := RunWait(cmd, A_ScriptDir, "Hide")
-            } catch as err {
-                UpdateStatus("❌ 無法啟動 Node.js：" . err.Message, "Red")
-                return
-            }
-        }
-
-
-        ; 🎺 3. 依退出碼回報結果與播放「回來音效」（專碼 3 禁止誤導剪貼簿成功）
-        if (exitCode == 0) {
-            PlaySelectedSound(EditSoundDone.Value)
-            UpdateStatus("🎉 [" . engineLabel . " 回來了] 已寫入剪貼簿！可直接 Ctrl+V 貼上", "Green")
-            TrayTip("✅ " . engineLabel . " 探針完成！已覆蓋剪貼簿", "請 Ctrl+V 交卷", 1)
-        } else if (exitCode == 3) {
-            UpdateStatus("⚠️ [" . engineLabel . "] 探針完成但剪貼簿寫入失敗，請改開 probe_result.json", "Red")
-            TrayTip("⚠️ " . engineLabel . " 剪貼簿寫入失敗", "請改開 probe_result.json 取用結果", 2)
-        } else {
-            UpdateStatus("❌ [" . engineLabel . "] 執行異常結束 (ExitCode: " . exitCode . ")", "Red")
-        }
-    } finally {
-        RadioBrave.Enabled := true
-        RadioFirefox.Enabled := true
-        IsDispatching := false
-    }
-}
-
-
-; ==============================================================================
-; 🛠️ 目標網址列、熱鍵、多媒體鍵提示與 UI 輔助函式
-; ==============================================================================
-PasteTargetUrl() {
-    global EditTargetUrl
-    cleaned := StrReplace(StrReplace(StrReplace(Trim(A_Clipboard, " `t`r`n"), "`r", ""), "`n", ""), '"', "")
-    EditTargetUrl.Value := cleaned
-}
-
-
-ClearTargetUrl() {
-    global EditTargetUrl
-    EditTargetUrl.Value := ""
-}
-
-
-NormalizeHotkeyKey(keyStr) {
-    k := StrLower(Trim(keyStr))
-    if (k == "")
-        return ""
-
-
-    if RegExMatch(k, "^([*~$]*)([\^\!\+\#]+)(.+)$", &m) {
-        prefix := m[1]
-        mods   := m[2]
-        rest   := m[3]
-        ordered := ""
-        for _, sym in ["^", "!", "+", "#"] {
-            if InStr(mods, sym)
-                ordered .= sym
-        }
-        return prefix . ordered . rest
-    }
-    return k
-}
-
-
-GetHotkeyMediaMeta(keyStr) {
-    clean := StrLower(Trim(keyStr))
-    baseKey := RegExReplace(clean, "^[\^\!\+\#]+", "")
-    switch baseKey {
-        case "sc122", "media_play_pause":
-            return { icon: "⏯", label: "⏯ 播放/暫停" }
-        case "sc110", "media_prev":
-            return { icon: "⏮", label: "⏮ 上一首" }
-        case "sc119", "media_next":
-            return { icon: "⏭", label: "⏭ 下一首" }
-        case "sc124", "media_stop":
-            return { icon: "⏹", label: "⏹ 停止" }
-        default:
-            return { icon: "", label: "" }
-    }
-}
-
-
-FormatHotkeyHintLine(keyStr) {
-    k := Trim(keyStr)
-    if (k == "")
-        return "💡 熱鍵提示：未設定"
-    meta := GetHotkeyMediaMeta(k)
-    if (meta.label != "")
-        return "💡 熱鍵提示：" . k . " ➔ " . meta.label
-    return "💡 熱鍵提示：目前綁定 [" . k . "]"
-}
-
-
-BuildLaunchButtonText(engineId, keyStr) {
-    engineLabel := (engineId == "firefox") ? "Firefox" : "Brave"
-    k := Trim(keyStr)
-    meta := GetHotkeyMediaMeta(k)
-    hkDisplay := (meta.icon != "") ? (k . " " . meta.icon) : k
-    return "🎯 立即發射至 " . engineLabel . " (" . hkDisplay . ")"
-}
-
-
-RegisterNewHotkey(keyStr) {
-    global CurrentActiveHotkey, CurrentEngine, BtnLaunch, HotkeyHintText
-    keyStr := Trim(keyStr)
-    if (keyStr == "")
-        return false
-
-
-    oldHotkey := CurrentActiveHotkey
-    normNew := NormalizeHotkeyKey(keyStr)
-    normOld := NormalizeHotkeyKey(oldHotkey)
-
-
-    ; 新舊熱鍵正規化後等價時，僅更新介面顯示，不對原鍵呼叫 Off
-    if (oldHotkey != "" && normOld == normNew) {
-        CurrentActiveHotkey := keyStr
-        BtnLaunch.Text := BuildLaunchButtonText(CurrentEngine, CurrentActiveHotkey)
-        HotkeyHintText.Text := FormatHotkeyHintLine(CurrentActiveHotkey)
-        UpdateStatus("快捷鍵成功綁定為：[" . CurrentActiveHotkey . "]", "Green")
-        return true
-    }
-
-
-    try {
-        Hotkey(keyStr, (*) => TriggerDispatch(), "On")
-        offWarn := ""
-        if (oldHotkey != "") {
-            try {
-                Hotkey(oldHotkey, "Off")
-            } catch as offErr {
-                offWarn := "舊熱鍵 [" . oldHotkey . "] 停用失敗：" . offErr.Message
-            }
-        }
-        CurrentActiveHotkey := keyStr
-        BtnLaunch.Text := BuildLaunchButtonText(CurrentEngine, CurrentActiveHotkey)
-        HotkeyHintText.Text := FormatHotkeyHintLine(CurrentActiveHotkey)
-        if (offWarn != "") {
-            UpdateStatus("⚠️ 新熱鍵 [" . CurrentActiveHotkey . "] 已綁定，但" . offWarn, "Red")
-        } else {
-            UpdateStatus("快捷鍵成功綁定為：[" . CurrentActiveHotkey . "]", "Green")
-        }
-        return true
-    } catch {
-        if (oldHotkey != "") {
-            try Hotkey(oldHotkey, "On")
-            CurrentActiveHotkey := oldHotkey
-            UpdateStatus("❌ 快捷鍵語法錯誤或衝突：" . keyStr . "（已保留原熱鍵 [" . oldHotkey . "]）", "Red")
-        } else {
-            UpdateStatus("❌ 快捷鍵語法錯誤或衝突：" . keyStr, "Red")
-        }
-        return false
-    }
-}
-
-
-ApplyHotkeyFromUI(*) {
-    if RegisterNewHotkey(EditHK.Value) {
-        SaveCurrentConfig()
-        TrayTip("快捷鍵更新為：" . EditHK.Value, "前哨發射器", 1)
-    }
-}
-
-
-SelectFolder() {
-    selected := DirSelect("*" . EditDir.Value, 3, "請選取下載資料夾：")
-    if (selected != "")
-        EditDir.Value := selected
-}
-
-
-SelectSoundFile(editCtrl) {
-    selected := FileSelect(3, A_ScriptDir . "\圖檔與音效", "選取音效檔案 (或按取消留空)", "音訊檔案 (*.wma; *.wav; *.mp3)")
-    if (selected != "") {
-        if InStr(selected, A_ScriptDir . "\") {
-            selected := StrReplace(selected, A_ScriptDir . "\", "")
-        }
-        editCtrl.Value := selected
-        PlaySelectedSound(selected)
-    }
-}
-
-
-UpdateStatus(msg, color := "Black") {
-    StatusText.SetFont("c" . color)
-    StatusText.Text := "狀態：" . msg
-}
-
-
-ParsePort(valStr, fallbackPort) {
-    v := Trim(valStr)
-    if (RegExMatch(v, "^\d+$")) {
-        p := Integer(v)
-        if (p >= 1 && p <= 65535)
-            return p
-    }
-    return fallbackPort
-}
-
-
-; ==============================================================================
-; 📄 純 UTF-8 無 BOM 配置讀寫核心（含 Big5 自動偵測遷移與未知鍵保留）
-; ==============================================================================
-LoadConfig(iniPath) {
-    global ConfigLines, ConfigMap
-    ConfigLines := []
-    ConfigMap := Map()
-    ConfigMap.CaseSense := "Off"
-
-
-    if !FileExist(iniPath)
-        return
-
-
-    needsMigrate := false
-    text := ReadIniTextAuto(iniPath, &needsMigrate)
-    if (text == "")
-        return
-
-
-    currentSection := ""
-    Loop Parse, text, "`n", "`r" {
-        line := A_LoopField
-        trimmed := Trim(line)
-
-
-        if (trimmed == "" || SubStr(trimmed, 1, 1) == ";" || SubStr(trimmed, 1, 1) == "#") {
-            ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
-            continue
-        }
-
-
-        if RegExMatch(trimmed, "^\[([^\]]+)\]$", &secMatch) {
-            currentSection := Trim(secMatch[1])
-            EnsureSectionMap(currentSection)
-            ConfigLines.Push({ type: "section", section: currentSection, raw: line })
-            continue
-        }
-
-
-        eqPos := InStr(line, "=")
-        if (eqPos > 0) {
-            rawKey := Trim(SubStr(line, 1, eqPos - 1))
-            rawVal := Trim(SubStr(line, eqPos + 1), " `t")
-            if (rawKey != "") {
-                secMap := EnsureSectionMap(currentSection)
-                secMap[rawKey] := rawVal
-                ConfigLines.Push({ type: "kv", section: currentSection, key: rawKey, raw: line })
-                continue
-            }
-        }
-
-
-        ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
-    }
-
-
-    if (needsMigrate) {
-        SaveConfig(iniPath, Map())
-    }
-}
-
-
-ReadIniTextAuto(filePath, &needsMigrate) {
-    needsMigrate := false
-    f := FileOpen(filePath, "r")
-    if !f
-        return ""
-
-
-    rawSize := f.Length
-    if (rawSize <= 0) {
-        f.Close()
-        return ""
-    }
-
-
-    buf := Buffer(rawSize)
-    bytesRead := f.RawRead(buf, rawSize)
-    f.Close()
-    if (bytesRead <= 0)
-        return ""
-
-
-    offset := 0
-    hasUtf8Bom := false
-    if (bytesRead >= 3 && NumGet(buf, 0, "UChar") == 0xEF && NumGet(buf, 1, "UChar") == 0xBB && NumGet(buf, 2, "UChar") == 0xBF) {
-        offset := 3
-        hasUtf8Bom := true
-    }
-
-
-    ptr := buf.Ptr + offset
-    len := bytesRead - offset
-    if (len <= 0) {
-        if (hasUtf8Bom)
-            needsMigrate := true
-        return ""
-    }
-
-
-    cch := DllCall("kernel32\MultiByteToWideChar", "UInt", 65001, "UInt", 0x00000008, "Ptr", ptr, "Int", len, "Ptr", 0, "Int", 0, "Int")
-    if (cch > 0) {
-        wbuf := Buffer(cch * 2)
-        DllCall("kernel32\MultiByteToWideChar", "UInt", 65001, "UInt", 0x00000008, "Ptr", ptr, "Int", len, "Ptr", wbuf, "Int", cch, "Int")
-        text := StrGet(wbuf, cch, "UTF-16")
-        if (hasUtf8Bom || (SubStr(text, 1, 1) == Chr(0xFEFF))) {
-            needsMigrate := true
-            text := LTrim(text, Chr(0xFEFF))
-        }
-        return text
-    }
-
-
-    cchAnsi := DllCall("kernel32\MultiByteToWideChar", "UInt", 0, "UInt", 0, "Ptr", buf.Ptr, "Int", bytesRead, "Ptr", 0, "Int", 0, "Int")
-    if (cchAnsi > 0) {
-        wbuf := Buffer(cchAnsi * 2)
-        DllCall("kernel32\MultiByteToWideChar", "UInt", 0, "UInt", 0, "Ptr", buf.Ptr, "Int", bytesRead, "Ptr", wbuf, "Int", cchAnsi, "Int")
-        needsMigrate := true
-        return LTrim(StrGet(wbuf, cchAnsi, "UTF-16"), Chr(0xFEFF))
-    }
-
-
-    return ""
-}
-
-
-EnsureSectionMap(secName) {
-    global ConfigMap
-    if !ConfigMap.Has(secName) {
-        m := Map()
-        m.CaseSense := "Off"
-        ConfigMap[secName] := m
-    }
-    return ConfigMap[secName]
-}
-
-
-GetConfigVal(secName, keyName, defaultVal := "") {
-    global ConfigMap
-    if ConfigMap.Has(secName) {
-        secMap := ConfigMap[secName]
-        if secMap.Has(keyName)
-            return secMap[keyName]
-    }
-    return defaultVal
-}
-
-
-SaveConfig(iniPath, updatesBySection) {
-    global ConfigLines, ConfigMap
-
-
-    pendingBySection := Map()
-    pendingBySection.CaseSense := "Off"
-
-
-    for secName, kvMap in updatesBySection {
-        secMap := EnsureSectionMap(secName)
-        pend := Map()
-        pend.CaseSense := "Off"
-        for k, v in kvMap {
-            secMap[k] := v
-            pend[k] := v
-        }
-        pendingBySection[secName] := pend
-    }
-
-
-    outLines := []
-    seenSections := Map()
-    seenSections.CaseSense := "Off"
-    currentSection := ""
-
-
-    FlushPendingForSection := (secName) => (
-        (secName != "" && pendingBySection.Has(secName) && pendingBySection[secName].Count > 0)
-            ? AppendPendingLines(outLines, pendingBySection[secName])
-            : 0
-    )
-
-
-    for _, item in ConfigLines {
-        if (item.type == "section") {
-            FlushPendingForSection(currentSection)
-            currentSection := item.section
-            seenSections[currentSection] := true
-            outLines.Push(item.raw)
-        } else if (item.type == "kv") {
-            sec := item.section
-            k := item.key
-            if (pendingBySection.Has(sec) && pendingBySection[sec].Has(k)) {
-                outLines.Push(k . "=" . pendingBySection[sec][k])
-                pendingBySection[sec].Delete(k)
-            } else {
-                outLines.Push(item.raw)
-            }
-        } else {
-            outLines.Push(item.raw)
-        }
-    }
-    FlushPendingForSection(currentSection)
-
-
-    for secName, pend in pendingBySection {
-        if (pend.Count > 0) {
-            if !seenSections.Has(secName) {
-                if (outLines.Length > 0 && Trim(outLines[outLines.Length]) != "")
-                    outLines.Push("")
-                outLines.Push("[" . secName . "]")
-            }
-            AppendPendingLines(outLines, pend)
-        }
-    }
-
-
-    outText := ""
-    for idx, line in outLines {
-        outText .= (idx > 1 ? "`r`n" : "") . line
-    }
-    if (outText != "" && SubStr(outText, -1) != "`n")
-        outText .= "`r`n"
-
-
-    tmpPath := iniPath . ".tmp"
-    f := FileOpen(tmpPath, "w", "UTF-8-RAW")
-    if !f
-        throw Error("無法寫入暫存配置檔：" . tmpPath)
-    f.Write(outText)
-    f.Close()
-
-
-    FileMove(tmpPath, iniPath, 1)
-    LoadConfigOnlyInMemory(outText)
-}
-
-
-AppendPendingLines(outLines, pendMap) {
-    toRemove := []
-    for k, v in pendMap {
-        outLines.Push(k . "=" . v)
-        toRemove.Push(k)
-    }
-    for _, k in toRemove {
-        pendMap.Delete(k)
-    }
-}
-
-
-LoadConfigOnlyInMemory(text) {
-    global ConfigLines, ConfigMap
-    ConfigLines := []
-    ConfigMap := Map()
-    ConfigMap.CaseSense := "Off"
-
-
-    currentSection := ""
-    Loop Parse, text, "`n", "`r" {
-        line := A_LoopField
-        trimmed := Trim(line)
-        if (trimmed == "" || SubStr(trimmed, 1, 1) == ";" || SubStr(trimmed, 1, 1) == "#") {
-            ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
-            continue
-        }
-        if RegExMatch(trimmed, "^\[([^\]]+)\]$", &secMatch) {
-            currentSection := Trim(secMatch[1])
-            EnsureSectionMap(currentSection)
-            ConfigLines.Push({ type: "section", section: currentSection, raw: line })
-            continue
-        }
-        eqPos := InStr(line, "=")
-        if (eqPos > 0) {
-            rawKey := Trim(SubStr(line, 1, eqPos - 1))
-            rawVal := Trim(SubStr(line, eqPos + 1), " `t")
-            if (rawKey != "") {
-                secMap := EnsureSectionMap(currentSection)
-                secMap[rawKey] := rawVal
-                ConfigLines.Push({ type: "kv", section: currentSection, key: rawKey, raw: line })
-                continue
-            }
-        }
-        ConfigLines.Push({ type: "raw", section: currentSection, raw: line })
-    }
-}
-
-
-SaveCurrentConfig() {
-    global IniFile, BraveExe, BravePort, FirefoxExe, FirefoxPort
-    global EditDir, DDLExt, CurrentActiveHotkey, EditHK, EditSoundStart, EditSoundDone
-
-
-    hkToSave := (Trim(CurrentActiveHotkey) != "") ? CurrentActiveHotkey : Trim(EditHK.Value)
-
-
-    settingsUpdates := Map()
-    settingsUpdates.CaseSense := "Off"
-    settingsUpdates["WatchDir"]    := EditDir.Value
-    settingsUpdates["Extension"]   := DDLExt.Text
-    settingsUpdates["Hotkey"]      := hkToSave
-    settingsUpdates["SoundStart"]  := EditSoundStart.Value
-    settingsUpdates["SoundDone"]   := EditSoundDone.Value
-    settingsUpdates["BraveExe"]    := BraveExe
-    settingsUpdates["BravePort"]   := String(BravePort)
-    settingsUpdates["FirefoxExe"]  := FirefoxExe
-    settingsUpdates["FirefoxPort"] := String(FirefoxPort)
-
-
-    updates := Map()
-    updates.CaseSense := "Off"
-    updates["Settings"] := settingsUpdates
-
-
-    SaveConfig(IniFile, updates)
-}
-
-
-SaveAndExit() {
-    try {
-        SaveCurrentConfig()
-    }
-    ExitApp()
-}
