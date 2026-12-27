@@ -147,146 +147,173 @@
 
 ## 【貳、 QA 測試驗證任務書 (QATP)】
 
-> **1. 目標版本號**：`4.3.12` ｜ **2. 基準版本號**：`4.3.11.1` ｜ **3. 受審標的基線**：`AI 雙模式乾淨複製器 4.3.12.txt`（軌道 A 完整全量原始碼；對應 PRD `v4.3.12`） ｜ **4. 目標語系**：`繁體中文／英文（涵蓋簡中關鍵字相容）` ｜ **5. By-Design 豁免清單**：`見第 1 小節` ｜ **6. Profile**：`Profile-WebScript`
-> **隨附接口（如適用）**：《復審版本對齊覆寫卡（單輪有效）》`無` ｜ **前輪報告／基線引用**：`N/A（v4.3.12 首輪獨立覆核；前版已封存參考基線為 v4.3.11.1 ／ 正規化 SHA-256 前 8 碼 ed527b93）` ｜ **PM 流程定錨**：`軌道 A 完整全量 ＋ Round 1（v4.3.12）`
+> **`QP-07`／`QP-14` 表頭規格預設值顯式定錨**：
+> **1. 目標版本號**：`1.0.0.2` ｜ **2. 基準版本號**：`1.0.0.1` ｜ **3. 受審標的基線**：`QA 切片接力器 1.0.0.2.txt（軌道 A 全量 deliveries；關鍵改動錨點：checkBubbleComplete、normalizeRouteHash／isBlankNewChatPath／isNewSessionPath、detectQaPrefixRange／indexFileByLineBytes／materializeFileForItem、dismissHostDragOverlays、sent 旗標與 btnNext）` ｜ **4. 目標語系**：`zh-TW（繁體中文 UI；雙站宿主簡體錨點：共用时、登录）` ｜ **5. By-Design 豁免清單**：`見第 1 小節` ｜ **6. Profile**：`Profile-WebScript`
+> **隨附接口（如適用）**：《復審版本對齊覆寫卡（單輪有效）》`無` ｜ **前輪報告／基線引用**：`v1.0.0.1（無前輪正式正規化 SHA-256 登錄，填 [未實測（無前輪來源）]）` ｜ **PM 流程定錨**：`軌道 A（未隨附 BN-DEV-01） ＋ Round 1（v1.0.0.2 首次送審）`
 
-> **預判標籤總則、安全港閉環與 `🟡` 封閉集合**：
-> ① PM 預判 `[FAIL]` 僅限《QA 前綴（v1 系列）》`邊界 3` 法定三類（P0 工安級、P1 架構安全級、法定契約項）。
-> ② 非失真安全港（輔助讓步延遲未入主矩陣但代碼未導致死循環／CPU 飆高、參數微縮寫與純冗餘 Write-Only 觀察、`[SH-LOCAL-HTML]` 排除可執行載體）嚴禁預判 `[FAIL]` 或標 `🟡`，統一入 `3.3.2` 列 P3。
-> ③ `🟡` 僅限六種法定場合：1. 工單條文越界（限級三實質衝突）、2. 灰色地帶疑似風險、3. Write-Only 疑似污染或活性未明／虛報觀察、4. 安全港門禁補證提請（含空母體缺件）、5. 舉證不足之爭議降級、6. 靶標身分不一致或覆寫卡雙卡衝突。
+> **`QP-02` QATP 預判標籤總則、安全港閉環與 `🟡` 封閉集合（引用《QA 前綴（v1 系列）》【邊界 3】）**：
+> ① PM 預判 `[FAIL]`（阻斷簽核）僅限於法定三類：P0 工安級、P1 架構安全級、法定契約項。
+> ② 非失真安全港（統一入 `3.3.2` 列 P3，禁預判 `[FAIL]` 或標 `🟡`）：輔助讓步延遲未入主矩陣（欠缺必要讓步致死循環／CPU 飆高者除外）、交接檔反向驗證清單豁免自述（屬不可豁免門禁最後依據者除外）、參數微縮寫與純冗餘 Write-Only 觀察、`[SH-LOCAL-HTML]`（含腳本／事件／協定連結可執行載體者回歸 P1 判定）。
+> ③ `🟡` 六種法定場合（封閉集合）：1. 工單條文越界標記（限級三實質衝突）；2. 灰色地帶疑似風險；3. Write-Only 疑似污染或活性未明／虛報觀察；4. 安全港門禁補證提請（含 QATP 空母體缺件）；5. 舉證不足之爭議降級；6. 靶標身分不一致或覆寫卡雙卡衝突。
 
 ### 0. Phase 0：靶標自證前置與五大底層白箱靜態排查 (Static Code Audit)
 
 #### 0.0 【前置】靶標身分自證義務
-- 報告頂部須回報受審靶標指紋：**規模欄（Raw 口徑）**報位元組數與嚴格行數（`0x0A` 計數，非空末位非 `0x0A` 加 `1`，空檔恆 `0`）；**雜湊欄（正規化口徑）**為 UTF-8 解碼 → 剝除 UTF-8 BOM → CRLF／CR 統一轉 LF → 移除檔尾連續 `0x0A` 後補恰一 `0x0A`（不修剪行內與行尾空白；空檔為 `0 bytes`），計算正規化 SHA-256 前 8 碼。
-- **四級降級義務**：具唯讀工具實測原始檔報精確值；僅有隨附登錄則逐字轉錄並標來源；純聊天無工具僅報實見前 10 行版號、`HEAD`／`TAIL` 與可見行數（規模與雜湊填 `[未實測（無計算工具）]`）；僅得平台渲染文本者規模與雜湊填 `[未實測（無原始檔位元組）]`。
-- **首輪並陳說明**：本輪為 `v4.3.12` 首輪覆核，無須沿用 `v4.3.11.1` 前輪結論；但須核對《實機專區 `3.2.1`》承接自 `v4.3.11.1` 之 `MV-01`～`MV-09` 與本輪新增 `MV-10`～`MV-13`。
+- 報告頂部必須回報受審靶標指紋：**規模欄（Raw 口徑）**報位元組數與嚴格行數（`0x0A` 計數，非空末位非 `0x0A` 加 `1`，空檔恆 `0`）；**雜湊欄（正規化口徑）**為 UTF-8 解碼 → 剝除 UTF-8 BOM → CRLF／CR 統一轉 LF → 移除檔尾連續 `0x0A` 後補恰一 `0x0A`（不修剪行內與行尾空白；空檔為 `0 bytes`），計算正規化 SHA-256 前 8 碼。
+- **四級降級義務**：具唯讀工具實測原始檔者報精確值；僅有轉錄登錄者逐字標明來源（不得作入港依據）；純聊天無工具者僅報前 10 行版號、`HEAD`／`TAIL` 與可見行數並填 `[未實測（無計算工具）]`；僅取得平台渲染混合文本者（本輪代碼後接規範檔）規模與雜湊欄填 `[未實測（無原始檔位元組）]`。
+- **本輪無多輪結轉觸發**：本輪為 `Round 1` 首審，無前輪正式報告可沿用；前哨實機事實僅作為設計基線背景，不豁免本輪重新驗證。
+- **`PM 靶標一致閘`**：識別性欄位（`// @version 1.0.0.2`、`HEAD=SCRIPT_VERSION`、`TAIL`）不一致者標 `🟡` 第 6 場合；`[未實測]` 態不阻斷 `6-A`。
 
 #### 五大底層靜態風險排查（0.1～0.5）
-結果統一承接於 `3.3.1`（編號 **`OD-xx`**），凡確認風險附 4 要素記錄：
-- **0.1 外部請求／DOM 注入／安全邊界排查**：確認無 `innerHTML`／`outerHTML`／`insertAdjacentHTML`／`eval`／`new Function`／`unsafeWindow`；確認 `extractDolaIframeFiberViaBridge` 之 `JSON.stringify(mode === 'inline')` 與 `requestId` 無注入或串音風險。
-- **0.2 字串與正則邊界吞噬排查**：針對本輪新增 3 條正則與既有清洗管線逐條驗證零 `s`（dotAll）旗標、零空交替、單行邊界嚴格閉合：
-  - Grok `cardName` 前綴剝離：`/^(?:開啟|Open)[^\S\r\n]+/i`
-  - Dola 標題去空白：`/[^\S\r\n]+|[\r\n]+/g`
-  - Muse 檔名去雜字元：`/[《》〈〉「」『』【】()—–\-_、，。：；]+|[^\S\r\n]+|[\r\n]+/g`
-- **0.3 系統資源競爭、死鎖、洩漏與逾時清理排查**：核對 `isClaudePreviewRunning`、`isDolaPreviewRunning`、`isGrokPreviewRunning`、`isMusePreviewRunning` 四鎖 `try/finally`；核對 `extractDolaIframeFiberViaBridge` 雙模式 `timer`、`removeEventListener` 與 script 元素移除。
-- **0.4 Zero-Meltdown 全域頂層範圍語法崩潰與入口盲區排查**：核對前 10 行法定版號與 IIFE 頂層防 TDZ；JS 正則字面量反斜線接字母 n（ASCII `0x5C 0x6E` 雙字元序列）屬合法轉義，嚴禁腦補為實體換行。
-- **0.5 災難救援與脫困指令執行環境能力邊界排查**：核對雙層儲存（`GM_*` 優先、`localStorage` 降級＋黃字警告）無迴歸。
+結果統一承接於 `3.3.1`（編號 `OD-xx`），確認風險須附 4 要素記錄：
+- **0.1 外部進程／DOM 注入／路徑轉義排查**：確認全檔無 `innerHTML`／`outerHTML`／`insertAdjacentHTML`／`eval`／`new Function`／外部網路請求／`unsafeWindow`；確認 `CSS_TEXT` 無 `!important` 壓制動態座標與顯隱。
+- **0.2 字串與正則邊界吞噬排查**：逐一檢驗 `QA_PREFIX_START_RE`、`QA_PREFIX_END_RE`、`MIMO_SESSION_HASH_RE`、`MIMO_UNHYDRATED_RE`、`PART_NUM_RE`、`MIMO_THINK_DONE_RE` 與內聯正則（`/disabled/i`、`/(?:_part\d+)/i`、`/\/+$/`），確認無 `.*` 搭 `s` 旗標、無無上界 `\s`、無空交替分支。
+- **0.3 資源競爭、死鎖、記憶體洩漏與事件重入排查**：核對 `isDispatchingSyntheticDragLeave` 在 `finally` 復歸、`indexFileByLineBytes` 與 `detectQaPrefixRange` 逐塊釋放 `view = null; buf = null`、`prefixBuf = null`、`activeSleepResolve` 於 `invalidateRun()` 主動喚醒、無懸置計時器。
+- **0.4 Zero-Meltdown 全域頂層範圍語法崩潰與入口盲區排查**：核對前 10 行版號窗口、元數據閉合、頂層 `try-catch`、函式宣告完整閉合；遵守 `QP-08`，JS 正則字面量內反斜線緊接字母 `n`（ASCII `0x5C 0x6E`）屬合法轉義序列，嚴禁腦補為實體換行符 `0x0A`。
+- **0.5 災難救援與脫困環境能力邊界排查**：核對 `storageGet`／`storageSet` 在 `GM_*` 不可用（`ReferenceError`）時是否安全降級 `localStorage` 且印單次黃警；核對 `dismissHostDragOverlays` 在缺少 `DragEvent` 建構子時是否降級 `new Event('dragleave', ...)`；核對 `btnNext`／`btnPause`／`btnReset` 於卡死時是否保持可用。
 
 ### 1. 架構妥協與驗收豁免須知 (By-Design Exceptions)
-- **`BD-01`（`OBS-P2-03`）**：Muse `extractMuseDrawerViaBridge` 之 `writeText` Hook 採 `3000ms` 有界自動還原防線，避免極端異常永久劫持頁面原生剪貼簿。`不可豁免鐵律自查：無衝突`
-- **`BD-02`（`OBS-03`）**：`configSchemaVersion: 2` 兩階遷移護欄僅於命中舊預設特徵時遷移，保護用戶自訂規則。`不可豁免鐵律自查：無衝突`
-- **`BD-03`（`MV-02` 部分銷帳範圍）**：`EV-GROK-02` 已實證 Grok `memoizedProps.text`（`depth ≥ 2`）取回 `4,185` 字無損 Raw MD；惟檔案卡片開卡與對話區 `"文字"` 標籤轉換仍留待 `3.2.1` 實機複驗，不整項誤銷。`不可豁免鐵律自查：無衝突`
-- **`BD-04`（本輪不處理之既定 Backlog）**：`Z.AI`／`Qwen`／`MiniMax` 三站綠鍵互斥鎖補齊、切片 `replace` 模式 `s` 旗標一致性、`renderPanePrefix`／`Suffix` 清空重繪、6 處站點陣列收斂、`setupHotkeys` 合併重複判斷、Qwen／MiniMax `requestId` 隔離等皆屬 `v4.3.12` 刻意延後項，維持 `v4.3.11.1` 現況不判本輪阻斷缺陷。`不可豁免鐵律自查：無衝突`
-- **`BD-05`（非失真安全港 `[SH-LOCAL-HTML]`）**：本腳本純前端無不安全 local HTML 執行載體注入；輔助讓步延遲與純冗餘觀察按安全港規矩入 `3.3.2` 列 P3。`不可豁免鐵律自查：無衝突`
+- **BD-01（`QA 前綴` 錨點尚未取得完整長樣本實測）**：`QA_PREFIX_START_RE` 與 `QA_PREFIX_END_RE` 屬 `[UNVERIFIED_NEED_PROBE]`，未命中時自動退回整檔直切不報錯、不阻斷；超過 `256 KB` 硬上限或含 `'// ==UserScript=='` 時強制放棄剝離退回整檔直切。*不可豁免鐵律自查：無衝突*
+- **BD-02（逾 `30 KB` 長前綴貼入 MiMo 平台行為待上機壓測）**：超過 `qaPrefixWarnKB`（預設 `40 KB`）僅顯示黃警提醒，不強制截斷或阻斷貼入；保留 `[還原整檔直切]` 切換鈕與 `3s` 送出鈕逾時熔斷保底。*不可豁免鐵律自查：無衝突*
+- **BD-03（Sleipnir 4 `150%` DPI 原生拖曳命中限制）**：若 OS／瀏覽器核心直接把 `drop` 派給宿主浮層而未進入 `window` capture 事件鏈，屬宿主限制；以 UI `[選檔案]`／`[選資料夾]` 作為必備保底。*不可豁免鐵律自查：無衝突*
+- **BD-04（方案 A 扣除後乾淨統一續切）**：本版扣除 `[prefixStart, prefixEnd)` 後直接依 `linesPerChunk` 續切剩餘內容，不將 QATP 主體獨立拆包（方案 B 列後續評估）。*不可豁免鐵律自查：無衝突*
+- **安全港代號隔離說明**：本體系非失真安全港統一使用 `SH-*`（如 `[SH-LOCAL-HTML]`），與上述專案豁免 `BD-*` 互斥。
 
 ### 2. 四大維度測試案例清單 (Test Cases) & TC 母體清單
 
-| 維度 | TC 編號 | 名稱 | 對應 PRD ／ AC-HF | PM 預判標籤 |
+**【強制】TC 母體清單（供 `§3.2` 逐列閉環核對）**：
+
+| 維度 | TC 編號 | 名稱 | 對應 PRD／AC-HF | PM 預判標籤 |
 | :--- | :--- | :--- | :--- | :--- |
-| 維度一：新功能 | `TC-NEW-01` | 頭部前 10 行版號與管理器標題同步對齊 | `AC-01` | `[PASS]` |
-| 維度一：新功能 | `TC-NEW-02` | Grok 全域倒序尋卡、護欄與開卡鈕可視性前移 | `AC-02` | `[未預判]` |
-| 維度一：新功能 | `TC-NEW-03` | Grok 多分頁啟用態比對、同名切換與關舊重開 | `AC-02` | `[未預判]` |
-| 維度一：新功能 | `TC-NEW-04` | Dola `iframe` ＋ `inline` 雙模式偵測與略過 `about:blank` | `AC-03` | `[未預判]` |
-| 維度一：新功能 | `TC-NEW-05` | Dola 雙模式 Fiber 橋接限定 `aside` 尋標與新容器清單 | `AC-03` | `[未預判]` |
-| 維度一：新功能 | `TC-NEW-06` | Dola `getDolaDomFallbackText` 雙模式邊界與截斷判定 | `AC-03` | `[未預判]` |
-| 維度一：新功能 | `TC-NEW-07` | Dola `ensureDolaPreviewOpen` 標題比對與關舊重開 | `AC-03` | `[未預判]` |
-| 維度一：新功能 | `TC-NEW-08` | Muse `getMuseDrawerContentTarget` 最長可視非空定位 | `AC-04` | `[未預判]` |
-| 維度一：新功能 | `TC-NEW-09` | Muse 有效卡數 `≤ 1` 免切與 `≥ 2` 去標點寬鬆比對 | `AC-04` | `[未預判]` |
-| 維度二：防迴歸 | `TC-REG-01` | Claude 三階梯防線、血緣排除與 `isClaudePreviewRunning` 互斥 | 防迴歸 ／ `AC-05` | `[未預判]` |
-| 維度二：防迴歸 | `TC-REG-02` | Dola `Adapters.Dola.getAiNodes` 整輪邊界與 `2500ms` 早退 | 防迴歸 ／ `AC-03` | `[未預判]` |
-| 維度二：防迴歸 | `TC-REG-03` | MiMo 零矩形容錯與 AI Studio／Mistral 停用全對話 | 防迴歸 ／ `AC-05` | `[未預判]` |
-| 維度二：防迴歸 | `TC-REG-04` | Muse `writeText` Hook `finally` 還原與雙 `.prose` `Set` 去重 | 防迴歸 ／ `AC-04` | `[未預判]` |
-| 維度二：防迴歸 | `TC-REG-05` | Safe DOM、雙重剝 `s` 旗標、換行預算 `[4, 4]` 與 `toastSettings` 無 `!important` | `AC-05` | `[未預判]` |
-| 維度二：防迴歸 | `TC-REG-06` | `applyLocalOnlyOverrides` 隔離、冷啟動防 TDZ 與齒輪零遞迴 | 防迴歸 ／ `AC-05` | `[未預判]` |
-| 維度三：風險極端 | `TC-RISK-01` | Grok 多頁籤無同名分頁時關閉鈕定位順序推演 | `AC-02` ／ 風險 | `[未預判]` |
-| 維度三：風險極端 | `TC-RISK-02` | Dola 關舊重開動畫遲滯下 S4 陳舊快照誤煞車推演 | `AC-03` ／ 風險 | `[未預判]` |
-| 維度三：風險極端 | `TC-RISK-03` | Muse `normMuseTitle` 全形括號／額外字詞差異誤判推演 | `AC-04` ／ 風險 | `[未預判]` |
-| 維度三：風險極端 | `TC-RISK-04` | Dola `inline` 模式下 `aside` 不存在或卸載之安全早退 | `AC-03` ／ 風險 | `[未預判]` |
-| 維度三：風險極端 | `TC-RISK-05` | 三站綠鍵連點併發鎖死與 `try/finally` 釋放推演 | `AC-05` ／ 風險 | `[未預判]` |
-| 維度四：自癒殘缺 | `TC-DEBT-01` | 新增輔助函式與區域變數活性檢查（無污染 Write-Only） | 靜態債務 | `[未預判]` |
-| 維度四：自癒殘缺 | `TC-DEBT-02` | `getMuseDrawerContentTarget` 與 `getDolaDrawerFrame` 空值殘缺降級 | 靜態債務 | `[未預判]` |
-| 維度四：自癒殘缺 | `TC-DEBT-03` | 全新零狀態冷啟動與 `configSchemaVersion: 2` 舊設定補齊 | 靜態債務 ／ `AC-01` | `[未預判]` |
+| 一 | `TC-NEW-01` | 頭部版本宣告、常數同步、零 `innerHTML`／`file.text()`、`startPathname` 移除與檔尾 LF | `AC-01` | `[未預判]` |
+| 一 | `TC-NEW-02` | DeepSeek 鎖二單回合 `.ds-message` 隔離與 `.ds-button--iconLabelTertiary` 複合操作鈕 | `AC-02` | `[未預判]` |
+| 一 | `TC-NEW-03` | MiMo 雙網域 `pathname + hash` 路由正規化與單次升級授權閉環 | `AC-03` | `[未預判]` |
+| 一 | `TC-NEW-04` | MiMo 未登入未水合態（`登录` ＋送出鈕禁用）即時攔截防呆 | `AC-03` | `[未預判]` |
+| 一 | `TC-NEW-05` | `window` capture 全容器攔截、設定頁純文字拖放放行與合成 `dragleave` 浮層驅散 | `AC-04` | `[未預判]` |
+| 一 | `TC-NEW-06` | `QA 前綴` 分塊定位 `[prefixStart, prefixEnd)`、半開邊界、硬上限與檔頭防誤切護欄 | `AC-05` | `[未預判]` |
+| 一 | `TC-NEW-07` | 方案 A 扣除後統一續切、非連續 `byteRanges` 打包與 `[NEWLINE_BUDGET]` 樣本 B | `AC-05` | `[未預判]` |
+| 一 | `TC-NEW-08` | 前綴資訊條、`[還原整檔直切]` 切換、設定頁三項新欄位與超閾值黃警 | `AC-05` | `[未預判]` |
+| 一 | `TC-NEW-09` | `resolvePromptForPacket` 前綴合併（單檔／末包／首包／Option C／MiMo 保底）與 `700ms` settle | `AC-05` | `[未預判]` |
+| 一 | `TC-NEW-10` | 包級 `sent` 旗標與 `btnNext` 五分支決策、模式切換清佇列、設定非法值黃警、`.markdown` 裸 MIME | `AC-06` | `[未預判]` |
+| 二 | `TC-REG-01` | Zero-Copy `256 KB` 惰性切片與 MiMo 裸 MIME（禁 `;charset=utf-8`）存活 | 防迴歸清單 | `[未預判]` |
+| 二 | `TC-REG-02` | MiMo `.markdown-blocks` 零矩形鐵律與 `/共用时/` 選配思考錨點存活 | 防迴歸清單 | `[未預判]` |
+| 二 | `TC-REG-03` | 膠囊增量判定（零 `input.files.length`）、共存 UI 排除與 `.ds-greeting` 排除存活 | 防迴歸清單 | `[未預判]` |
+| 二 | `TC-REG-04` | `CSS_TEXT` 零 `!important`、`.qatp-disabled` 無 `pointer-events: none` 與 Trusted Types 安全 | 防迴歸清單 | `[未預判]` |
+| 二 | `TC-REG-05` | 世代鎖主動取消、`startRunLoop().catch()` 與 `[NEWLINE_BUDGET]` 樣本 A 存活 | `AC-06` | `[未預判]` |
+| 二 | `TC-REG-06` | `GM_*` 降級 `localStorage` 雙層容錯與 Context 脫困邊界 | 防迴歸清單 | `[未預判]` |
+| 三 | `TC-RISK-01` | 跨 `256 KB` 分塊邊界之 `skipRange` 切片連續性與 `0 byte` 空包防禦 | 模組三 D | `[未預判]` |
+| 三 | `TC-RISK-02` | `detectQaPrefixRange` 長 `#` 標題列（逾 `512 B`）、僅有起點無終點、孤立 CR 邊界行為 | 模組三 D | `[未預判]` |
+| 三 | `TC-RISK-03` | 合成 `dragleave` 防重入旗標復歸、拖入後未放開即移出之浮層殘留風險 | 模組三 C | `[未預判]` |
+| 三 | `TC-RISK-04` | `btnNext` 空檔微任務競態與忙碌／掃描態控制項鎖死完整性 | 模組三 E | `[未預判]` |
+| 三 | `TC-RISK-05` | MiMo 逾 `30 KB` 長前綴貼入行為與 Sleipnir 4 `150%` DPI 拖曳命中限制 | `BD-02`／`BD-03` | `[未預判]` |
+| 四 | `TC-DEBT-01` | `sanitizeConfig` 11 鍵葉節點殘缺／壞型別／字串 JSON 回退與 `btnSaveSet` 同步 | 模組四 | `[未預判]` |
+| 四 | `TC-DEBT-02` | 全新安裝零狀態啟動與新增變數 Write-Only 活性盤點（含 `startPathname` 移除確認） | 模組四／五 | `[未預判]` |
 
-- **維度一：新功能驗收 (`TC-NEW-01`～`TC-NEW-09`)**：
-  - **`TC-NEW-01`（版號與管理器標題）**：核對頭部前 10 行 `// @version      4.3.12`、`@description`、第 0 區註解、`openManager()` 內 `title.textContent` 皆為 `v4.3.12`，且 `@match`（28 條）、`@grant`、`@connect`、`configSchemaVersion: 2` 零異動。錨點：`// @version` 與 `openManager` 內 緊鄰 `title.textContent` 處。
-  - **`TC-NEW-02`（Grok 全域倒序尋卡與護欄）**：確認 `ensureGrokPreviewOpen` 移除對末輪 `assistant-message` 死鎖，改全域查 `[data-attachment][data-state="ready"][data-variant="file"]`（備援 `[data-attachment][data-variant="file"]`）並套用 `isValidGrokCard`（排除 `aside#right-pane`、三處腳本 UI 容器、`getComputedStyle` 不可見與 `width ≤ 0 ／ height ≤ 0`）；確認開卡鈕前移可視性檢查與 `rect.width ＞ 60 && rect.height ＞ 0` 門檻並正確剝除 `開啟 `／`Open `。錨點：`ensureGrokPreviewOpen` 內 緊鄰 `const isValidGrokCard` 與 `primaryOpenBtns` 處。
-  - **`TC-NEW-03`（Grok 多分頁切換與 S4 非陳舊確認）**：模擬抽屜已開於 `Round1.md`、末卡為 `Round2.md`：(a) 有同名 `button[role="tab"]` 時點擊切換；(b) 無同名分頁時點擊關閉鈕 → 等待 `200ms` → 點開 `lastCard`；(c) 無 `button[role="tab"]` 時保守回 `true`；(d) S4 檢查 `isTabMatched` 與 `isNonStale` 後連續 2 輪穩定（`400ms`）＋ `150ms` 讓步。錨點：`ensureGrokPreviewOpen` 內 緊鄰 `// S1: 抽屜已開啟狀態核對與多分頁切換` 處。
-  - **`TC-NEW-04`（Dola 雙模式上下文與忽略 `about:blank`）**：推演 Brave 正常端（可視 `/partner/ccm-office/` iframe）回傳 `mode: 'iframe'`；推演 Sleipnir 端（僅 4 個隱藏 `about:blank` iframe、但 `aside` 內含可視 `.box-editor-kit-container`）時正確跳過 `about:blank` 並降級回傳 `mode: 'inline'`, `queryRoot: targetAside`, `idoc: document`, `iwin: window`；推演兩者皆無時回傳 `null`。錨點：`getDolaDrawerFrame` 內 緊鄰 `rawSrc.startsWith('about:blank')` 與 `inlineEditors` 處。
-  - **`TC-NEW-05`（Dola 雙模式 Fiber 橋接限定尋標）**：推演 `extractDolaIframeFiberViaBridge(ctxArg)` 在 `'iframe'` 模式注入 `ctx.idoc`／監聽 `ctx.iwin`，在 `'inline'` 模式注入 `document`／監聽 `window` 且腳本內限定 `searchScope = targetAside`（無 `targetAside` 即早退）；確認目標清單含 `.box-editor-kit-wrapper, .box-editor-kit-container-inner` 並維持 `depth ＜ 20` 讀 `memoizedProps.markdown` 與 `memoizedState` 鏈。錨點：`extractDolaIframeFiberViaBridge` 內 緊鄰 `if (isInlineMode)` 處。
-  - **`TC-NEW-06`（Dola DOM 降級雙模式邊界）**：推演 `getDolaDomFallbackText(ctxArg)` 全部查詢限定於 `ctx.queryRoot`、樣式檢查用 `ctx.iwin`；確認 `'inline'` 模式下 `isBoundary` 止於 `aside` 或 `document.documentElement`（不越界爬升誤判整頁捲動），並保留 `\u200B` 清理與 `isPotentiallyTruncated`。錨點：`getDolaDomFallbackText` 內 緊鄰 `const isBoundary` 處。
-  - **`TC-NEW-07`（Dola 標題比對與關舊重開）**：推演 `stripWs`（`/[^\S\r\n]+|[\r\n]+/g`）消除 `1.0.0.1 .md` 空白差異；`navNorm` 非空、`cardNorm` 非空且 `!navNorm.includes(cardNorm)` 且存在關閉鈕時，點擊 `closeBtn` → 等 `200ms` → 點末卡左側安全區並設 `didAutoClick = true` 進 S4；任一為空或無關閉鈕時保守回 `true`。錨點：`ensureDolaPreviewOpen` 內 緊鄰 `const stripWs` 與 `// S1: 抽屜已開啟時比對` 處。
-  - **`TC-NEW-08`（Muse 最長可視非空 `[contenteditable]`）**：模擬 `83bc413b-...`（1 個 `[contenteditable="true"]` 含 `10,047` 字、4 個 `[contenteditable="false"]` 為 `0` 字），確認 `getMuseDrawerContentTarget(drawer)` 選出 `true` 節點；模擬相反情境（`false` 非空且更長、`true` 為空）亦能選出最長者；確認 `getMuseDrawerTextSnapshot()` 與 `getMuseDeliverableText()` 兩處皆同步呼叫。錨點：`getMuseDrawerContentTarget`、`getMuseDrawerTextSnapshot`、`getMuseDeliverableText` 內 緊鄰 `getMuseDrawerContentTarget(drawer)` 處。
-  - **`TC-NEW-09`（Muse 單卡免切與多卡去標點比對）**：確認 `getMuseValidCards()` 主徑全域查卡片、備援遍歷 `Adapters.Muse.getAiNodes()` 蒐集非重複有效卡，且 `getMuseLastCard()` 回傳末項（與倒序語義等價）；推演 `validCards.length ≤ 1` 時略過 `needsSwitch` 直接回 `true`；`≥ 2` 時以 `normMuseTitle` 去標點空白後執行雙向 `includes` 寬鬆比對。錨點：`ensureMusePreviewOpen` 內 緊鄰 `validCards.length <= 1` 與 `normMuseTitle` 處。
+*(以下展開各維度 TC 測試情境、操作步驟、預期結果與零行號語意錨點；正則含直槓者列於清單中，嚴禁塞入表格儲存格。)*
 
-- **維度二：關鍵防禦機制實體存活審查 (`TC-REG-01`～`TC-REG-06`)**：
-  - **`TC-REG-01`**：確認 `getClaudeDeliverableText` 第一防線排除 `.standard-markdown, [class*="font-claude-message"], [data-testid="user-message"], [class*="user-message"]` 且不綁 `isClaudeArtifactActive()` 前置閘，第二防線具語意過濾與統一 `try/catch`，第三防線穿透同源 `iframe[src*="/code/artifact/"]`；`handleClaudePreviewAction` 具 `isClaudePreviewRunning`。
-  - **`TC-REG-02`**：確認 `Adapters.Dola.getAiNodes` 仍為 `[data-testid="receive_message"]` 整輪容器；`ensureDolaPreviewOpen` 維持 `didAutoClick && (Date.now() - startTime ＞ 2500)` 早退防線；`handleDolaPreviewAction` 維持 `modeLabel` 友善輸出與 `extractSiteTextByAction` 截斷警語傳遞。
-  - **`TC-REG-03`**：確認 `Adapters.Mimo.getAiNodes` 禁查 `getClientRects()`／`offsetParent`；`handleCopyAction('FULL_THREAD')` 維持排除 `aistudio`／`mistral`。
-  - **`TC-REG-04`**：確認 `extractMuseDrawerViaBridge` 維持 `finally { restoreOriginal(); }` 與 `3000ms` 逾時 abort；`Adapters.Muse.getMarkdownAsync` 維持 `new Set()` 去重雙 `.prose`。
-  - **`TC-REG-05`**：確認全檔零 `innerHTML`／`unsafeWindow`；`sanitizeConfig` 與 `applyNoiseRegexes` 雙重剔除 `s` 旗標；5 行清潔樣本過 `sanitizeMarkdownArtifacts` 維持 `[4, 4]` 換行單位；`.ai-copy-toast-node` 無 `font-size` 與 `background` 之 `!important`。
-  - **`TC-REG-06`**：確認 `applyLocalOnlyOverrides` 隔離座標／排版與熱鍵保全；`isAppInitialized`／`globalConfig` 預宣告與 `init()` 雙損毀合併告警；`getQaQueue` TTL 清空直接調用 `renderGearButtonsState(0)` 零遞迴。
+#### 維度一：新功能驗收 (`TC-NEW-xx`)
+- **`TC-NEW-01`**：
+  - 情境與步驟：檢視檔案頭部前 10 行版本宣告、`SCRIPT_VERSION`、全檔字串搜尋 `innerHTML`／`outerHTML`／`insertAdjacentHTML`／`eval`／`file.text()`／`startPathname`，並核對獨立實體檔檔尾換行。
+  - 預期結果：頭部宣告 `// @version      1.0.0.2` 與 `SCRIPT_VERSION = '1.0.0.2'` 一致；上述禁用詞與 `startPathname` 命中數皆為 `0`；獨立檔案檔尾恰一個 LF（若環境僅得混合貼文，檔尾 LF 移 `MV-01` 標 `⚪`）。
+  - 語意錨點：檔頭元數據區塊、`const SCRIPT_VERSION = '1.0.0.2';`、`initRelayTool()` 內狀態宣告處。
+- **`TC-NEW-02`**：
+  - 情境與步驟：推演 DeepSeek 深度思考回合（單一 `.ds-virtual-list-visible-items > div` 內含 `2` 個 `.ds-markdown` 與 `1` 個 `.ds-message`）與非思考一般回合；另推演祖先層誤含 `2` 個 `.ds-message` 或位於 `.ds-greeting` 之異常情形。
+  - 預期結果：`.ds-message` 數 `≤ 1` 且非排除區時採用 `.ds-virtual-list-visible-items > div`，否則回退 `findIsolatedTurnContainer(bubble, allBubbles, 6)`；查詢複合選擇器 `div[role="button"].ds-button--iconLabelTertiary, div[role="button"].ds-button--borderlessNeutral` 並排除 `.ds-greeting` 與排除區按鈕；搭配 `'M8.3125'` 箭頭復位或 `silenceMs`（`2000ms`）。實機驗證綁定 `MV-02`。
+  - 語意錨點：`detectAdapter()` 內 DeepSeek `checkBubbleComplete` 緊鄰 `const candidate = bubble.closest('.ds-virtual-list-visible-items > div');` 處。
+- **`TC-NEW-03`**：
+  - 情境與步驟：分別以 `(deepseek, '/')` → `'/a/chat/s/id123'`、`(mimo, '/', '')` → `'#/chat/abc123?botId=9'`、`(mimo, '/studio/', '#/c')` → `'#/chat/8a110f057af9708e5eac7883fe69785f'`、`(mimo, '/studio/', '#/c/')` → `'#/c/xyz789'` 及真切換會話 `'#/chat/aaa111'` → `'#/chat/bbb222'` 推演 `isBlankNewChatPath`、`isNewSessionPath`、`captureStartRoute` 與 `isRouteStillValid`。
+  - 預期結果：空白新對話首包升級一次放行並消費 `allowInitialRouteUpgrade = false`、`startHref = location.href`；既有會話間切換或二次變更回傳 `false` 立即暫停。實機驗證綁定 `MV-03`。
+  - 語意錨點：`normalizeRoutePath`、`normalizeRouteHash`、`isBlankNewChatPath`、`isNewSessionPath`、`captureStartRoute`、`isRouteStillValid` 函式體。
+- **`TC-NEW-04`**：
+  - 情境與步驟：在 MiMo 適配器下模擬 `textarea.placeholder = '登录后可继续聊天'` 且 `home_send_btn.disabled = true`；另模擬已登入空輸入框（`placeholder` 不含 `登录`、`disabled = true`）。
+  - 預期結果：未水合態立即 `pauseWithError` 並提示登入／重整不浪費 `10s`；已登入無 `登录` 提示之空輸入框不被誤攔。實機驗證綁定 `MV-03`。
+  - 語意錨點：`runLoop` 內緊鄰 `MIMO_UNHYDRATED_RE.test(textarea.placeholder || '')` 處。
+- **`TC-NEW-05`**：
+  - 情境與步驟：推演四類拖曳：① 檔案拖進 `#qatp-relay-dropzone`；② 檔案拖進面板邊框非拖曳區或忙碌／掃描態；③ 在 `#qatp-relay-view-settings textarea` 內純文字拖放（`types` 不含 `'Files'`）；④ 拖曳落在宿主網頁（不在 `root` 內）。
+  - 預期結果：①／② 執行 `stopDragEvent` 並先啟動 `extractDroppedFiles` 再呼叫 `dismissHostDragOverlays()` 補發三層合成 `dragleave`（`bubbles: false, cancelable: false`），不誤吃、不開檔；③／④ 直接放行原生行為。實機浮層驅散綁定 `MV-04`。
+  - 語意錨點：`isTargetInRoot`、`isSettingsTextareaPlainTextDrag`、`dismissHostDragOverlays` 與 `window` capture 四事件監聽區塊。
+- **`TC-NEW-06`**：
+  - 情境與步驟：構造 5 組樣本：① 合格 `QA 獨立覆核任務前綴` 至 `貳、QA 測試驗證任務書`（含 UTF-8 BOM）；② 僅有起點無終點；③ 區間超過 `262144` Bytes；④ 區間內含 `'// ==UserScript=='`；⑤ 扣除前綴後剩餘有效位元組為 `0`。
+  - 預期結果：① 命中半開區間 `[prefixStart, prefixEnd)`，保留「貳、QA 測試驗證任務書」於待上傳檔；②～⑤ 全數回傳 `prefixInfo: null` 無痛退回整檔直切。真長樣本驗證綁定 `MV-05`。
+  - 語意錨點：`detectQaPrefixRange` 函式體內 `evaluateCandidateLine` 與尾段護欄檢核處。
+- **`TC-NEW-07`**：
+  - 情境與步驟：以含多段落前綴與主體、共 `L_total` 個換行單位之檔案，推演 `indexFileByLineBytes(file, linesPerChunk, skipRange, ...)`、`appendByteRange`、`pushSegment` 與 `materializeFileForItem`。
+  - 預期結果：`[prefixStart, prefixEnd)` 不計行數不入切片；橫跨縫隙之包由 `byteRanges` 保存 `2` 段非連續區間，`item.size` 等於各段長總和，`new Blob(parts, { type: bareMime })` 合併；`extractedPrefixText` 換行數等於 `L_prefix`，全部切片合併換行數等於 `L_total - L_prefix`（`[NEWLINE_BUDGET]` 樣本 B）。
+  - 語意錨點：`appendByteRange`、`pushSegment`、`indexFileByLineBytes` 內 `processSubInterval` 與 `materializeFileForItem`。
+- **`TC-NEW-08`**：
+  - 情境與步驟：推演偵測到 `prefixInfo`（含 `size ≤ warnKB * 1024` 與 `size ＞ warnKB * 1024`）之 `#qatp-relay-prefix-bar` 文案、點擊 `#qatp-relay-btn-toggle-prefix` 還原與切回、設定頁 `#qatp-set-prefix-enable`／`#qatp-set-prefix-target`／`#qatp-set-prefix-warnkb` 變更與 `isBusy()` 鎖定。
+  - 預期結果：資訊條正確顯示 KB 數與目標位置；切換按鈕以 `preserveBypass: true` 保留快取 `prefixInfo` 重掃且即時翻轉按鈕文案；超閾值顯示黃警不阻斷；設定頁啟閉開關會重掃檔案，調閾值即時重算警示。
+  - 語意錨點：`buildAutoSliceWarnings`、`renderPrefixBar`、`btnTogglePrefix` `click`、`btnSaveSet` `click`。
+- **`TC-NEW-09`**：
+  - 情境與步驟：推演 `resolvePromptForPacket` 在：① `total === 1`（框空／框有字）；② `total ≥ 2`、`qaPrefixTarget === 'final'`（首／中／末包）；③ `total ≥ 2`、`qaPrefixTarget === 'first'`（首包框空／框有字）；④ MiMo 下基礎提示詞空值＋前綴非空與前綴關閉雙情境。並檢視 `runLoop` 步驟 7–8。
+  - 預期結果：合併分隔符為雙換行（`'\n\n'`），單檔與首包不覆蓋原有輸入框文字；`hasInjectedPrefix === true` 時先 `activeTa.focus()` 再 `setNativeTextareaValue`，且等待 `PREFIX_SETTLE_DELAY_MS`（`700ms`），常規包仍等待 `NORMAL_SETTLE_DELAY_MS`（`300ms`）。
+  - 語意錨點：`resolvePromptForPacket` 與 `runLoop` 內緊鄰 `const settleDelayMs =` 處。
+- **`TC-NEW-10`**：
+  - 情境與步驟：檢視 `btnNext` 五分支優先序（空檔 `wasInGap`、末包確認 `pausedAtFinalConfirm`、非 `IDLE` 且 `!curItem.sent && curItem.status !== 'warning'`、已送出 `sent === true` 或 `PAUSED && warning`、`IDLE`）；切換 `chkAutoSlice`（有佇列 vs 空佇列）；在設定頁輸入 `0`／`12.5`／`-1`／`''` 儲存；以 `.markdown` 檔呼叫 `materializeFileForItem`。
+  - 預期結果：前三分支均不標 `done` 不跳號，第四分支推進且維持末包暫停保護；`btnStart` 重跑與 `btnReset` 歸零 `sent = false`；切換模式有舊佇列時呼叫 `clearQueue(true)` 並顯示黃字提示；非法設定值儲存回退預設且 `statusKind = 'warn'` 列明欄位名；`.markdown` 輸出裸 MIME `'text/markdown'`。
+  - 語意錨點：`btnNext` `click`、`chkAutoSlice` `change`、`btnSaveSet` `click`、`materializeFileForItem`。
 
-- **維度三：架構風險與極端情境識別 (`TC-RISK-01`～`TC-RISK-05`)**：
-  - **`TC-RISK-01`**：白箱審查 `ensureGrokPreviewOpen` 無同名頁籤且存在 `≥ 2` 個頁籤時，`rightPane.querySelector('button[aria-label^="關閉 "], button[aria-label^="Close "]')` 可能命中首個（非啟用）分頁之關閉鈕，評估是否需綁定 `activeTabName` 精準關閉或屬可接受觀察項。
-  - **`TC-RISK-02`**：白箱審查 `ensureDolaPreviewOpen` S1 關舊重開流程未保存關閉前舊報告快照 `prevSnapshotText`；若關閉動畫耗時 `＞ 200ms`，推演 S4 是否可能連讀兩輪舊文本即提早煞車（須評估屬 `OD-`／`OB-` 或 `[⚪ 移 3.2.1 待實機]`）。
-  - **`TC-RISK-03`**：白箱審查 `normMuseTitle` 僅移除半形圓括號 `()`，未列全形括號 `（）`；且若多卡情境出現字詞差異（如 `EV-MUSE-02` 少「獨立覆核」四字），驗證 `needsSwitch` 是否誤觸重開（對接 `MV-06`）。
-  - **`TC-RISK-04`**：推演 `extractDolaIframeFiberViaBridge` 於 `'inline'` 模式執行期間若使用者剛好手動關閉 `aside`，腳本是否安全派發 `success: false` 並完整清理 listener 與 script 元素，無懸掛 Promise 或報錯。
-  - **`TC-RISK-05`**：推演快速連點 Claude／Dola／Grok／Muse 綠鍵時，`isXxxPreviewRunning` 鎖阻斷重入且拋錯時由 `finally` 釋放不永久鎖死。
+#### 維度二：關鍵防禦機制實體存活審查 (`TC-REG-xx`)
+- **`TC-REG-01`**：確認 `CHUNK_SIZE_BYTES = 262144`、`FileReader.readAsArrayBuffer`、逐塊置 `view = null; buf = null`，且 `materializeFileForItem` 之 `slice()`／`new Blob()`／`new File()` 均無 `;charset=utf-8`。錨點：`indexFileByLineBytes`、`materializeFileForItem`。
+- **`TC-REG-02`**：確認 MiMo `getAiBubbles()` 無 `getClientRects`／`offsetParent`／寬高檢查；`checkBubbleComplete` 在思考錨點存在時比對 `MIMO_THINK_DONE_RE`（`/共用时/`），不存在時略過。錨點：`detectAdapter()` 內 MiMo `getAiBubbles` 與 `checkBubbleComplete`。
+- **`TC-REG-03`**：確認 `collectScopeTextAndPillStats` 與 `runLoop` 步驟 4–5 不讀 `input.files.length` 與 `textarea.value`；`EXCLUDE_SELECTORS` 排除 `#qatp-relay-root`、`[id^="qatp-relay-"]`、`#ai-universal-copy-container`、`#ai-copy-floating-orb`；DeepSeek 排除 `.ds-greeting`。錨點：`EXCLUDE_SELECTORS`、`isExcludedElement`、`collectScopeTextAndPillStats`。
+- **`TC-REG-04`**：確認 `CSS_TEXT` 無 `!important`、`.qatp-disabled` 無 `pointer-events: none`；全檔零 `innerHTML`／`outerHTML`／`insertAdjacentHTML`／`eval`／`new Function`。錨點：`CSS_TEXT`、`createEl`、`clearChildren`。
+- **`TC-REG-05`**：確認 `invalidateRun()` 遞增 `currentRunId`、清空 `inInterPacketGap`、清除 `activeTimerId` 並呼叫 `activeSleepResolve(false)`；`startRunLoop()` 掛載 `.catch()` 導回 `pauseWithError`；`setNativeTextareaValue` 使用原生 setter 並派發冒泡 `input`，樣本 `'Line1\nLine2\nLine3\nLine4\r\nLine5'` 保留 `4` 個換行單位（`[NEWLINE_BUDGET]` 樣本 A）。錨點：`invalidateRun`、`sleep`、`startRunLoop`、`setNativeTextareaValue`。
+- **`TC-REG-06`**：確認 `storageGet`／`storageSet` 優先呼叫 `GM_*` 並於缺失或拋錯時印單次黃警降級 `localStorage`（雙層救援 Context 驗證綁定 `MV-06`，對應 `QP-Track1-DualLayer-Rescue`）。錨點：`warnFallbackOnce`、`storageGet`、`storageSet`。
 
-- **維度四：靜態資料庫殘缺自癒推演 (`TC-DEBT-01`～`TC-DEBT-03`)**：
-  - **`TC-DEBT-01`**：掃描本輪新增與重構之函式／變數（`getMuseValidCards`、`getMuseDrawerContentTarget`、`isValidGrokCard`、`isVisibleGrokBtn`、`prevSnapshotText`、`modeLabel`、`cardNorm`、`navNorm`、`stripWs`、`normMuseTitle`），確認無污染或虛報型 Write-Only 屬性。
-  - **`TC-DEBT-02`**：推演 `getMuseDrawerContentTarget(null)`、所有 `[contenteditable]` 皆 `display: none`、`getDolaDrawerFrame()` 遭遇跨源 `iframe` 拋 `SecurityError` 時皆安全回傳而不崩潰。
-  - **`TC-DEBT-03`**：推演零狀態全新安裝與 `v1` 舊設定升級至 `v4.3.12` 時，`configSchemaVersion: 2` 與 15 站 `siteActions` 補齊完整無例外。
+#### 維度三：架構風險與極端情境識別 (`TC-RISK-xx`)
+- **`TC-RISK-01`**：推演原檔大於 `256 KB` 且 `skipRange` 同時橫跨多個分塊（左端在塊 1、中間整塊 2 被跳過、右端在塊 3）時，`indexFileByLineBytes` 之 `leftEnd`／`rightStart` 運算、`appendByteRange` 相鄰合併與 `pushSegment` 最後一包空包防禦是否正確無越界。錨點：`indexFileByLineBytes` 內 `if (skipRange && skipRange.end > skipRange.start)` 區塊。
+- **`TC-RISK-02`**：推演 `detectQaPrefixRange` 遇：① 長 `#` 行超過 `PREFIX_LINE_PEEK_BYTES`（`512` Bytes）含多位元組 UTF-8 字元截斷；② 僅含 `0x0d` 無 `0x0a` 之 CR-only 異常檔；③ 前導空白為多個 Tab 與空格混雜之標題行；④ 命中起點後緊接著 `256 KB` 內無終點錨點。確認均不拋例外且安全回退 `prefixInfo: null`。錨點：`detectQaPrefixRange` 內 `for (let i = scanStart; ...)` 迴圈。
+- **`TC-RISK-03`**：推演 `dismissHostDragOverlays` 觸發三層 `dragleave` 時，若宿主事件處理器同步拋例外，`finally` 是否仍將 `isDispatchingSyntheticDragLeave` 復歸為 `false`（檢查 `try-finally` 包覆範圍）；並評估使用者拖入 `#qatp-relay-root` 後未放開即移出瀏覽器視窗時，是否可能殘留宿主遮罩（實機確認納入 `MV-04`）。錨點：`dismissHostDragOverlays` 內 `try { ... } finally`。
+- **`TC-RISK-04`**：推演 `wasInGap === true` 時點擊 `btnNext`，檢核 `invalidateRun()` 主動喚醒舊 `sleep` 回傳 `false` 後，舊 `runLoop` 協程之 `if (!okGap) return;` 是否零競態退出且不把 `inInterPacketGap` 誤清掉新執行輪次；另檢核 `isScanning === true` 期間 `btnTogglePrefix`、`chkAutoSlice`、`btnStart`、`btnNext`、`btnReset`、`btnClear` 是否全數禁用。錨點：`runLoop` 步驟 13、`btnNext` `click`、`render`。
+- **`TC-RISK-05`**：評估逾 `30 KB` 長前綴貼入 MiMo 對話框是否觸發平台截斷或轉附件，以及 Sleipnir 4 (`v4.8.18.4000`) 於 Windows `150%` DPI 拖曳原生命中座標與記憶體表現（屬實機不可達項，一對一綁定 `MV-05` 與 `MV-07`）。錨點：`BD-02`、`BD-03`、`buildAutoSliceWarnings`。
+
+#### 維度四：靜態資料庫殘缺自癒推演 (`TC-DEBT-xx`)
+- **`TC-DEBT-01`**：對 `sanitizeConfig` 傳入 `null`、損毀 JSON 字串、陣列、`linesPerChunk: 12.5 / 0 / -3 / 'abc'`、`largeFileWarnMB: NaN / Infinity / 0`、`qaPrefixWarnKB: -1 / 0 / '' / 'x'`、`qaPrefixTarget: 'middle'`、`extractQaPrefixEnabled: 'true'`，逐一確認回退至 `DEFAULT_CONFIG` 對應預設值且無 `TypeError`；確認 `btnSaveSet` 儲存非法數值時觸發黃字警告且不誤清 `autoSliceEnabled` 與 `pauseBeforeFinal`。錨點：`sanitizeConfig`、`btnSaveSet` `click`。
+- **`TC-DEBT-02`**：推演全新安裝（`GM_*` 與 `localStorage` 全空）首次啟動是否正常停靠右上中段（`top: 120px; right: 20px`）並渲染空佇列不報錯；同時執行新增狀態變數（`prefixInfo`、`prefixBypassed`、`isDispatchingSyntheticDragLeave`、`byteRanges`、`sent`）與遺留 `startPathname` 之 Write-Only 活性盤點，確認無未宣告鏡像或只寫不讀狀態。錨點：`initRelayTool()` 狀態宣告、`applyInitialPosition`、`clearQueue`、`btnReset`。
 
 ### 3. 驗收報告格式要求 (Mandatory Output Schema)
 
-> 互斥編號命名空間：`3.3` 缺陷 **`D-xx`**、`3.3.1` 清單外 **`OD-xx`**、`3.3.2` 觀察 **`OB-xx`**、錨點字典 **`A-xx`**，四者互不重號、跨輪沿用。
+> **互斥編號命名空間**：`3.3` 缺陷 `D-xx`、`3.3.1` 清單外 `OD-xx`、`3.3.2` 觀察 `OB-xx`、`錨點字典 A-xx`，四者互不重號、跨輪沿用。
 
 #### 3.1 測試環境與涵蓋範圍總覽
-確認表頭六項規格定錨＋覆寫卡／流程定錨；必列法定欄 `靜態覆蓋率 ＝ 靜態可判列數／3.2 全量列數（含 [⚪ 移 3.2.1 待實機] 列數）`；註記 `交接檔審查條款原地保留、本輪未啟動（無階段 6 承接，亦未受明示委託）`（本輪僅檢驗 `v4.3.12` 實檔，尚未生成 `v4.3.12` 交接檔）。
+須確認表頭六項規格定錨＋覆寫卡與流程定錨；**必列法定欄 `靜態覆蓋率 ＝ 靜態可判列數／3.2 全量列數（含 [⚪ 移 3.2.1 待實機] 列數）`**；註記：`交接檔審查條款原地保留、本輪未啟動（無階段 6 承接，亦未受明示委託）`。
 
-> *(阻斷缺陷索引法定槽位：置於 `3.1` 之後、`3.2` 之前，僅列阻斷編號與一句話結論。)*
-
-#### 3.2 四大維度逐項檢驗表格
-固定四欄：`TC 編號`、`零行號語意錨點`、`白箱推演`、`終審標籤`；一 TC 一列；`[FAIL]` 列指針格式 `詳 3.3-Dxx／3.3.1-ODxx`。
-- `[⚪ 移 3.2.1 待實機]` 准入三要件缺一不可：(a) 預期結果僅能由真實環境事件取得；(b) 靜態可判部分已完成並給結論；(c) 已於 `3.2.1` 建立一對一 `MV-xx` 並於推演欄載明綁定編號。
-- 表格儲存格內禁裸露半形直槓，含邏輯或之完整正則應移出表格列示。
+#### 3.2 四大維度逐項檢驗表格（僅限 QA 端輸出）
+- 報告須於 `3.1` 之後、`3.2` 之前置放 `阻斷缺陷索引`（無則填 `無`）。
+- 固定四欄：`TC 編號`、`零行號語意錨點`、`白箱推演`、`終審標籤`；一 TC 一列；`[FAIL]` 列指針格式 `詳 3.3-Dxx／3.3.1-ODxx`。
+- **`QP-03` 准入三要件**：標註 `[⚪ 移 3.2.1 待實機]` 者必須同時滿足：(a) 判定值僅能由真實環境取得；(b) 靜態可判部分已完成推演；(c) 已一對一綁定下方 `3.2.1` 之 `MV-xx`。缺漏 (c) 者仍保留 `[⚪ 移 3.2.1 待實機]` 並註記 `🟡` 第 4 場合、計入 `M` 1 項並禁止簽發 `6-A`。
+- **表格直槓三級路由**：儲存格禁裸露半形直槓，正則直槓一律移出表格外列示；禁全形 `／` 或 `｜` 侵入行內代碼。
 
 #### 3.2.1 人類實機操作核對專區 (Manual Live Verification Area)
 
 | 實機項目編號 | 驗證操作目標 | 實體代碼對應邏輯錨點 | 實機回填要求 | 當前專區狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MV-01** | Dola `2500ms` 開門早退紅警實測（併 `v4.3.12` 重開驗證） | `ensureDolaPreviewOpen` 內 緊鄰 `Date.now() - startTime ＞ 2500` 處 | 觸發無法開啟卡片時貼回 Toast 截圖／耗時日誌 | 待回填（逾期重排） |
-| **MV-02** | Grok 檔案卡片開卡與對話區 `"文字"` 標籤轉換（Fiber 已由 `EV-GROK-02` 證畢） | `ensureGrokPreviewOpen` 內 `primaryOpenBtns` 及 `Adapters.Grok.cleanNode` 內 `normalizeCodeLanguageTag` 處 | 貼回開卡結果與 `"文字"` 代碼塊複製後圍欄標籤 | 待回填（部分銷除／逾期重排） |
-| **MV-03** | AI Studio `m1_btn_2`、`m1_btn_3`、`m1_btn_5`、`m2_btn_1`、`m2_btn_2` 實機切片 | `DEFAULT_CONFIG.aiStudioSettings.modules` 與 `executeMatchSlice` 處 | 貼回含多代碼塊回覆之 5 鍵截取結果 | 待回填（逾期重排） |
-| **MV-04** | Toast 行內外觀即時覆寫與冷啟動雙損毀合併告警 | `showToast` 內 `setProperty` 與 `init` 內 `pendingStorageCorruptToast && pendingQueueCorruptToast` 處 | 變更字級背景色截圖＋模擬雙損毀啟動告警截圖 | 待回填（逾期重排） |
-| **MV-05** | `QP-Track1-DualLayer-Rescue` 雙層環境脫困實測 | `Storage.get` 與 `getQaQueue` 內 `GM_getValue` 降級分支處 | 分別於頁面 `top` 與擴充套件沙盒 Context 執行脫困指令回傳結果 | 待回填（逾期重排） |
-| **MV-06** | Muse 多卡同頁預覽抽屜切換與 `needsSwitch` 寬鬆比對實測 | `ensureMusePreviewOpen` 內 緊鄰 `normMuseTitle` 與 `needsSwitch` 處 | 同頁 `≥ 2` 張卡片（含標點／字詞差異）切換前後截圖與複製內容 | 待回填（逾期重排） |
-| **MV-07** | Muse 正式版雙軌提取與 83 行斷行存活性實測 | `Adapters.Muse.getMarkdownAsync` 與 `getMuseDeliverableText` 處 | 貼回 83 行樣本複製後之字數與換行單位計數 | 待回填（逾期重排） |
-| **MV-08** | Claude Markdown／表格成果物綠鍵無損複製與血緣排除實測 | `getClaudeDeliverableText` 第一～三防線與 `isClaudePreviewRunning` 處 | 超寬螢幕未開抽屜排除對話氣泡＋205 行成果物換行驗證 | 待回填（逾期重排） |
-| **MV-09** | Muse 帶末輪問候贅字情境綠鍵開卡與 `aside`／隱藏卡排除 | `getMuseValidCards` 內 `isValidMuseCard` 處 | 末尾含問候語＋側欄假卡片情境點擊綠鍵實測 | 待回填（逾期重排） |
-| **MV-10** | **新增**：Sleipnir Dola `inline` 無損 Fiber 提取＋Brave `iframe` 零迴歸 | `getDolaDrawerFrame`、`extractDolaIframeFiberViaBridge` 內 緊鄰 `isInlineMode` 處 | 貼回 Sleipnir 與 Brave 兩端 Toast 模式標籤與複製字數／換行數 | 待回填 |
-| **MV-11** | **新增**：Dola 抽屜已開啟舊報告時自動關舊重開末卡 | `ensureDolaPreviewOpen` 內 緊鄰 `navNorm && cardNorm` 處 | 開著舊報告點綠鍵／`F4` 切換至末卡之結果與是否出現舊文誤煞車 | 待回填 |
-| **MV-12** | **新增**：Grok 多分頁切換（`Round1.md` → `Round2.md`）與末輪結語贅字實測 | `ensureGrokPreviewOpen` 內 `activeTab` 與全域倒序尋卡處 | 停留在 `Round1.md`＋末尾純文字結語時點擊綠鍵結果 | 待回填 |
-| **MV-13** | **新增**：Muse `83bc413b-...` 抽屜 `[contenteditable="true"]` 快照與無損複製 | `getMuseDrawerContentTarget` 與 `getMuseDeliverableText` 處 | 貼回該對話點擊綠鍵 Toast 來源（Hook／DOM）與複製字數／換行數 | 待回填 |
+| **MV-01** | 獨立交付檔檔尾 LF 與 `node --check` 語法檢驗 | 檔尾 `initRelayTool` 閉合處與全檔 | 本機執行 `node --check` 結果與檔尾位元組確認（須恰一個 `0x0A`） | 待回填 |
+| **MV-02** | DeepSeek 鎖二深度思考回合與一般回合實測 | DeepSeek `checkBubbleComplete` 內 `.ds-virtual-list-visible-items > div` | 貼回深度思考含 `2` 個 `.ds-markdown` 之連續 2 包接力實測結果 | 待回填 |
+| **MV-03** | MiMo 雙網域 Hash 路由升級、真換頁煞車與未水合態實測 | `isBlankNewChatPath`、`isNewSessionPath`、`runLoop` 未登入檢核 | 分別實測 `aistudio.xiaomimimo.com/`、`mimo.mi.com/studio/#/c` 首包升級、切會話暫停及未登入提示攔截 | 待回填 |
+| **MV-04** | DeepSeek `window` capture 拖曳攔截、浮層驅散與拖出未放開情境 | `window` capture 四事件、`dismissHostDragOverlays` | 拖放至面板各區確認殘留浮層數 `0`、宿主輸入框無誤吃、設定頁文字可正常拖放編輯；另測拖入後移出取消 | 待回填 |
+| **MV-05** | `QA 前綴` 真實長檔剝離與 MiMo 逾 `30 KB` 貼入行為實測 | `detectQaPrefixRange`、`resolvePromptForPacket`、`buildAutoSliceWarnings` | 載入含真實 `QA 前綴` 之長檔，驗證剝離精度、KB 顯示、黃警、`[還原整檔直切]` 與 MiMo 對話框是否截斷／轉附件 | 待回填 |
+| **MV-06** | `QP-Track1-DualLayer-Rescue` 雙層 Context 脫困驗證 | `warnFallbackOnce`、`storageGet`、`storageSet` | 分別於 DevTools 預設 Context（`localStorage` 降級＋黃警）與擴充套件沙盒 Context（`GM_*` 優先）實測讀寫與重置 | 待回填 |
+| **MV-07** | Sleipnir 4 (`v4.8.18.4000`) `150%` DPI、`.md`／`.markdown` 裸 MIME 與共存渲染 | `materializeFileForItem`、`CSS_TEXT`、`EXCLUDE_SELECTORS` | 確認 `.txt`／`.md`／`.markdown` 於 MiMo 上傳無拒收、Sleipnir `150%` DPI 表現與選檔保底、不遮擋外部紅藍球與複製器 | 待回填 |
 
 *專區狀態集合：`{待回填 ｜ 已回填-通過 ｜ 已回填-異常開立 6-B 熱修工單並於部署授權建議暫緩部署}`*
 
 #### 3.3 發現之缺陷與異常清單（編號 `D-xx`）
-凡 `[FAIL]` 或確認缺陷者附 4 要素：(1) 語意錨點（零行號）；(2) 最小復現邏輯推演；(3) 實際行為 vs 預期行為；(4) 置信度（`🔴 確認缺陷` ｜ `⚪ 需實機驗證／人審回報`）。確認阻斷缺陷須對應 `3.2` 或增列 `TC-EXTRA-xx`。
+凡判定 `[FAIL]` 或確認缺陷者，附 4 要素：(1) 語意錨點（零行號）；(2) 最小復現邏輯推演；(3) 實際行為 vs 預期行為；(4) 置信度標記（`🔴 確認缺陷` ｜ `⚪ 需實機驗證／人審回報`）。無對應 `3.2` 列者須增列 `TC-EXTRA-xx`（終審標籤恆填 `[FAIL]` 或 `[🟡 未決待處置]`）。
 
 #### 3.3.1 清單外白箱代碼缺陷（編號 `OD-xx`）
-承接 Phase 0（`0.0～0.5`）排查結果，確認阻斷缺陷須回填或增列 `TC-EXTRA-xx` 並計入 `N`／`M`。
+承接 Phase 0（`0.0～0.5`）排查結果；確認阻斷缺陷須回填或增列 `TC-EXTRA-xx`。
 
 #### 3.3.2 P2／P3 非阻斷觀察清單（編號 `OB-xx`）
-統一承接非阻斷觀察項（如 `TC-RISK-01～03` 若屬非阻斷邊界、`BD-04` 延後項不重複灌水、安全港 P3），不計 `N`／`M`、不阻斷 `6-A`；欄位含 `OB-xx`、`錨點`、`等級（P2／P3）`、`狀態`、`問題與不阻斷理由`、`建議`。
+不計 `N`／`M`、不阻斷 `6-A`；頂部採單行復掃矩陣（4 預設必掃＋2 條件展開）；欄位含 `OB-xx`、`錨點`、`等級（P2／P3）`、`狀態（僅 [已靜態確認] 或 ⚪ 需實機驗證／人審回報）`、`問題與不阻斷理由`、`建議`；無工具環境於本節末附邊界說明。
 
 #### 3.4 最終簽核結論與發布建議（法定三態閉環＋兩獨立子欄）
 - **`N`／`M` 計數式**：`N ＝ 3.2 [FAIL] 列數 ＋ 3.3／3.3.1 中未綁定任何 3.2 列之確認阻斷缺陷數（僅計 P0／P1／法定契約項，去重）`；`M ＝ [🟡 未決待處置] 列數 ＋ 未綁定 TC 之 🟡 事項數 ＋ 未完備 ⚪ 列數（去重）`。
-- **① `【6-A 技術手冊封存核准】`**：靜態可判 TC 全數四態閉環、AST 自閉環、`N＝0` 且 `M＝0` 時簽發（若未隨附交接檔則註記無對帳來源）。
-- **② `【6-B 維運與動態追蹤待辦】`**：承接 `MV-01`～`MV-13` 與 `[⚪ 移 3.2.1 待實機]` 列，與 `6-A` 解耦。
-- **③ `【靜態審查完成，暫緩最終簽核】`**：僅於 `N ＋ M ≥ 1` 時輸出。
-- **兩獨立子欄**：
+- **未完備／空母體義務**：`⚪` 列未綁定 `MV-xx` 或 `3.2` 全量 `0` 列時，`M` 至少計 `1`，禁止簽發 `6-A`，仍須輸出 `§3.4`（含暫緩最終簽核、`行政待辦`、`6-B` 與 `部署授權`）。
+- ① **`【6-A 技術手冊封存核准】`**：靜態可判 TC 集合全數四態閉環、AST 自閉環（無交接檔時採 QA 自建全量 AST 分類計數自閉環並標 `⚪` 註記無對帳來源）且 `N＝0`、`M＝0` 時簽發。
+- ② **`【6-B 維運與動態追蹤待辦】`**：承接 `MV-01`～`MV-07` 與 `[⚪ 移 3.2.1 待實機]` 列，與 `6-A` 完全解耦。
+- ③ **`【靜態審查完成，暫緩最終簽核】`**：僅於 `N ＋ M ≥ 1` 時輸出：`「靜態審查完成，暫緩最終簽核（待工程缺陷 N 項修訂 ＋ 待 🟡 未決項 M 項處置）」`。
+- ④ **兩獨立子欄**：
   - `部署授權（業務風險決策，不影響 6-A 效力）：{結論}`
   - `行政待辦（不影響 6-A 效力）：{項目／責任端／待補項}`
