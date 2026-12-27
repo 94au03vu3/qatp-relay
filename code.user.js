@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QA 切片接力器
 // @namespace    http://tampermonkey.net/
-// @version      1.0.0.2
+// @version      1.0.0.3
 // @description  DeepSeek 與 Xiaomi MiMo 雙站省記憶體惰性切片與多檔接力送審工具
 // @match        https://chat.deepseek.com/*
 // @match        https://mimo.mi.com/*
@@ -17,7 +17,7 @@
 
 
     // ==================== 常數與預設設定 ====================
-    const SCRIPT_VERSION = '1.0.0.2';
+    const SCRIPT_VERSION = '1.0.0.3';
     const ROOT_ID = 'qatp-relay-root';
     const CHUNK_SIZE_BYTES = 262144; // 256 KB
     const QA_PREFIX_HARD_CAP_BYTES = 262144; // 256 KB
@@ -68,6 +68,7 @@
         extractQaPrefixEnabled: true,
         qaPrefixTarget: 'final',
         qaPrefixWarnKB: 40,
+        qaPrefixSplitKB: 30,
     });
 
 
@@ -172,6 +173,13 @@
                 : DEFAULT_CONFIG.qaPrefixWarnKB;
 
 
+        const parsedPrefixSplitKB = Number(obj.qaPrefixSplitKB);
+        const validPrefixSplitKB =
+            Number.isFinite(parsedPrefixSplitKB) && parsedPrefixSplitKB > 0
+                ? parsedPrefixSplitKB
+                : DEFAULT_CONFIG.qaPrefixSplitKB;
+
+
         const validPrefixTarget =
             obj.qaPrefixTarget === 'final' || obj.qaPrefixTarget === 'first'
                 ? obj.qaPrefixTarget
@@ -211,6 +219,7 @@
                     : DEFAULT_CONFIG.extractQaPrefixEnabled,
             qaPrefixTarget: validPrefixTarget,
             qaPrefixWarnKB: validPrefixWarnKB,
+            qaPrefixSplitKB: validPrefixSplitKB,
         };
     }
 
@@ -318,6 +327,139 @@
         if (bytes < 1024) return bytes + ' B';
         if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
         return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+    }
+
+
+    function getUtf8ByteLength(str) {
+        if (!str) return 0;
+        if (typeof TextEncoder === 'function') {
+            return new TextEncoder().encode(str).length;
+        }
+        return str.length;
+    }
+
+
+    function normalizeNewlinesForCompare(s) {
+        return String(s || '').replace(/\r\n?/g, '\n');
+    }
+
+
+    function isFenceToggleLine(lineSlice) {
+        let idx = 0;
+        while (idx < lineSlice.length && (lineSlice[idx] === ' ' || lineSlice[idx] === '\t')) {
+            idx += 1;
+        }
+        return lineSlice.slice(idx, idx + 3) === '```';
+    }
+
+
+    function splitPrefixIntoTwoParts(text) {
+        if (!text || text.length < 2) return [text];
+        const len = text.length;
+        const mid = Math.floor(len / 2);
+
+
+        let firstNonWsIdx = -1;
+        let lastNonWsIdx = -1;
+        for (let i = 0; i < len; i += 1) {
+            const c = text.charCodeAt(i);
+            const isWs = c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d || c === 0x0c || c === 0x0b;
+            if (!isWs) {
+                if (firstNonWsIdx === -1) firstNonWsIdx = i;
+                lastNonWsIdx = i;
+            }
+        }
+        if (firstNonWsIdx === -1 || firstNonWsIdx >= lastNonWsIdx) {
+            return [text];
+        }
+
+
+        const w25 = 0.25 * len;
+        const w75 = 0.75 * len;
+        const w15 = 0.15 * len;
+        const w85 = 0.85 * len;
+
+
+        let bestTier1 = -1;
+        let bestTier1Dist = Infinity;
+        let bestTier2 = -1;
+        let bestTier2Dist = Infinity;
+        let bestTier3 = -1;
+        let bestTier3Dist = Infinity;
+        let bestTier4 = -1;
+        let bestTier4Dist = Infinity;
+
+
+        let lineStart = 0;
+        let inFence = false;
+
+
+        for (let i = 0; i < len; i += 1) {
+            if (text.charCodeAt(i) === 0x0a) {
+                const lineEnd = i + 1;
+                const lineContentEnd = i > lineStart && text.charCodeAt(i - 1) === 0x0d ? i - 1 : i;
+                if (isFenceToggleLine(text.slice(lineStart, lineContentEnd))) {
+                    inFence = !inFence;
+                }
+
+
+                const splitIdx = lineEnd;
+                if (splitIdx > firstNonWsIdx && splitIdx <= lastNonWsIdx) {
+                    const dist = Math.abs(splitIdx - mid);
+                    const isBlankPara =
+                        lineStart > 0 &&
+                        text.charCodeAt(lineStart - 1) === 0x0a &&
+                        lineContentEnd === lineStart;
+
+
+                    if (!inFence) {
+                        if (isBlankPara && splitIdx >= w25 && splitIdx <= w75 && dist < bestTier1Dist) {
+                            bestTier1 = splitIdx;
+                            bestTier1Dist = dist;
+                        }
+                        if (splitIdx >= w25 && splitIdx <= w75 && dist < bestTier2Dist) {
+                            bestTier2 = splitIdx;
+                            bestTier2Dist = dist;
+                        }
+                        if (splitIdx >= w15 && splitIdx <= w85 && dist < bestTier3Dist) {
+                            bestTier3 = splitIdx;
+                            bestTier3Dist = dist;
+                        }
+                    }
+                    if (dist < bestTier4Dist) {
+                        bestTier4 = splitIdx;
+                        bestTier4Dist = dist;
+                    }
+                }
+                lineStart = lineEnd;
+            }
+        }
+
+
+        let chosen = -1;
+        if (bestTier1 !== -1) chosen = bestTier1;
+        else if (bestTier2 !== -1) chosen = bestTier2;
+        else if (bestTier3 !== -1) chosen = bestTier3;
+        else if (bestTier4 !== -1) chosen = bestTier4;
+        else {
+            chosen = mid;
+            if (chosen > 0 && chosen < len) {
+                const prevCode = text.charCodeAt(chosen - 1);
+                if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+                    if (chosen + 1 < len) chosen += 1;
+                    else chosen -= 1;
+                }
+            }
+        }
+
+
+        if (chosen <= 0 || chosen >= len) return [text];
+        const part1 = text.slice(0, chosen);
+        const part2 = text.slice(chosen);
+        if (part1.trim().length === 0 || part2.trim().length === 0) {
+            return [text];
+        }
+        return [part1, part2];
     }
 
 
@@ -531,6 +673,7 @@
             return {
                 id: 'deepseek',
                 label: 'DeepSeek',
+                lock1TimeoutMs: 10000,
                 watchdogMs: 60000,
                 silenceMs: 2000,
                 requiresNonEmptyPrompt: false,
@@ -557,6 +700,9 @@
                 isGenerating: function (btn) {
                     if (!btn) return false;
                     return !hasSvgPathToken(btn, 'M8.3125');
+                },
+                getStartSignalCount: function () {
+                    return 0;
                 },
                 getAiBubbles: function () {
                     const raw = document.querySelectorAll(
@@ -616,6 +762,7 @@
             return {
                 id: 'mimo',
                 label: 'MiMo',
+                lock1TimeoutMs: 25000,
                 watchdogMs: 180000,
                 silenceMs: 3000,
                 requiresNonEmptyPrompt: true,
@@ -638,6 +785,16 @@
                 },
                 isGenerating: function (_btn) {
                     return false;
+                },
+                getStartSignalCount: function () {
+                    const list = document.querySelectorAll('[data-track-id="chat_react_status_toggle"]');
+                    let count = 0;
+                    for (let i = 0; i < list.length; i += 1) {
+                        if (!isExcludedElement(list[i])) {
+                            count += 1;
+                        }
+                    }
+                    return count;
                 },
                 getAiBubbles: function () {
                     // 零矩形鐵律：嚴禁對 .markdown-blocks 呼叫 getClientRects / offsetParent / 寬高檢查
@@ -914,15 +1071,13 @@
                 const byte = view[i];
 
 
-                if (prefixStartFound && absPos - prefixStart > QA_PREFIX_HARD_CAP_BYTES) {
-                    capExceeded = true;
-                    stopScan = true;
-                    break;
-                }
-
-
                 if (byte === 0x0a) {
                     if (evaluateCandidateLine()) {
+                        stopScan = true;
+                        break;
+                    }
+                    if (prefixStartFound && absPos - prefixStart > QA_PREFIX_HARD_CAP_BYTES) {
+                        capExceeded = true;
                         stopScan = true;
                         break;
                     }
@@ -936,6 +1091,11 @@
                         stopScan = true;
                         break;
                     }
+                    if (prefixStartFound && absPos - prefixStart > QA_PREFIX_HARD_CAP_BYTES) {
+                        capExceeded = true;
+                        stopScan = true;
+                        break;
+                    }
                 } else if (inLeadingWs) {
                     if (byte !== 0x20 && byte !== 0x09) {
                         inLeadingWs = false;
@@ -943,16 +1103,31 @@
                             lineCandidate = true;
                             lineBuf[0] = byte;
                             lineBufLen = 1;
+                        } else if (prefixStartFound && absPos - prefixStart > QA_PREFIX_HARD_CAP_BYTES) {
+                            capExceeded = true;
+                            stopScan = true;
+                            break;
                         }
                     }
                 } else if (lineCandidate && !lineEvaluated) {
                     if (lineBufLen < PREFIX_LINE_PEEK_BYTES) {
                         lineBuf[lineBufLen] = byte;
                         lineBufLen += 1;
-                    } else if (evaluateCandidateLine()) {
-                        stopScan = true;
-                        break;
+                    } else {
+                        if (evaluateCandidateLine()) {
+                            stopScan = true;
+                            break;
+                        }
+                        if (prefixStartFound && absPos - prefixStart > QA_PREFIX_HARD_CAP_BYTES) {
+                            capExceeded = true;
+                            stopScan = true;
+                            break;
+                        }
                     }
+                } else if (prefixStartFound && absPos - prefixStart > QA_PREFIX_HARD_CAP_BYTES) {
+                    capExceeded = true;
+                    stopScan = true;
+                    break;
                 }
             }
 
@@ -1042,6 +1217,10 @@
         }
         if (totalBytes <= 0) return;
         segments.push({
+            kind: 'file',
+            textPayload: '',
+            rawPrefixPart: '',
+            attachedPrefix: null,
             start: ranges[0].start,
             end: ranges[ranges.length - 1].end,
             byteRanges: ranges,
@@ -1051,6 +1230,8 @@
             status: 'idle',
             sent: false,
             fileRef: null,
+            fileIndex: 0,
+            fileTotal: 0,
         });
     }
 
@@ -1167,6 +1348,8 @@
         const totalParts = segments.length;
         for (let k = 0; k < totalParts; k += 1) {
             segments[k].name = buildPartFileName(file.name, k + 1, totalParts);
+            segments[k].fileIndex = k + 1;
+            segments[k].fileTotal = totalParts;
         }
 
 
@@ -1634,6 +1817,10 @@
     background: rgba(210, 153, 34, 0.28);
     color: #f2cc60;
 }
+.qatp-q-role-prefix {
+    background: rgba(137, 87, 229, 0.28);
+    color: #d2a8ff;
+}
 .qatp-q-status {
     font-size: 13px;
     line-height: 1;
@@ -1762,8 +1949,9 @@
 
         let sourceFile = null; // 自動切片模式下單一原始 File（僅用於 slice()）
         let prefixInfo = null; // null 或 { start, end, size, text }
+        let prefixMeta = null; // null 或 { split, part1Bytes, part2Bytes }
         let prefixBypassed = false;
-        let queue = []; // { start, end, byteRanges, lines, size, name, status, sent, fileRef }
+        let queue = []; // { kind, textPayload, rawPrefixPart, attachedPrefix, start, end, byteRanges, lines, size, name, status, sent, fileRef, fileIndex, fileTotal }
         let currentIndex = 0;
         let pausedAtFinalConfirm = false;
         let finalPauseConfirmed = false;
@@ -2079,8 +2267,20 @@
         fPrefix.appendChild(prefixTargetRow);
 
 
-        const prefixWarnRow = createEl('div', { className: 'qatp-row' });
-        const prefixWarnLabel = createEl('label', { className: 'qatp-check-label' });
+        const prefixThresholdRow = createEl('div', { className: 'qatp-row' });
+        const prefixSplitLabel = createEl('label', { className: 'qatp-check-label' });
+        prefixSplitLabel.appendChild(createEl('span', {}, '前綴雙段拆分 KB'));
+        const inpSetPrefixSplitKB = createEl('input', {
+            type: 'number',
+            min: '1',
+            step: '1',
+            className: 'qatp-num-input',
+            id: 'qatp-set-prefix-splitkb',
+        });
+        prefixSplitLabel.appendChild(inpSetPrefixSplitKB);
+
+
+        const prefixWarnLabel = createEl('label', { className: 'qatp-check-label', style: { marginLeft: 'auto' } });
         prefixWarnLabel.appendChild(createEl('span', {}, '長前綴黃警 KB'));
         const inpSetPrefixWarnKB = createEl('input', {
             type: 'number',
@@ -2090,8 +2290,9 @@
             id: 'qatp-set-prefix-warnkb',
         });
         prefixWarnLabel.appendChild(inpSetPrefixWarnKB);
-        prefixWarnRow.appendChild(prefixWarnLabel);
-        fPrefix.appendChild(prefixWarnRow);
+        prefixThresholdRow.appendChild(prefixSplitLabel);
+        prefixThresholdRow.appendChild(prefixWarnLabel);
+        fPrefix.appendChild(prefixThresholdRow);
 
 
         const setLockNote = createEl('div', {
@@ -2280,8 +2481,11 @@
         }
 
 
-        function buildAutoSliceWarnings(file, activePrefixInfo, bypassed) {
+        function buildAutoSliceWarnings(file, activePrefixInfo, bypassed, activePrefixMeta, extraWarning) {
             const warns = [];
+            if (extraWarning) {
+                warns.push(extraWarning);
+            }
             if (file && file.size > config.largeFileWarnMB * 1024 * 1024) {
                 warns.push(
                     '⚠️ 檔案超過 ' +
@@ -2291,15 +2495,24 @@
                         '），建議關閉自動切片並改由 檔案分拆.ahk2 離線切分後，以資料夾模式分批上傳。'
                 );
             }
-            if (activePrefixInfo && !bypassed && activePrefixInfo.size > config.qaPrefixWarnKB * 1024) {
-                const kbStr = (activePrefixInfo.size / 1024).toFixed(1);
-                warns.push(
-                    '⚠️ 偵測到 QA 前綴達 ' +
-                        kbStr +
-                        ' KB，超過設定閾值 ' +
-                        config.qaPrefixWarnKB +
-                        ' KB，有遭平台對話框截斷或自動轉附件之風險，建議評估實機行為，必要時改點「還原整檔直切」或以短指令授權配合純附檔。'
-                );
+            if (activePrefixInfo && !bypassed) {
+                const warnLimit = config.qaPrefixWarnKB * 1024;
+                const isSplit = Boolean(activePrefixMeta && activePrefixMeta.split);
+                const maxPartBytes = isSplit
+                    ? Math.max(activePrefixMeta.part1Bytes, activePrefixMeta.part2Bytes)
+                    : activePrefixInfo.size;
+                if (maxPartBytes > warnLimit) {
+                    const kbStr = (maxPartBytes / 1024).toFixed(1);
+                    const segDesc = isSplit ? '拆分後單段 QA 前綴仍達 ' : '偵測到 QA 前綴達 ';
+                    warns.push(
+                        '⚠️ ' +
+                            segDesc +
+                            kbStr +
+                            ' KB，超過設定閾值 ' +
+                            config.qaPrefixWarnKB +
+                            ' KB，有遭平台對話框截斷或自動轉附件之風險，建議評估實機行為，必要時改點「還原整檔直切」或以短指令授權配合純附檔。'
+                    );
+                }
             }
             return warns.join('\n');
         }
@@ -2312,16 +2525,29 @@
                 btnTogglePrefix.disabled = true;
                 return;
             }
-            const kbStr = (prefixInfo.size / 1024).toFixed(1);
+            const totalKb = (prefixInfo.size / 1024).toFixed(1);
             const targetText = config.qaPrefixTarget === 'first' ? '首包' : '末包';
             prefixBar.style.display = 'flex';
             if (prefixBypassed) {
                 prefixBarText.textContent =
-                    '已暫停剝離 QA 前綴（還原整檔直切，原偵測 ' + kbStr + ' KB）';
+                    '已暫停剝離 QA 前綴（還原整檔直切，原偵測 ' + totalKb + ' KB）';
                 btnTogglePrefix.textContent = '套用前綴剝離';
+            } else if (prefixMeta && prefixMeta.split) {
+                const p1Kb = (prefixMeta.part1Bytes / 1024).toFixed(1);
+                const p2Kb = (prefixMeta.part2Bytes / 1024).toFixed(1);
+                prefixBarText.textContent =
+                    '已偵測 QA 前綴（' +
+                    totalKb +
+                    ' KB）→ 拆 2 段（' +
+                    p1Kb +
+                    '／' +
+                    p2Kb +
+                    ' KB）改貼' +
+                    targetText;
+                btnTogglePrefix.textContent = '還原整檔直切';
             } else {
                 prefixBarText.textContent =
-                    '已偵測 QA 前綴（' + kbStr + ' KB）→ 改貼' + targetText + '對話框';
+                    '已偵測 QA 前綴（' + totalKb + ' KB）→ 改貼' + targetText + '對話框';
                 btnTogglePrefix.textContent = '還原整檔直切';
             }
             btnTogglePrefix.disabled = busy || isScanning;
@@ -2354,17 +2580,22 @@
         }
 
 
-        function getRoleInfo(idx, total) {
-            if (total === 1) {
+        function getRoleInfo(item) {
+            if (item && item.kind === 'prefix_text') {
+                return { text: '[前綴1/2]', cls: 'qatp-q-role qatp-q-role-prefix' };
+            }
+            const fIdx = item && item.fileIndex ? item.fileIndex : 1;
+            const fTotal = item && item.fileTotal ? item.fileTotal : 1;
+            if (fTotal === 1) {
                 return { text: '[首/單]', cls: 'qatp-q-role qatp-q-role-first' };
             }
-            if (idx === 0) {
+            if (fIdx === 1) {
                 return { text: '[首]', cls: 'qatp-q-role qatp-q-role-first' };
             }
-            if (idx === total - 1) {
+            if (fIdx === fTotal) {
                 return { text: '[末]', cls: 'qatp-q-role qatp-q-role-last' };
             }
-            return { text: '[' + (idx + 1) + ']', cls: 'qatp-q-role' };
+            return { text: '[' + fIdx + ']', cls: 'qatp-q-role' };
         }
 
 
@@ -2401,13 +2632,20 @@
                     createEl('span', { className: 'qatp-q-name', title: item.name }, item.name)
                 );
                 const metaParts = [];
-                if (item.lines > 0) metaParts.push('~' + item.lines + ' 行');
+                if (item.kind === 'prefix_text') {
+                    metaParts.push('純文字');
+                } else if (item.lines > 0) {
+                    metaParts.push('~' + item.lines + ' 行');
+                }
                 metaParts.push(formatBytes(item.size));
+                if (item.attachedPrefix) {
+                    metaParts.push(prefixMeta && prefixMeta.split ? '＋前綴2/2' : '＋前綴');
+                }
                 info.appendChild(createEl('span', { className: 'qatp-q-meta' }, metaParts.join(' · ')));
                 row.appendChild(info);
 
 
-                const role = getRoleInfo(i, total);
+                const role = getRoleInfo(item);
                 row.appendChild(createEl('span', { className: role.cls }, role.text));
 
 
@@ -2471,6 +2709,7 @@
             inpSetWarnMB.value = String(config.largeFileWarnMB);
             chkSetPrefixEnable.checked = config.extractQaPrefixEnabled;
             selSetPrefixTarget.value = config.qaPrefixTarget;
+            inpSetPrefixSplitKB.value = String(config.qaPrefixSplitKB);
             inpSetPrefixWarnKB.value = String(config.qaPrefixWarnKB);
         }
 
@@ -2536,6 +2775,7 @@
             inpSetWarnMB.disabled = busy;
             chkSetPrefixEnable.disabled = busy;
             selSetPrefixTarget.disabled = busy;
+            inpSetPrefixSplitKB.disabled = busy;
             inpSetPrefixWarnKB.disabled = busy;
             btnSaveSet.disabled = busy;
             btnDefaultSet.disabled = busy;
@@ -2577,12 +2817,32 @@
 
 
         // ==================== 佇列操作 ====================
+        function syncQueueFileIndices() {
+            let totalFiles = 0;
+            for (let i = 0; i < queue.length; i += 1) {
+                if (queue[i].kind !== 'prefix_text') totalFiles += 1;
+            }
+            let fileOrd = 0;
+            for (let i = 0; i < queue.length; i += 1) {
+                if (queue[i].kind === 'prefix_text') {
+                    queue[i].fileIndex = 0;
+                    queue[i].fileTotal = totalFiles;
+                } else {
+                    fileOrd += 1;
+                    queue[i].fileIndex = fileOrd;
+                    queue[i].fileTotal = totalFiles;
+                }
+            }
+        }
+
+
         function clearQueue(silent) {
             invalidateRun();
             loadToken += 1;
             isScanning = false;
             sourceFile = null;
             prefixInfo = null;
+            prefixMeta = null;
             prefixBypassed = false;
             queue = [];
             currentIndex = 0;
@@ -2611,6 +2871,7 @@
             queue[target] = tmp;
             if (currentIndex === index) currentIndex = target;
             else if (currentIndex === target) currentIndex = index;
+            syncQueueFileIndices();
             render();
         }
 
@@ -2628,6 +2889,7 @@
             } else {
                 if (index < currentIndex) currentIndex -= 1;
                 if (currentIndex >= queue.length) currentIndex = queue.length - 1;
+                syncQueueFileIndices();
             }
             render();
         }
@@ -2654,10 +2916,83 @@
         }
 
 
+        function assembleQueueWithPrefix(fileSegs, detectedPrefix, bypassed) {
+            if (!detectedPrefix || bypassed || !detectedPrefix.text) {
+                return { builtQueue: fileSegs, builtMeta: null };
+            }
+
+
+            const totalBytes = getUtf8ByteLength(detectedPrefix.text);
+            const splitLimitBytes = config.qaPrefixSplitKB * 1024;
+            const prefixParts =
+                totalBytes > splitLimitBytes
+                    ? splitPrefixIntoTwoParts(detectedPrefix.text)
+                    : [detectedPrefix.text];
+
+
+            if (prefixParts.length === 2) {
+                const p1Bytes = getUtf8ByteLength(prefixParts[0]);
+                const p2Bytes = getUtf8ByteLength(prefixParts[1]);
+                const prefix1Item = {
+                    kind: 'prefix_text',
+                    name: '[純文字] QA前綴 1/2',
+                    textPayload:
+                        prefixParts[0] +
+                        '\n\n（以上為獨立覆核任務前綴 1/2，請確認收到即可，待下一包補齊 2/2 與附件。）',
+                    rawPrefixPart: prefixParts[0],
+                    attachedPrefix: null,
+                    start: 0,
+                    end: 0,
+                    byteRanges: [],
+                    lines: 0,
+                    size: p1Bytes,
+                    status: 'idle',
+                    sent: false,
+                    fileRef: null,
+                    fileIndex: 0,
+                    fileTotal: fileSegs.length,
+                };
+
+
+                let built;
+                if (config.qaPrefixTarget === 'first') {
+                    fileSegs[0].attachedPrefix = prefixParts[1];
+                    built = [prefix1Item].concat(fileSegs);
+                } else {
+                    fileSegs[fileSegs.length - 1].attachedPrefix = prefixParts[1];
+                    if (fileSegs.length >= 2) {
+                        built = fileSegs.slice(0, fileSegs.length - 1).concat([
+                            prefix1Item,
+                            fileSegs[fileSegs.length - 1],
+                        ]);
+                    } else {
+                        built = [prefix1Item, fileSegs[0]];
+                    }
+                }
+                return {
+                    builtQueue: built,
+                    builtMeta: { split: true, part1Bytes: p1Bytes, part2Bytes: p2Bytes },
+                };
+            }
+
+
+            if (fileSegs.length === 1 || config.qaPrefixTarget === 'first') {
+                fileSegs[0].attachedPrefix = prefixParts[0];
+            } else {
+                fileSegs[fileSegs.length - 1].attachedPrefix = prefixParts[0];
+            }
+            return {
+                builtQueue: fileSegs,
+                builtMeta: { split: false, part1Bytes: detectedPrefix.size, part2Bytes: 0 },
+            };
+        }
+
+
         async function loadSingleFileForAutoSlice(file, options) {
             const myToken = ++loadToken;
             const preserveBypass = Boolean(options && options.preserveBypass);
             const keepCachedPrefix = Boolean(preserveBypass && sourceFile === file);
+            const extraWarning = options && options.extraWarning ? String(options.extraWarning) : '';
 
 
             invalidateRun();
@@ -2678,9 +3013,10 @@
             }
             if (!keepCachedPrefix) {
                 prefixInfo = null;
+                prefixMeta = null;
             }
             sourceFile = null;
-            warningText = buildAutoSliceWarnings(file, prefixInfo, prefixBypassed);
+            warningText = buildAutoSliceWarnings(file, prefixInfo, prefixBypassed, prefixMeta, extraWarning);
 
 
             isScanning = true;
@@ -2724,45 +3060,65 @@
                 if (res.empty) {
                     isScanning = false;
                     prefixInfo = null;
+                    prefixMeta = null;
                     prefixBypassed = false;
-                    warningText = buildAutoSliceWarnings(file, null, false);
+                    warningText = buildAutoSliceWarnings(file, null, false, null, extraWarning);
                     setStatus('檔案內容為空，無可切片內容。', 'warn');
                     render();
                     return;
                 }
 
 
+                const assembled = assembleQueueWithPrefix(res.segments, detectedPrefix, prefixBypassed);
+
+
                 sourceFile = file;
                 prefixInfo = detectedPrefix;
-                queue = res.segments;
+                prefixMeta = assembled.builtMeta;
+                queue = assembled.builtQueue;
                 isScanning = false;
-                warningText = buildAutoSliceWarnings(file, prefixInfo, prefixBypassed);
+                warningText = buildAutoSliceWarnings(file, prefixInfo, prefixBypassed, prefixMeta, extraWarning);
 
 
-                const prefixNote =
-                    prefixInfo && !prefixBypassed
-                        ? '（已剝離 QA 前綴 ' + (prefixInfo.size / 1024).toFixed(1) + ' KB）'
-                        : prefixInfo && prefixBypassed
-                            ? '（已還原整檔直切）'
-                            : '';
+                let prefixNote = '';
+                if (prefixInfo && !prefixBypassed) {
+                    if (prefixMeta && prefixMeta.split) {
+                        prefixNote =
+                            '（已拆 2 段 QA 前綴：' +
+                            (prefixMeta.part1Bytes / 1024).toFixed(1) +
+                            '／' +
+                            (prefixMeta.part2Bytes / 1024).toFixed(1) +
+                            ' KB）';
+                    } else {
+                        prefixNote = '（已剝離 QA 前綴 ' + (prefixInfo.size / 1024).toFixed(1) + ' KB）';
+                    }
+                } else if (prefixInfo && prefixBypassed) {
+                    prefixNote = '（已還原整檔直切）';
+                }
 
 
-                if (queue.length === 1) {
-                    setStatus(
-                        '已載入單檔（僅 1 檔，將採首包 Option C 規則，不觸發末包前暫停）' + prefixNote + '。',
-                        'ok'
-                    );
+                let okMsg;
+                if (res.segments.length === 1 && queue.length === 1) {
+                    okMsg =
+                        '已載入單檔（僅 1 檔，將採首包 Option C 規則，不觸發末包前暫停）' + prefixNote + '。';
                 } else {
-                    setStatus(
+                    okMsg =
                         '切片索引建立完成：共 ' +
-                            queue.length +
-                            ' 包（每包上限 ' +
-                            config.linesPerChunk +
-                            ' 行）' +
-                            prefixNote +
-                            '。',
-                        'ok'
-                    );
+                        queue.length +
+                        ' 包（附件 ' +
+                        res.segments.length +
+                        ' 包，每包上限 ' +
+                        config.linesPerChunk +
+                        ' 行）' +
+                        prefixNote +
+                        '。';
+                }
+
+
+                if (extraWarning) {
+                    setStatus(extraWarning.replace(/^⚠️\s*/, '') + '；' + okMsg, 'warn');
+                } else {
+                    setStatus(okMsg, 'ok');
                 }
                 render();
             } catch (err) {
@@ -2785,6 +3141,7 @@
             completedAll = false;
             sourceFile = null;
             prefixInfo = null;
+            prefixMeta = null;
             prefixBypassed = false;
             startHref = '';
             startOrigin = '';
@@ -2794,8 +3151,12 @@
 
 
             const sorted = files.slice().sort(compareNaturalFiles);
-            queue = sorted.map(function (f) {
+            queue = sorted.map(function (f, idx) {
                 return {
+                    kind: 'file',
+                    textPayload: '',
+                    rawPrefixPart: '',
+                    attachedPrefix: null,
                     start: 0,
                     end: f.size,
                     byteRanges: [{ start: 0, end: f.size }],
@@ -2805,6 +3166,8 @@
                     status: 'idle',
                     sent: false,
                     fileRef: f,
+                    fileIndex: idx + 1,
+                    fileTotal: sorted.length,
                 };
             });
 
@@ -2819,57 +3182,93 @@
 
 
         // ==================== 三段式提示詞決策與 QA 前綴植入 ====================
-        function resolvePromptForPacket(index0Based, total, existingTextareaText) {
-            const k = index0Based + 1;
-            const isFirst = index0Based === 0;
-            const isLast = index0Based === total - 1;
+        function isPrefixAlreadyInTextarea(existingTextareaText, targetPrefixText) {
+            if (!existingTextareaText || !targetPrefixText) return false;
+            return (
+                normalizeNewlinesForCompare(existingTextareaText).indexOf(
+                    normalizeNewlinesForCompare(targetPrefixText)
+                ) !== -1
+            );
+        }
+
+
+        function resolvePromptForPacket(item, index0Based, total, existingTextareaText) {
             const hasExisting = Boolean(existingTextareaText && existingTextareaText.trim().length > 0);
             let prompt = '';
             let keepExisting = false;
             let hasInjectedPrefix = false;
 
 
-            if (isFirst) {
+            if (item && item.kind === 'prefix_text') {
+                hasInjectedPrefix = true;
+                const dedupTarget = item.rawPrefixPart || item.textPayload;
+                if (hasExisting && isPrefixAlreadyInTextarea(existingTextareaText, dedupTarget)) {
+                    keepExisting = true;
+                    prompt = existingTextareaText;
+                } else if (index0Based === 0 && hasExisting) {
+                    keepExisting = false;
+                    prompt = existingTextareaText + '\n\n' + item.textPayload;
+                } else {
+                    keepExisting = false;
+                    prompt = item.textPayload;
+                }
+
+
+                if (adapter.requiresNonEmptyPrompt && (!prompt || prompt.trim().length === 0)) {
+                    keepExisting = false;
+                    prompt = '1';
+                }
+
+
+                return {
+                    prompt: prompt,
+                    keepExisting: keepExisting,
+                    hasInjectedPrefix: hasInjectedPrefix,
+                };
+            }
+
+
+            const fileIdx = item && item.fileIndex ? item.fileIndex : index0Based + 1;
+            const fileTot = item && item.fileTotal ? item.fileTotal : total;
+            const isFirstFile = fileIdx === 1;
+            const isLastFile = fileIdx === fileTot;
+
+
+            if (isFirstFile) {
                 // Option C：框有字保留不覆蓋；空框帶首包模板（單檔 N=1 同規則）
                 if (hasExisting) {
                     keepExisting = true;
                     prompt = existingTextareaText;
                 } else {
-                    prompt = replaceTemplateVars(config.firstPrompt, k, total);
+                    prompt = replaceTemplateVars(config.firstPrompt, fileIdx, fileTot);
                 }
-            } else if (isLast) {
-                prompt = replaceTemplateVars(config.finalPrompt, k, total);
+            } else if (isLastFile) {
+                prompt = replaceTemplateVars(config.finalPrompt, fileIdx, fileTot);
             } else {
                 const tpl =
                     adapter.id === 'mimo'
                         ? config.middlePromptMimo
                         : config.middlePromptDeepSeek;
-                prompt = replaceTemplateVars(tpl, k, total);
+                prompt = replaceTemplateVars(tpl, fileIdx, fileTot);
             }
 
 
-            const prefixActive = Boolean(prefixInfo && !prefixBypassed && prefixInfo.text);
-            if (prefixActive) {
-                const prefixText = prefixInfo.text;
-                if (total === 1) {
-                    hasInjectedPrefix = true;
+            const attachedPrefix = item && item.attachedPrefix ? item.attachedPrefix : '';
+            if (attachedPrefix) {
+                hasInjectedPrefix = true;
+                if (hasExisting && isPrefixAlreadyInTextarea(existingTextareaText, attachedPrefix)) {
+                    keepExisting = true;
+                    prompt = existingTextareaText;
+                } else {
                     keepExisting = false;
-                    if (hasExisting) {
-                        prompt = existingTextareaText + '\n\n' + prefixText;
+                    if (isFirstFile) {
+                        if (hasExisting) {
+                            prompt = existingTextareaText + '\n\n' + attachedPrefix;
+                        } else {
+                            prompt = prompt ? prompt + '\n\n' + attachedPrefix : attachedPrefix;
+                        }
                     } else {
-                        prompt = prompt ? prompt + '\n\n' + prefixText : prefixText;
-                    }
-                } else if (config.qaPrefixTarget === 'final' && isLast) {
-                    hasInjectedPrefix = true;
-                    keepExisting = false;
-                    prompt = prompt ? prefixText + '\n\n' + prompt : prefixText;
-                } else if (config.qaPrefixTarget === 'first' && isFirst) {
-                    hasInjectedPrefix = true;
-                    keepExisting = false;
-                    if (hasExisting) {
-                        prompt = existingTextareaText + '\n\n' + prefixText;
-                    } else {
-                        prompt = prompt ? prompt + '\n\n' + prefixText : prefixText;
+                        prompt = prompt ? attachedPrefix + '\n\n' + prompt : attachedPrefix;
                     }
                 }
             }
@@ -2878,10 +3277,10 @@
             // MiMo 強制非空保底：第 1 輪墊 "1"，第 2 輪起墊當前包序 "{i}"（異常 fallback "2"）
             if (adapter.requiresNonEmptyPrompt && (!prompt || prompt.trim().length === 0)) {
                 keepExisting = false;
-                if (k === 1) {
+                if (fileIdx === 1) {
                     prompt = '1';
                 } else {
-                    prompt = Number.isInteger(k) && k >= 2 ? String(k) : '2';
+                    prompt = Number.isInteger(fileIdx) && fileIdx >= 2 ? String(fileIdx) : '2';
                 }
             }
 
@@ -2902,6 +3301,18 @@
 
         function normalizeRouteHash(hash) {
             return (hash || '').split('?')[0].replace(/\/+$/, '');
+        }
+
+
+        function summarizeRouteForDiag(href) {
+            if (!href) return '(none)';
+            try {
+                const u = new URL(href);
+                const h = u.hash ? u.hash.slice(0, 24) : '';
+                return u.pathname + h;
+            } catch (_err) {
+                return String(href).slice(0, 48);
+            }
         }
 
 
@@ -2997,12 +3408,17 @@
 
 
         function pauseDueToNavigation() {
+            const prevRoute = summarizeRouteForDiag(startHref);
+            const curRoute = summarizeRouteForDiag(location.href);
             invalidateRun();
             machineState = STATE.PAUSED;
             if (queue[currentIndex]) {
                 queue[currentIndex].status = 'warning';
             }
-            setStatus('⚠️ 偵測到頁面切換（SPA 導航），已自動暫停接力。', 'error');
+            setStatus(
+                '⚠️ 偵測到頁面切換（SPA 導航：' + prevRoute + ' → ' + curRoute + '），已自動暫停接力。',
+                'error'
+            );
             render();
         }
 
@@ -3037,14 +3453,17 @@
         }
 
 
-        function pauseWithError(message, itemIndex) {
+        function pauseWithError(message, itemIndex, skipDefaultHint) {
             invalidateRun();
             machineState = STATE.PAUSED;
             pausedAtFinalConfirm = false;
             if (typeof itemIndex === 'number' && queue[itemIndex]) {
                 queue[itemIndex].status = 'warning';
             }
-            setStatus('⚠️ ' + message + '（可按「▶ 繼續」重試或「⏭ 手動下一包」推進）', 'error');
+            const suffix = skipDefaultHint
+                ? ''
+                : '（可按「▶ 繼續」重試或「⏭ 手動下一包」推進）';
+            setStatus('⚠️ ' + message + suffix, 'error');
             render();
         }
 
@@ -3059,6 +3478,7 @@
                 const idx = currentIndex;
                 const k = idx + 1;
                 const item = queue[idx];
+                const isPrefixText = item.kind === 'prefix_text';
 
 
                 // 步驟 1：末包前暫停人工確認（單檔 N=1 不觸發）
@@ -3084,18 +3504,23 @@
                 machineState = STATE.RUNNING;
                 pausedAtFinalConfirm = false;
                 item.status = 'sending';
-                setStatus('🚀 [' + k + '/' + total + '] 正在注入附件 ' + item.name + '…', 'normal');
+                setStatus(
+                    isPrefixText
+                        ? '🚀 [' + k + '/' + total + '] 正在準備送出 ' + item.name + '…'
+                        : '🚀 [' + k + '/' + total + '] 正在注入附件 ' + item.name + '…',
+                    'normal'
+                );
                 render();
 
 
                 // 取得宿主 DOM 節點
                 const textarea = adapter.getTextarea();
-                const fileInput = adapter.getFileInput(textarea);
+                const fileInput = isPrefixText ? null : adapter.getFileInput(textarea);
                 if (!textarea) {
                     pauseWithError('找不到網站輸入框 textarea', idx);
                     return;
                 }
-                if (!fileInput) {
+                if (!isPrefixText && !fileInput) {
                     pauseWithError('找不到網站原生檔案輸入節點 input[type="file"]', idx);
                     return;
                 }
@@ -3115,93 +3540,102 @@
                 }
 
 
-                // 步驟 2：具現化 File_k（Lazy slice）
-                let fileObj = null;
-                try {
-                    fileObj = materializeFileForItem(item, sourceFile);
-                } catch (err) {
-                    pauseWithError('切片打包失敗：' + (err && err.message ? err.message : String(err)), idx);
-                    return;
-                }
-
-
-                // 步驟 3：快照 prevAiCount 與膠囊基準 prevCount
+                // 步驟 3 前置：快照 prevAiCount 與起跑訊號基準 prevStartSignalCount
                 const prevAiBubbles = adapter.getAiBubbles();
                 const prevAiCount = prevAiBubbles.length;
-                const initialSendBtn = adapter.getSendButton(textarea);
-                const composerContainer = getComposerContainer(textarea, initialSendBtn, fileInput);
-                const pillBaseline = collectScopeTextAndPillStats(item.name, composerContainer);
+                const prevStartSignalCount =
+                    typeof adapter.getStartSignalCount === 'function'
+                        ? adapter.getStartSignalCount()
+                        : 0;
 
 
-                // 步驟 4：透過 DataTransfer 注入並派發冒泡 change（不查 files.length）
-                try {
-                    const dt = new DataTransfer();
-                    dt.items.add(fileObj);
-                    fileInput.files = dt.files;
-                    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-                } catch (err) {
-                    fileObj = null;
-                    pauseWithError('DataTransfer 注入失敗：' + (err && err.message ? err.message : String(err)), idx);
-                    return;
-                }
-
-
-                // 立即釋放區域 File_k 引用（保持常駐記憶體最小化）
-                const targetFileName = item.name;
-                fileObj = null;
-
-
-                // 步驟 5：輪詢膠囊出現（最長 10s）
-                const pillDeadline = Date.now() + UPLOAD_PILL_TIMEOUT_MS;
-                let pillDetected = false;
-                while (Date.now() < pillDeadline) {
-                    const okSleep = await sleep(POLL_INTERVAL_MS, myRunId);
-                    if (!okSleep) return;
-
-
-                    const liveTa = adapter.getTextarea() || textarea;
-                    const liveSend = adapter.getSendButton(liveTa);
-                    const liveFile = adapter.getFileInput(liveTa);
-                    const liveComposer = getComposerContainer(liveTa, liveSend, liveFile);
-                    const stats = collectScopeTextAndPillStats(targetFileName, liveComposer);
-
-
-                    if (
-                        stats.exactTextCount > pillBaseline.exactTextCount ||
-                        stats.pageExactCount > pillBaseline.pageExactCount ||
-                        stats.attrOrChipMatches > pillBaseline.attrOrChipMatches
-                    ) {
-                        pillDetected = true;
-                        break;
+                if (!isPrefixText) {
+                    // 步驟 2：具現化 File_k（Lazy slice）
+                    let fileObj = null;
+                    try {
+                        fileObj = materializeFileForItem(item, sourceFile);
+                    } catch (err) {
+                        pauseWithError('切片打包失敗：' + (err && err.message ? err.message : String(err)), idx);
+                        return;
                     }
-                    const remainSec = Math.ceil((pillDeadline - Date.now()) / 1000);
-                    setStatus(
-                        '🚀 [' + k + '/' + total + '] 等待附件膠囊掛載（剩餘 ' + Math.max(0, remainSec) + 's）…',
-                        'normal'
-                    );
+
+
+                    // 步驟 3：膠囊基準 prevCount
+                    const initialSendBtn = adapter.getSendButton(textarea);
+                    const composerContainer = getComposerContainer(textarea, initialSendBtn, fileInput);
+                    const pillBaseline = collectScopeTextAndPillStats(item.name, composerContainer);
+
+
+                    // 步驟 4：透過 DataTransfer 注入並派發冒泡 change（不查 files.length）
+                    try {
+                        const dt = new DataTransfer();
+                        dt.items.add(fileObj);
+                        fileInput.files = dt.files;
+                        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    } catch (err) {
+                        fileObj = null;
+                        pauseWithError('DataTransfer 注入失敗：' + (err && err.message ? err.message : String(err)), idx);
+                        return;
+                    }
+
+
+                    // 立即釋放區域 File_k 引用（保持常駐記憶體最小化）
+                    const targetFileName = item.name;
+                    fileObj = null;
+
+
+                    // 步驟 5：輪詢膠囊出現（最長 10s）
+                    const pillDeadline = Date.now() + UPLOAD_PILL_TIMEOUT_MS;
+                    let pillDetected = false;
+                    while (Date.now() < pillDeadline) {
+                        const okSleep = await sleep(POLL_INTERVAL_MS, myRunId);
+                        if (!okSleep) return;
+
+
+                        const liveTa = adapter.getTextarea() || textarea;
+                        const liveSend = adapter.getSendButton(liveTa);
+                        const liveFile = adapter.getFileInput(liveTa);
+                        const liveComposer = getComposerContainer(liveTa, liveSend, liveFile);
+                        const stats = collectScopeTextAndPillStats(targetFileName, liveComposer);
+
+
+                        if (
+                            stats.exactTextCount > pillBaseline.exactTextCount ||
+                            stats.pageExactCount > pillBaseline.pageExactCount ||
+                            stats.attrOrChipMatches > pillBaseline.attrOrChipMatches
+                        ) {
+                            pillDetected = true;
+                            break;
+                        }
+                        const remainSec = Math.ceil((pillDeadline - Date.now()) / 1000);
+                        setStatus(
+                            '🚀 [' + k + '/' + total + '] 等待附件膠囊掛載（剩餘 ' + Math.max(0, remainSec) + 's）…',
+                            'normal'
+                        );
+                    }
+
+
+                    if (!pillDetected) {
+                        pauseWithError('等待附件膠囊逾時（10s），未偵測到 ' + targetFileName, idx);
+                        return;
+                    }
                 }
 
 
-                if (!pillDetected) {
-                    pauseWithError('等待附件膠囊逾時（10s），未偵測到 ' + targetFileName, idx);
-                    return;
-                }
-
-
-                // 步驟 6：依三段式真值表與前綴設定決定提示詞
+                // 步驟 6：依三段式真值表與前綴設定決定提示詞（含 HF-01 防重複）
                 const activeTa = adapter.getTextarea();
                 if (!activeTa) {
                     pauseWithError('寫入提示詞前找不到輸入框 textarea', idx);
                     return;
                 }
-                const resolved = resolvePromptForPacket(idx, total, activeTa.value);
+                const resolved = resolvePromptForPacket(item, idx, total, activeTa.value);
 
 
-                // 步驟 7：以原生 HTMLTextAreaElement setter 寫入並派發冒泡 input（保留原換行；長前綴先 focus）
+                // 步驟 7：以原生 HTMLTextAreaElement setter 寫入並派發冒泡 input（保留原換行；長前綴保留 focus）
+                if (resolved.hasInjectedPrefix && typeof activeTa.focus === 'function') {
+                    activeTa.focus();
+                }
                 if (!resolved.keepExisting) {
-                    if (resolved.hasInjectedPrefix && typeof activeTa.focus === 'function') {
-                        activeTa.focus();
-                    }
                     setNativeTextareaValue(activeTa, resolved.prompt);
                 }
 
@@ -3229,7 +3663,16 @@
 
 
                 if (!readySendBtn) {
-                    pauseWithError('送出按鈕未解鎖逾時（3s），請確認頁面狀態', idx);
+                    const diagTa = adapter.getTextarea() || activeTa;
+                    const diagBtn = adapter.getSendButton(diagTa);
+                    const btnDesc = diagBtn
+                        ? 'exists(disabled=' + Boolean(diagBtn.disabled) + ',aria=' + String(diagBtn.getAttribute('aria-disabled')) + ')'
+                        : 'null';
+                    const shortHash = (location.hash || '').slice(0, 32);
+                    pauseWithError(
+                        '送出按鈕未解鎖逾時（3s｜btn:' + btnDesc + '｜hash:' + (shortHash || '(none)') + '），請確認頁面狀態',
+                        idx
+                    );
                     return;
                 }
 
@@ -3252,8 +3695,10 @@
                 render();
 
 
-                // 步驟 10：鎖一（起跑訊號，上限 10s）
-                const lock1Deadline = Date.now() + LOCK1_START_TIMEOUT_MS;
+                // 步驟 10：鎖一（起跑訊號，DeepSeek 10s ／ MiMo 25s）
+                const lock1Ms = adapter.lock1TimeoutMs || LOCK1_START_TIMEOUT_MS;
+                const lock1Deadline = Date.now() + lock1Ms;
+                const lock1Sec = Math.round(lock1Ms / 1000);
                 let started = false;
                 while (Date.now() < lock1Deadline) {
                     const okPoll = await sleep(POLL_INTERVAL_MS, myRunId);
@@ -3263,15 +3708,20 @@
                     const curBubbles = adapter.getAiBubbles();
                     const liveTa = adapter.getTextarea();
                     const liveSend = adapter.getSendButton(liveTa);
+                    const curStartSignalCount =
+                        typeof adapter.getStartSignalCount === 'function'
+                            ? adapter.getStartSignalCount()
+                            : 0;
 
 
                     const bubbleIncreased = curBubbles.length > prevAiCount;
                     const inputCleared =
                         preSendLen > 0 && liveTa && (liveTa.value || '').trim().length === 0;
                     const generatingFlag = adapter.isGenerating(liveSend);
+                    const startSignalIncreased = curStartSignalCount > prevStartSignalCount;
 
 
-                    if (bubbleIncreased || inputCleared || generatingFlag) {
+                    if (bubbleIncreased || inputCleared || generatingFlag || startSignalIncreased) {
                         started = true;
                         break;
                     }
@@ -3279,7 +3729,32 @@
 
 
                 if (!started) {
-                    pauseWithError('鎖一逾時（10s）：未觀測到 AI 開始回覆訊號', idx);
+                    const finalBubbles = adapter.getAiBubbles();
+                    const finalTa = adapter.getTextarea();
+                    const finalTaLen = finalTa ? (finalTa.value || '').trim().length : -1;
+                    const finalThinkCount =
+                        typeof adapter.getStartSignalCount === 'function'
+                            ? adapter.getStartSignalCount()
+                            : 0;
+                    pauseWithError(
+                        '鎖一逾時（' +
+                            lock1Sec +
+                            's｜ai:' +
+                            prevAiCount +
+                            '→' +
+                            finalBubbles.length +
+                            '｜ta:' +
+                            preSendLen +
+                            '→' +
+                            finalTaLen +
+                            '｜think:' +
+                            prevStartSignalCount +
+                            '→' +
+                            finalThinkCount +
+                            '｜sent=true）。若頁面 AI 已開始思考／回覆，請按「⏭ 手動下一包」推進，勿按「▶ 繼續」以免重複送出！',
+                        idx,
+                        true
+                    );
                     return;
                 }
 
@@ -3459,6 +3934,14 @@
                     : (invalidFields.push('黃警 MB'), DEFAULT_CONFIG.largeFileWarnMB);
 
 
+            const rawPrefixSplitKB = inpSetPrefixSplitKB.value.trim();
+            const prefixSplitVal = rawPrefixSplitKB === '' ? NaN : Number(rawPrefixSplitKB);
+            const validPrefixSplitKB =
+                Number.isFinite(prefixSplitVal) && prefixSplitVal > 0
+                    ? prefixSplitVal
+                    : (invalidFields.push('前綴雙段拆分 KB'), DEFAULT_CONFIG.qaPrefixSplitKB);
+
+
             const rawPrefixWarnKB = inpSetPrefixWarnKB.value.trim();
             const prefixWarnVal = rawPrefixWarnKB === '' ? NaN : Number(rawPrefixWarnKB);
             const validPrefixWarnKB =
@@ -3479,35 +3962,55 @@
                 extractQaPrefixEnabled: chkSetPrefixEnable.checked,
                 qaPrefixTarget: selSetPrefixTarget.value === 'first' ? 'first' : 'final',
                 qaPrefixWarnKB: validPrefixWarnKB,
+                qaPrefixSplitKB: validPrefixSplitKB,
             });
             const linesChanged = nextCfg.linesPerChunk !== config.linesPerChunk;
             const prefixEnableChanged =
                 nextCfg.extractQaPrefixEnabled !== config.extractQaPrefixEnabled;
+            const prefixSplitChanged = nextCfg.qaPrefixSplitKB !== config.qaPrefixSplitKB;
+            const prefixTargetChanged = nextCfg.qaPrefixTarget !== config.qaPrefixTarget;
             config = nextCfg;
             syncSettingsFormFromConfig();
 
 
-            if (config.autoSliceEnabled && sourceFile) {
-                warningText = buildAutoSliceWarnings(sourceFile, prefixInfo, prefixBypassed);
-            }
+            const invalidWarn =
+                invalidFields.length > 0
+                    ? '⚠️ 設定欄位值無效已回退預設：' + invalidFields.join('、')
+                    : '';
 
 
-            if (invalidFields.length > 0) {
-                setStatus(
-                    '設定已儲存，但下列欄位值無效已回退預設：' + invalidFields.join('、'),
-                    'warn'
-                );
-            } else {
-                setStatus('設定已儲存。', 'ok');
-            }
             inSettingsView = false;
 
 
-            if ((linesChanged || prefixEnableChanged) && config.autoSliceEnabled && sourceFile) {
+            if (
+                (linesChanged || prefixEnableChanged || prefixSplitChanged || prefixTargetChanged) &&
+                config.autoSliceEnabled &&
+                sourceFile
+            ) {
                 loadSingleFileForAutoSlice(sourceFile, {
                     preserveBypass: !prefixEnableChanged,
+                    extraWarning: invalidWarn,
                 });
             } else {
+                if (config.autoSliceEnabled && sourceFile) {
+                    warningText = buildAutoSliceWarnings(
+                        sourceFile,
+                        prefixInfo,
+                        prefixBypassed,
+                        prefixMeta,
+                        invalidWarn
+                    );
+                } else {
+                    warningText = invalidWarn;
+                }
+                if (invalidFields.length > 0) {
+                    setStatus(
+                        '設定已儲存，但下列欄位值無效已回退預設：' + invalidFields.join('、'),
+                        'warn'
+                    );
+                } else {
+                    setStatus('設定已儲存。', 'ok');
+                }
                 render();
             }
         });
@@ -3517,12 +4020,16 @@
             if (isBusy()) return;
             const prevLines = config.linesPerChunk;
             const prevPrefixEnabled = config.extractQaPrefixEnabled;
+            const prevPrefixSplitKB = config.qaPrefixSplitKB;
+            const prevPrefixTarget = config.qaPrefixTarget;
             config = saveConfig(Object.assign({}, DEFAULT_CONFIG));
             syncSettingsFormFromConfig();
             setStatus('已恢復所有預設設定值。', 'ok');
             if (
                 (config.linesPerChunk !== prevLines ||
-                    config.extractQaPrefixEnabled !== prevPrefixEnabled) &&
+                    config.extractQaPrefixEnabled !== prevPrefixEnabled ||
+                    config.qaPrefixSplitKB !== prevPrefixSplitKB ||
+                    config.qaPrefixTarget !== prevPrefixTarget) &&
                 config.autoSliceEnabled &&
                 sourceFile
             ) {
@@ -3531,7 +4038,7 @@
                 });
             } else {
                 if (config.autoSliceEnabled && sourceFile) {
-                    warningText = buildAutoSliceWarnings(sourceFile, prefixInfo, prefixBypassed);
+                    warningText = buildAutoSliceWarnings(sourceFile, prefixInfo, prefixBypassed, prefixMeta, '');
                 }
                 render();
             }
@@ -3555,6 +4062,8 @@
             try {
                 const picked = filePicker.files ? Array.prototype.slice.call(filePicker.files) : [];
                 await handleIncomingFiles(picked);
+            } catch (err) {
+                setStatus('選檔處理失敗：' + (err && err.message ? err.message : String(err)), 'error');
             } finally {
                 filePicker.value = '';
             }
@@ -3565,6 +4074,8 @@
             try {
                 const picked = folderPicker.files ? Array.prototype.slice.call(folderPicker.files) : [];
                 await handleIncomingFiles(picked);
+            } catch (err) {
+                setStatus('選資料夾處理失敗：' + (err && err.message ? err.message : String(err)), 'error');
             } finally {
                 folderPicker.value = '';
             }
@@ -3690,29 +4201,33 @@
             dropzone.classList.remove('qatp-dragover');
 
 
-            const busyOrScan = isBusy() || isScanning;
-            const inDz = isInDropzone(e.target);
-            let extractPromise = null;
-            if (!busyOrScan && inDz) {
-                extractPromise = extractDroppedFiles(e.dataTransfer);
+            try {
+                const busyOrScan = isBusy() || isScanning;
+                const inDz = isInDropzone(e.target);
+                let extractPromise = null;
+                if (!busyOrScan && inDz) {
+                    extractPromise = extractDroppedFiles(e.dataTransfer);
+                }
+
+
+                dismissHostDragOverlays();
+
+
+                if (busyOrScan) {
+                    setStatus('忙碌／掃描中已攔截拖曳，避免穿透至網頁或開檔。', 'warn');
+                    return;
+                }
+                if (!inDz) {
+                    setStatus('請將檔案拖放至虛線拖曳區，或改用「選檔案／選資料夾」。', 'warn');
+                    return;
+                }
+
+
+                const droppedFiles = await extractPromise;
+                await handleIncomingFiles(droppedFiles);
+            } catch (err) {
+                setStatus('拖曳處理失敗：' + (err && err.message ? err.message : String(err)), 'error');
             }
-
-
-            dismissHostDragOverlays();
-
-
-            if (busyOrScan) {
-                setStatus('忙碌／掃描中已攔截拖曳，避免穿透至網頁或開檔。', 'warn');
-                return;
-            }
-            if (!inDz) {
-                setStatus('請將檔案拖放至虛線拖曳區，或改用「選檔案／選資料夾」。', 'warn');
-                return;
-            }
-
-
-            const droppedFiles = await extractPromise;
-            await handleIncomingFiles(droppedFiles);
         }, true);
 
 
@@ -3904,7 +4419,17 @@
 
     try {
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initRelayTool, { once: true });
+            document.addEventListener(
+                'DOMContentLoaded',
+                function () {
+                    try {
+                        initRelayTool();
+                    } catch (err) {
+                        console.error('[QA 切片接力器] 延遲初始化異常：', err);
+                    }
+                },
+                { once: true }
+            );
         } else {
             initRelayTool();
         }
