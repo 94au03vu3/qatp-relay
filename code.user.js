@@ -2,7 +2,7 @@
 // @name         GitHub Gist 一鍵 QATP 工具
 // @namespace    https://gist.github.com/
 // @description  GitHub Gist 智能裝配、任務書提取、技術交接加檔與通用雙軌跨倉中繼自動化工具
-// @version      1.2.2
+// @version      1.2.2.1
 // @license      MIT
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=github.com
 // @match        https://gist.github.com/*
@@ -27,7 +27,7 @@
   'use strict';
 
   // ==========================================
-  // 常數與設定宣告 (M01 / M04 / v1.2.2)
+  // 常數與設定宣告 (M01 / M04 / v1.2.2.1)
   // ==========================================
   const SESSION_KEY_QATP = 'gas_pending_qatp';
   const SESSION_KEY_HANDOFF = 'gist_qatp_pending_handoff';
@@ -138,6 +138,9 @@
 
   // 當 GM 寫入失敗時，於當前頁面階段維持暫態套用
   let transientConfigCache = null;
+
+  // 智能裝配管線 in-flight 互斥旗標 (HF-07)
+  let isSmartAssemblyInFlight = false;
 
   // ==========================================
   // 正則字串解析器 (支援 /pattern/flags 格式)
@@ -2315,9 +2318,14 @@ ${targetGistUrl}
   }
 
   // ==========================================
-  // 三合一智能裝配決策狀態機 (演進版 INV-04 等冪熱更新 / 交接檔哨兵連動)
+  // 三合一智能裝配決策狀態機 (演進版 INV-04 等冪熱更新 / HF-07 in-flight 互斥鎖)
   // ==========================================
   async function runSmartAssemblyPipeline() {
+    if (isSmartAssemblyInFlight) {
+      showToast('⏳ 智能裝配執行中，已忽略重複觸發', 'info', 1500);
+      return;
+    }
+    isSmartAssemblyInFlight = true;
     try {
       // 0. 單次強制換新開關狀態機 (One-Shot Force New Gist)
       const forceNewCb = document.getElementById('gist-qatp-force-new-cb');
@@ -2525,6 +2533,8 @@ ${targetGistUrl}
     } catch (err) {
       console.error('[Smart Assembly Error]', err);
       showToast(err.message || '智能裝配流水線異常', 'danger');
+    } finally {
+      isSmartAssemblyInFlight = false;
     }
   }
 
@@ -2822,7 +2832,7 @@ ${targetGistUrl}
   }
 
   // ==========================================
-  // 一鍵加交接檔流水線 (Btn 2 / ITEM-03 智慧認領優先 / 連動 handoff 哨兵)
+  // 一鍵加交接檔流水線 (Btn 2 / ITEM-03 / HF-06 語意槽位對齊 / 連動 handoff 哨兵)
   // ==========================================
   async function executeHandoffPipeline(rawText = null) {
     try {
@@ -2839,13 +2849,23 @@ ${targetGistUrl}
       showToast('⏳ 正在執行自動加檔與注入...', 'warning', 2000);
 
       const config = loadConfig();
-      const targetFileName = config.defaultFileName || 'note';
-      const targetSlot = await claimOrCreateSlot(targetFileName);
+      const cls = classifyClipboardText(content);
+      const isQatp = cls.type === 'TYPE_QATP';
+      const targetFileName = isQatp ? (config.qatpFileName || 'QATP.md') : (config.defaultFileName || 'note');
+      const targetSlot = isQatp
+        ? await resolveSemanticSlot('TYPE_QATP', config)
+        : await claimOrCreateSlot(targetFileName);
 
       await hydrateSlot(targetSlot, targetFileName, content);
 
       updateFileBoard();
-      showToast('💾 交接檔內容已注入，正在儲存並連動投送交接檔...', 'success', 2000);
+      showToast(
+        isQatp
+          ? '💾 QATP 任務書已注入對應槽位，正在儲存並連動投送...'
+          : '💾 交接檔內容已注入，正在儲存並連動投送交接檔...',
+        'success',
+        2000
+      );
       try {
         sessionStorage.setItem(SESSION_KEY_RELAY, 'handoff');
       } catch (e) {}
@@ -3009,7 +3029,7 @@ ${targetGistUrl}
   }
 
   // ==========================================
-  // 檢視態大檔截斷/摺疊偵測輔助 (REQ-FIX-03 / HF-05-B 排除隱性內容容器與精確橫幅判定)
+  // 檢視態大檔截斷/摺疊偵測輔助 (REQ-FIX-03 / HF-05-B / HF-03 回傳 isEmptyFile)
   // ==========================================
   function isViewCardTruncated(container, lineNodes) {
     const clone = container.cloneNode(true);
@@ -3028,13 +3048,14 @@ ${targetGistUrl}
     return {
       hasExplicitBanner,
       isMarkdownCard,
+      isEmptyFile,
       needRawFallback
     };
   }
 
   // ==========================================
   // 全量乾淨鏡像樹清場與四態雙軌投送 (Git Trees Commit Pipeline)
-  // 妥協案 13, 14, 15, 16, 18, 24 / HF-01 + HF-05 / v1.2.2 Raw 優先與無破壞換行提取
+  // 妥協案 13, 14, 15, 16, 18, 24 / HF-03 Raw 作用域・白名單・空檔防誤抓
   // ==========================================
   async function mirrorToGitHubRelay(relayMode = '1') {
     const validModes = ['1', 'handoff', 'general_init', 'general_followup'];
@@ -3076,7 +3097,8 @@ ${targetGistUrl}
       const branch = (config.relayRepoBranch || 'main').trim();
       const encodedBranch = encodeBranchPath(branch);
 
-      // 步驟 3：檢視態檔案提取（v1.2.2：Raw 原文優先、同名去重、嚴禁 .trim() 破壞開頭縮排與檔尾 LF）
+      // 步驟 3：檢視態檔案提取（v1.2.2：Raw 原文優先、同名去重、嚴禁 .trim()；v1.2.2.1 HF-03 加固）
+      const RAW_ALLOWED_HOSTS = ['gist.github.com', 'gist.githubusercontent.com'];
       const treeItems = [];
       const seenFiles = new Set();
       const fileContainers = document.querySelectorAll('.file.js-gist-file, div[id^="file-"]');
@@ -3084,7 +3106,7 @@ ${targetGistUrl}
         const nameEl = container.querySelector('.gist-blob-name, strong.gist-blob-name, .file-header .Link--primary');
         const fileName = nameEl ? nameEl.textContent.trim() : '';
 
-        if (!fileName || fileName.includes('..') || fileName.startsWith('/')) {
+        if (!fileName || fileName.includes('..') || fileName.startsWith('/') || fileName.includes('\\')) {
           continue;
         }
         if (seenFiles.has(fileName)) {
@@ -3097,17 +3119,22 @@ ${targetGistUrl}
 
         let content = '';
         let rawFetched = false;
-        const rawLink = container.querySelector('a[href*="/raw/"]');
+        const rawLink = container.querySelector('.file-actions a[href*="/raw/"], .file-header a[href*="/raw/"]');
         if (rawLink) {
           const rawAttr = rawLink.getAttribute('href');
           if (rawAttr) {
             try {
-              const rawUrl = new URL(rawAttr, window.location.origin).href;
-              const rawText = await requestSingleUrl(rawUrl);
-              const isMarkupFile = /\.(?:html?|xhtml|svg|xml)$/i.test(fileName);
-              if (typeof rawText === 'string' && (isMarkupFile || !isHtmlResponse(rawText))) {
-                content = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-                rawFetched = true;
+              const rawUrlObj = new URL(rawAttr, window.location.origin);
+              const isTrustedRawUrl = rawUrlObj.protocol === 'https:' && RAW_ALLOWED_HOSTS.includes(rawUrlObj.hostname);
+              if (isTrustedRawUrl) {
+                const rawText = await requestSingleUrl(rawUrlObj.href);
+                const isMarkupFile = /\.(?:html?|xhtml|svg|xml)$/i.test(fileName);
+                if (typeof rawText === 'string' && ((isMarkupFile && isTrustedRawUrl) || !isHtmlResponse(rawText))) {
+                  content = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+                  rawFetched = true;
+                }
+              } else {
+                console.warn(`[QATP] 檔案 ${fileName} Raw 連結非可信來源，已拒絕抓取:`, rawUrlObj.href);
               }
             } catch (rawErr) {
               console.warn(`[QATP] 檔案 ${fileName} Raw 抓取失敗:`, rawErr);
@@ -3151,7 +3178,7 @@ ${targetGistUrl}
               return;
             }
           }
-          // 分支 2D：一般空 DOM／非截斷補讀
+          // 分支 2D：一般空 DOM／非截斷補讀（HF-03 空檔嚴禁抓取 Empty file 佔位文字）
           else if (viewState.needRawFallback) {
             showToast(
               `❌ 檔案 [${fileName}] 為大檔或檢視內容不完整，且 Raw 原文抓取失敗，已中止推倉以防中繼倉檔案遺失或殘缺！`,
@@ -3159,6 +3186,8 @@ ${targetGistUrl}
               4500
             );
             return;
+          } else if (viewState.isEmptyFile) {
+            continue;
           } else {
             const ta = container.querySelector('textarea');
             if (ta && ta.value) {
@@ -3434,7 +3463,7 @@ ${targetGistUrl}
   }
 
   // ==========================================
-  // AHK 風格鍵盤熱鍵解析器、撞鍵檢測與調度器 (REQ-GEN-05 / ITEM-BL-HOTKEY-MODAL-01)
+  // AHK 風格鍵盤熱鍵解析器、撞鍵檢測與調度器 (REQ-GEN-05 / ITEM-BL-HOTKEY-MODAL-01 / HF-08)
   // ==========================================
   function parseAhkHotkey(hotkeyStr) {
     if (!hotkeyStr || typeof hotkeyStr !== 'string') return [];
@@ -3537,9 +3566,10 @@ ${targetGistUrl}
 
         const isEditable =
           target &&
+          typeof target.matches === 'function' &&
           (target.matches('input, textarea, select') ||
             target.isContentEditable ||
-            !!target.closest('.CodeMirror'));
+            (typeof target.closest === 'function' && !!target.closest('.CodeMirror')));
 
         const isFunctionKey = /^f[1-9][0-2]?$/i.test(e.key);
         const hasModifier = e.ctrlKey || e.altKey;
@@ -3601,13 +3631,14 @@ ${targetGistUrl}
   }
 
   // ==========================================
-  // Safe DOM 設定面板 (M04 / v1.2.2 / 支援指定開啟分頁與已有視窗分頁切換)
+  // Safe DOM 設定面板 (M04 / v1.2.2.1 / HF-01, HF-02, HF-04, HF-05)
   // ==========================================
   function openConfigModal(initialTabId = null) {
     const existingOverlay = document.getElementById('gist-qatp-config-modal-overlay');
     if (existingOverlay) {
       if (initialTabId && typeof initialTabId === 'string') {
-        const targetTabBtn = existingOverlay.querySelector(`.gist-qatp-tab-btn[data-tab-id="${initialTabId}"]`);
+        const targetTabBtn = Array.from(existingOverlay.querySelectorAll('.gist-qatp-tab-btn'))
+          .find((b) => b.dataset.tabId === initialTabId);
         if (targetTabBtn) {
           targetTabBtn.click();
         }
@@ -3629,7 +3660,7 @@ ${targetGistUrl}
     header.className = 'gist-qatp-modal-header';
 
     const title = document.createElement('span');
-    title.textContent = '⚙️ GitHub Gist 一鍵 QATP 工具設定 (v1.2.2)';
+    title.textContent = '⚙️ GitHub Gist 一鍵 QATP 工具設定 (v1.2.2.1)';
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'gist-qatp-btn gist-qatp-btn-secondary';
@@ -4277,15 +4308,19 @@ ${targetGistUrl}
     btnExportJson.title = '複製標準脫敏 JSON 格式，可直接貼至 Google Docs 供團隊共享';
     btnExportJson.addEventListener('click', async () => {
       const sample = {
-        version: '1.2.2',
+        version: '1.2.2.1',
         qatpPrimaryToken: inputQatpPrimary.value.trim() || 'QATP',
         qatpSecondaryPattern: inputQatpSecondary.value.trim() || DEFAULT_CONFIG_V2_2_0.qatpSecondaryPattern,
         filterRegex: inputFilterRegex.value.trim() || DEFAULT_CONFIG_V2_2_0.filterRegex,
         noteKeywords: inputKeywords.value.split(/[\r\n,]+/).map((k) => k.trim()).filter(Boolean),
         codeRegex: inputCodeRegex.value.trim() || DEFAULT_CONFIG_V2_2_0.codeRegex
       };
-      await writeToClipboard(JSON.stringify(sample, null, 2));
-      showToast('🎉 標準特徵 JSON 已複製至剪貼簿！', 'success');
+      try {
+        await writeToClipboard(JSON.stringify(sample, null, 2));
+        showToast('🎉 標準特徵 JSON 已複製至剪貼簿！', 'success');
+      } catch (err) {
+        showToast('❌ 複製失敗：' + (err.message || '剪貼簿存取受阻，請手動複製'), 'danger', 4500);
+      }
     });
 
     actionRow.appendChild(btnCloudSync);
@@ -4585,6 +4620,71 @@ ${targetGistUrl}
 
     paneCloud.appendChild(rowCsvSection);
 
+    // 共用表單收集器 (HF-01：確保匯出與儲存 100% 同源同步)
+    const collectFormConfig = () => {
+      const parsedKeywords = inputKeywords.value
+        .split(/[\r\n,]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+
+      const nextSlots = slotInputs.map((s) => ({
+        account: s.accountEl.value.trim(),
+        token: s.tokenEl.value.trim()
+      }));
+
+      // HF-03 寫入前強制夾取 fileBoardMaxWidth [240, 600] 與 buttonFontSize [12, 20]
+      const rawBoardWidth = parseInt(inputBoardWidth.value, 10);
+      const clampedBoardWidth = Math.max(240, Math.min(600, Number.isNaN(rawBoardWidth) ? 380 : rawBoardWidth));
+      const rawFontSize = parseInt(inputFs.value, 10);
+      const clampedFontSize = Math.max(12, Math.min(20, Number.isNaN(rawFontSize) ? 15 : rawFontSize));
+
+      return {
+        layoutMode: selectLayout.value,
+        orbSide: selectSide.value,
+        showFileBoard: cbBoard.checked,
+        showGeneralBar: cbGeneralBar.checked,
+        fileBoardMaxWidth: clampedBoardWidth,
+        buttonFontSize: clampedFontSize,
+        buttonVisibility: {
+          smart: visSmart.checkbox.checked,
+          handoff: visHandoff.checkbox.checked,
+          saveCopy: visSaveCopy.checkbox.checked,
+          relayClaude: visRelayClaude.checkbox.checked,
+          extractOnly: visExtract.checkbox.checked
+        },
+        codeNamingMode: selectNamingMode.value,
+        customCodeFileName: inputCustomName.value.trim() || 'code',
+        qatpFileName: inputQatpFile.value.trim() || 'QATP.md',
+        defaultFileName: inputHandoffFile.value.trim() || 'note',
+        autoNewGistOnFinished: cbArchivedNew.checked,
+        autoSubmitDualReady: cbAutoSubmit.checked,
+        enableMiddleClick: cbMiddleClick.checked,
+        smartAssemblyHotkey: inputHotkey.value.trim(),
+        generalInitHotkey: inputGeneralInitHotkey.value.trim(),
+        generalFollowupHotkey: inputGeneralFollowupHotkey.value.trim(),
+        codeRegex: inputCodeRegex.value.trim() || DEFAULT_CONFIG_V2_2_0.codeRegex,
+        qatpPrimaryToken: inputQatpPrimary.value.trim() || DEFAULT_CONFIG_V2_2_0.qatpPrimaryToken,
+        qatpSecondaryPattern: inputQatpSecondary.value.trim() || DEFAULT_CONFIG_V2_2_0.qatpSecondaryPattern,
+        qatpRegex: currentConfig.qatpRegex || DEFAULT_CONFIG_V2_2_0.qatpRegex,
+        filterRegex: inputFilterRegex.value.trim() || DEFAULT_CONFIG_V2_2_0.filterRegex,
+        noteKeywords: parsedKeywords.length > 0 ? parsedKeywords : DEFAULT_CONFIG_V2_2_0.noteKeywords,
+        jsonSyncUrl: inputSyncUrl.value.trim() || DEFAULT_CONFIG_V2_2_0.jsonSyncUrl,
+        cloudEndpointPrimary: inputCloudPrimary.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudEndpointPrimary,
+        cloudEndpointSecondary: inputCloudSecondary.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudEndpointSecondary,
+        cloudKeyword: inputCloudKw.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudKeyword,
+        cloudGeneralInitKeyword: inputGeneralInitKw.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudGeneralInitKeyword,
+        cloudGeneralFollowupKeyword: inputGeneralFollowupKw.value.trim(),
+        generalFollowupCopyPrompt: cbFollowupCopy.checked,
+        promptSourceMode: radioDoc.checked ? 'doc' : 'sheet',
+        docPromptUrlQatp: rowDocQatp.inputEl.value.trim(),
+        docPromptUrlGeneral: rowDocGeneral.inputEl.value.trim(),
+        docPromptUrlGeneralFollowup: rowDocFollowup.inputEl.value.trim(),
+        relayRepoName: inputRelayRepo.value.trim() || 'qatp-relay',
+        relayRepoBranch: inputRelayBranch.value.trim() || 'main',
+        relaySlots: nextSlots
+      };
+    };
+
     // 區塊 B：設定檔備份與跨瀏覽器遷移 (JSON 匯出 / 匯入)
     const secBackup = document.createElement('div');
     secBackup.className = 'gist-qatp-field-row';
@@ -4604,28 +4704,14 @@ ${targetGistUrl}
     btnExportConfig.textContent = '📋 匯出設定 (複製 JSON)';
     btnExportConfig.title = '複製當前所有設定至剪貼簿';
     btnExportConfig.addEventListener('click', async () => {
-      const liveCfg = loadConfig();
-      liveCfg.showGeneralBar = cbGeneralBar.checked;
-      liveCfg.smartAssemblyHotkey = inputHotkey.value.trim();
-      liveCfg.generalInitHotkey = inputGeneralInitHotkey.value.trim();
-      liveCfg.generalFollowupHotkey = inputGeneralFollowupHotkey.value.trim();
-      liveCfg.cloudKeyword = inputCloudKw.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudKeyword;
-      liveCfg.cloudGeneralInitKeyword = inputGeneralInitKw.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudGeneralInitKeyword;
-      liveCfg.cloudGeneralFollowupKeyword = inputGeneralFollowupKw.value.trim();
-      liveCfg.generalFollowupCopyPrompt = cbFollowupCopy.checked;
-      liveCfg.promptSourceMode = radioDoc.checked ? 'doc' : 'sheet';
-      liveCfg.docPromptUrlQatp = rowDocQatp.inputEl.value.trim();
-      liveCfg.docPromptUrlGeneral = rowDocGeneral.inputEl.value.trim();
-      liveCfg.docPromptUrlGeneralFollowup = rowDocFollowup.inputEl.value.trim();
-      liveCfg.relayRepoName = inputRelayRepo.value.trim() || 'qatp-relay';
-      liveCfg.relayRepoBranch = inputRelayBranch.value.trim() || 'main';
-      liveCfg.relaySlots = slotInputs.map((s) => ({
-        account: s.accountEl.value.trim(),
-        token: s.tokenEl.value.trim()
-      }));
+      const liveCfg = collectFormConfig();
       const jsonStr = JSON.stringify(liveCfg, null, 2);
-      await writeToClipboard(jsonStr);
-      showToast('✅ 設定已複製！(⚠️ 內含 Token，僅供個人瀏覽器遷移，請勿外流)', 'warning', 4500);
+      try {
+        await writeToClipboard(jsonStr);
+        showToast('✅ 設定已複製！(⚠️ 內含 Token，僅供個人瀏覽器遷移，請勿外流)', 'warning', 4500);
+      } catch (err) {
+        showToast('❌ 複製失敗：' + (err.message || '剪貼簿存取受阻，請手動複製'), 'danger', 4500);
+      }
     });
 
     const btnImportConfig = document.createElement('button');
@@ -4683,8 +4769,8 @@ ${targetGistUrl}
           if (!parsed || typeof parsed !== 'object') {
             throw new Error('解析結果非物件');
           }
-          if (!Array.isArray(parsed.relaySlots) || parsed.relaySlots.length === 0) {
-            throw new Error('缺少必要 relaySlots 欄位');
+          if (!Array.isArray(parsed.relaySlots)) {
+            parsed.relaySlots = [];
           }
 
           const boundedSlots = parsed.relaySlots.slice(0, 3).map((s) => ({
@@ -4703,6 +4789,21 @@ ${targetGistUrl}
             DEFAULT_CONFIG_V2_2_0.buttonVisibility,
             (parsed.buttonVisibility && typeof parsed.buttonVisibility === 'object') ? parsed.buttonVisibility : {}
           );
+
+          // HF-04: 檔名與倉庫名正則預檢
+          const nameFields = ['defaultFileName', 'customCodeFileName', 'qatpFileName', 'relayRepoName'];
+          for (const key of nameFields) {
+            if (typeof merged[key] === 'string') {
+              const trimmedVal = merged[key].trim();
+              if (trimmedVal && !safeFileRegex.test(trimmedVal)) {
+                throw new Error('設定檔含不合法之檔名或倉庫名稱格式');
+              }
+              merged[key] = trimmedVal || DEFAULT_CONFIG_V2_2_0[key];
+            } else {
+              merged[key] = DEFAULT_CONFIG_V2_2_0[key];
+            }
+          }
+
           if (typeof merged.relayRepoBranch !== 'string' || !BRANCH_NAME_REGEX.test(merged.relayRepoBranch.trim())) {
             merged.relayRepoBranch = DEFAULT_CONFIG_V2_2_0.relayRepoBranch;
           } else {
@@ -4764,7 +4865,7 @@ ${targetGistUrl}
           }
         } catch (err) {
           console.error('[Import Error]', err);
-          showToast('❌ 匯入失敗：設定 JSON 格式無效或缺少必要插槽欄位', 'danger', 4000);
+          showToast(`❌ 匯入失敗：${err && err.message ? err.message : '設定 JSON 格式無效'}`, 'danger', 4000);
         }
       });
 
@@ -4829,93 +4930,26 @@ ${targetGistUrl}
     btnSave.className = 'gist-qatp-btn gist-qatp-btn-primary';
     btnSave.textContent = '💾 儲存設定';
     btnSave.addEventListener('click', () => {
-      const nextSmartHotkey = inputHotkey.value.trim();
-      const nextGeneralInitHotkey = inputGeneralInitHotkey.value.trim();
-      const nextGeneralFollowupHotkey = inputGeneralFollowupHotkey.value.trim();
+      const nextConfig = collectFormConfig();
 
       const conflictDesc = findHotkeyConflicts({
-        smart: nextSmartHotkey,
-        generalInit: nextGeneralInitHotkey,
-        generalFollowup: nextGeneralFollowupHotkey
+        smart: nextConfig.smartAssemblyHotkey,
+        generalInit: nextConfig.generalInitHotkey,
+        generalFollowup: nextConfig.generalFollowupHotkey
       });
       if (conflictDesc) {
         showToast(`❌ 熱鍵設定衝突：${conflictDesc}，請修改後再儲存！`, 'danger', 4500);
         return;
       }
 
-      const nextDocQatp = rowDocQatp.inputEl.value.trim();
-      const nextDocGeneral = rowDocGeneral.inputEl.value.trim();
-      const nextDocFollowup = rowDocFollowup.inputEl.value.trim();
       if (
-        (nextDocQatp && !getGoogleDocRawUrl(nextDocQatp)) ||
-        (nextDocGeneral && !getGoogleDocRawUrl(nextDocGeneral)) ||
-        (nextDocFollowup && !getGoogleDocRawUrl(nextDocFollowup))
+        (nextConfig.docPromptUrlQatp && !getGoogleDocRawUrl(nextConfig.docPromptUrlQatp)) ||
+        (nextConfig.docPromptUrlGeneral && !getGoogleDocRawUrl(nextConfig.docPromptUrlGeneral)) ||
+        (nextConfig.docPromptUrlGeneralFollowup && !getGoogleDocRawUrl(nextConfig.docPromptUrlGeneralFollowup))
       ) {
         showToast('❌ Google Docs 提示詞連結格式無效，請確認包含有效的 /document/d/{ID} 或留空！', 'danger', 4500);
         return;
       }
-
-      const parsedKeywords = inputKeywords.value
-        .split(/[\r\n,]+/)
-        .map((k) => k.trim())
-        .filter(Boolean);
-
-      const nextSlots = slotInputs.map((s) => ({
-        account: s.accountEl.value.trim(),
-        token: s.tokenEl.value.trim()
-      }));
-
-      // HF-03 寫入前強制夾取 fileBoardMaxWidth [240, 600] 與 buttonFontSize [12, 20]
-      const rawBoardWidth = parseInt(inputBoardWidth.value, 10);
-      const clampedBoardWidth = Math.max(240, Math.min(600, Number.isNaN(rawBoardWidth) ? 380 : rawBoardWidth));
-      const rawFontSize = parseInt(inputFs.value, 10);
-      const clampedFontSize = Math.max(12, Math.min(20, Number.isNaN(rawFontSize) ? 15 : rawFontSize));
-
-      const nextConfig = {
-        layoutMode: selectLayout.value,
-        orbSide: selectSide.value,
-        showFileBoard: cbBoard.checked,
-        showGeneralBar: cbGeneralBar.checked,
-        fileBoardMaxWidth: clampedBoardWidth,
-        buttonFontSize: clampedFontSize,
-        buttonVisibility: {
-          smart: visSmart.checkbox.checked,
-          handoff: visHandoff.checkbox.checked,
-          saveCopy: visSaveCopy.checkbox.checked,
-          relayClaude: visRelayClaude.checkbox.checked,
-          extractOnly: visExtract.checkbox.checked
-        },
-        codeNamingMode: selectNamingMode.value,
-        customCodeFileName: inputCustomName.value.trim() || 'code',
-        qatpFileName: inputQatpFile.value.trim() || 'QATP.md',
-        defaultFileName: inputHandoffFile.value.trim() || 'note',
-        autoNewGistOnFinished: cbArchivedNew.checked,
-        autoSubmitDualReady: cbAutoSubmit.checked,
-        enableMiddleClick: cbMiddleClick.checked,
-        smartAssemblyHotkey: nextSmartHotkey,
-        generalInitHotkey: nextGeneralInitHotkey,
-        generalFollowupHotkey: nextGeneralFollowupHotkey,
-        codeRegex: inputCodeRegex.value.trim() || DEFAULT_CONFIG_V2_2_0.codeRegex,
-        qatpPrimaryToken: inputQatpPrimary.value.trim() || DEFAULT_CONFIG_V2_2_0.qatpPrimaryToken,
-        qatpSecondaryPattern: inputQatpSecondary.value.trim() || DEFAULT_CONFIG_V2_2_0.qatpSecondaryPattern,
-        qatpRegex: currentConfig.qatpRegex || DEFAULT_CONFIG_V2_2_0.qatpRegex,
-        filterRegex: inputFilterRegex.value.trim() || DEFAULT_CONFIG_V2_2_0.filterRegex,
-        noteKeywords: parsedKeywords.length > 0 ? parsedKeywords : DEFAULT_CONFIG_V2_2_0.noteKeywords,
-        jsonSyncUrl: inputSyncUrl.value.trim() || DEFAULT_CONFIG_V2_2_0.jsonSyncUrl,
-        cloudEndpointPrimary: inputCloudPrimary.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudEndpointPrimary,
-        cloudEndpointSecondary: inputCloudSecondary.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudEndpointSecondary,
-        cloudKeyword: inputCloudKw.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudKeyword,
-        cloudGeneralInitKeyword: inputGeneralInitKw.value.trim() || DEFAULT_CONFIG_V2_2_0.cloudGeneralInitKeyword,
-        cloudGeneralFollowupKeyword: inputGeneralFollowupKw.value.trim(),
-        generalFollowupCopyPrompt: cbFollowupCopy.checked,
-        promptSourceMode: radioDoc.checked ? 'doc' : 'sheet',
-        docPromptUrlQatp: nextDocQatp,
-        docPromptUrlGeneral: nextDocGeneral,
-        docPromptUrlGeneralFollowup: nextDocFollowup,
-        relayRepoName: inputRelayRepo.value.trim() || 'qatp-relay',
-        relayRepoBranch: inputRelayBranch.value.trim() || 'main',
-        relaySlots: nextSlots
-      };
 
       if (!safeFileRegex.test(nextConfig.defaultFileName) || !safeFileRegex.test(nextConfig.customCodeFileName) || !safeFileRegex.test(nextConfig.qatpFileName) || !safeFileRegex.test(nextConfig.relayRepoName)) {
         showToast('檔名或倉庫名格式不正確，僅支援英數、底線、破折號與點 (嚴禁全點號)', 'danger');
@@ -5302,7 +5336,7 @@ ${targetGistUrl}
   }
 
   // ==========================================
-  // 工具列渲染與掛載 (實體 A)
+  // 工具列渲染與掛載 (實體 A / HF-08b 中鍵保存回饋)
   // ==========================================
   function mountToolbar() {
     let toolbar = document.getElementById('gist-qatp-toolbar');
@@ -5368,8 +5402,12 @@ ${targetGistUrl}
       cbMiddleClick.addEventListener('change', () => {
         const latestConfig = loadConfig();
         latestConfig.enableMiddleClick = cbMiddleClick.checked;
-        saveConfig(latestConfig);
-        showToast(latestConfig.enableMiddleClick ? '🖱️ 已啟用滑鼠中鍵智能裝配' : '🖱️ 已停用滑鼠中鍵智能裝配', 'info', 1500);
+        const ok = saveConfig(latestConfig);
+        if (!ok) {
+          showToast('⚠️ 無法寫入 GM 持久化儲存，中鍵設定僅於當前頁面階段暫態套用', 'warning', 4500);
+        } else {
+          showToast(latestConfig.enableMiddleClick ? '🖱️ 已啟用滑鼠中鍵智能裝配' : '🖱️ 已停用滑鼠中鍵智能裝配', 'info', 1500);
+        }
       });
 
       const txtMiddleClick = document.createElement('span');
@@ -5673,25 +5711,29 @@ ${targetGistUrl}
   }
 
   // ==========================================
-  // 油猴選單註冊
+  // 油猴選單註冊 (HF-08a try-catch 安全隔離)
   // ==========================================
   if (typeof GM_registerMenuCommand === 'function') {
-    GM_registerMenuCommand('⚡ 執行智能裝配', () => {
-      runSmartAssemblyPipeline();
-    });
-    GM_registerMenuCommand('🌐 手動投送 (Repo)', () => {
-      mirrorToGitHubRelay('1');
-    });
-    GM_registerMenuCommand('⚙️ 打開設定管理器', () => {
-      openConfigModal();
-    });
-    GM_registerMenuCommand('🪞 一鍵重置所有懸浮位置', () => {
-      resetToolbarPosition();
-      resetBoardPosition();
-      resetGeneralBarPosition();
-      resetOrbPosition();
-      showToast('所有介面位置已重置歸位', 'success');
-    });
+    try {
+      GM_registerMenuCommand('⚡ 執行智能裝配', () => {
+        runSmartAssemblyPipeline();
+      });
+      GM_registerMenuCommand('🌐 手動投送 (Repo)', () => {
+        mirrorToGitHubRelay('1');
+      });
+      GM_registerMenuCommand('⚙️ 打開設定管理器', () => {
+        openConfigModal();
+      });
+      GM_registerMenuCommand('🪞 一鍵重置所有懸浮位置', () => {
+        resetToolbarPosition();
+        resetBoardPosition();
+        resetGeneralBarPosition();
+        resetOrbPosition();
+        showToast('所有介面位置已重置歸位', 'success');
+      });
+    } catch (e) {
+      console.error('[QATP Menu Init Error]', e);
+    }
   }
 
   // ==========================================
@@ -5725,3 +5767,4 @@ ${targetGistUrl}
   document.addEventListener('turbo:load', init);
   document.addEventListener('pjax:end', init);
 })();
+
