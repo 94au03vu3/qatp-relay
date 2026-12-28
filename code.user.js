@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QA 切片接力器
 // @namespace    http://tampermonkey.net/
-// @version      1.0.0.3
+// @version      1.0.0.4
 // @description  DeepSeek 與 Xiaomi MiMo 雙站省記憶體惰性切片與多檔接力送審工具
 // @match        https://chat.deepseek.com/*
 // @match        https://mimo.mi.com/*
@@ -17,7 +17,7 @@
 
 
     // ==================== 常數與預設設定 ====================
-    const SCRIPT_VERSION = '1.0.0.3';
+    const SCRIPT_VERSION = '1.0.0.4';
     const ROOT_ID = 'qatp-relay-root';
     const CHUNK_SIZE_BYTES = 262144; // 256 KB
     const QA_PREFIX_HARD_CAP_BYTES = 262144; // 256 KB
@@ -29,6 +29,7 @@
     const PREFIX_SETTLE_DELAY_MS = 700;
     const INTER_PACKET_DELAY_MS = 800;
     const POLL_INTERVAL_MS = 220;
+    const SOFT_EXTEND_STEP_MS = 30000;
 
 
     const STORAGE_KEYS = {
@@ -51,6 +52,11 @@
     const MIMO_THINK_DONE_RE = /共用时/;
     const MIMO_SESSION_HASH_RE = /^#\/(?:chat|c)\/[a-zA-Z0-9_-]{6,}/;
     const MIMO_UNHYDRATED_RE = /登录/;
+    const MIMO_SEND_ICON_TOKEN = 'M.244 7.921';
+    const MIMO_STOP_LABEL_RE = /停止|stop|cancel|abort/i;
+    const MIMO_SEND_LABEL_RE = /发送|send/i;
+    const MIMO_STOPPED_TEXT_RE = /已停止/;
+    const MIMO_STOPPED_BODY_RE = /已停止本次回答/;
     const QA_PREFIX_START_RE = /^[ \t]*#{1,4}[ \t]*【?[ \t]*QA[ \t]*獨立覆核任務前綴[^\r\n]*/im;
     const QA_PREFIX_END_RE = /^[ \t]*#{1,4}[ \t]*【?[ \t]*貳(?:[、]|[^\S\r\n])+QA[^\S\r\n]*測試驗證任務書[^\r\n]*/im;
     const USERSCRIPT_GUARD_TOKEN = '// ==UserScript==';
@@ -529,6 +535,15 @@
     }
 
 
+    function hasNewAiBubble(curBubbles, prevAiCount, prevBubbleSet, prevLastBubble) {
+        if (!curBubbles || curBubbles.length === 0) return false;
+        if (curBubbles.length > prevAiCount) return true;
+        const latest = curBubbles[curBubbles.length - 1];
+        if (latest !== prevLastBubble && !prevBubbleSet.has(latest)) return true;
+        return false;
+    }
+
+
     function findIsolatedTurnContainer(bubble, allBubbles, maxLevels) {
         const others = new Set();
         for (let i = 0; i < allBubbles.length; i += 1) {
@@ -551,6 +566,66 @@
             depth += 1;
         }
         return best;
+    }
+
+
+    function findDeepSeekTurnContainer(bubble, allBubbles) {
+        const candidate = bubble.closest('.ds-virtual-list-visible-items > div');
+        if (
+            candidate &&
+            !isExcludedElement(candidate) &&
+            candidate.querySelectorAll('.ds-message').length <= 1
+        ) {
+            return candidate;
+        }
+        return findIsolatedTurnContainer(bubble, allBubbles, 6);
+    }
+
+
+    function findMimoTurnContainer(bubble, allBubbles) {
+        // 零矩形鐵律：嚴禁對氣泡或回合容器呼叫 getClientRects / offsetParent / 寬高檢查
+        const others = new Set();
+        for (let i = 0; i < allBubbles.length; i += 1) {
+            if (allBubbles[i] !== bubble) others.add(allBubbles[i]);
+        }
+        let best = bubble.parentElement || bubble;
+        let cur = bubble.parentElement;
+        let depth = 0;
+        while (cur && cur !== document.body && depth < 8) {
+            if (isExcludedElement(cur)) break;
+            if (
+                cur.matches('.flex.w-full.flex-row-reverse, [class*="bg-mimo-bg-message"]') ||
+                cur.querySelector('.flex.w-full.flex-row-reverse, [class*="bg-mimo-bg-message"]')
+            ) {
+                break;
+            }
+            let containsOther = false;
+            for (const other of others) {
+                if (cur.contains(other)) {
+                    containsOther = true;
+                    break;
+                }
+            }
+            if (containsOther) break;
+            best = cur;
+            cur = cur.parentElement;
+            depth += 1;
+        }
+        return best;
+    }
+
+
+    function queryMimoInTurn(turnContainer, selector) {
+        if (!turnContainer) return null;
+        const list = turnContainer.querySelectorAll(selector);
+        for (let i = 0; i < list.length; i += 1) {
+            const el = list[i];
+            if (isExcludedElement(el)) continue;
+            if (el.closest('.flex.w-full.flex-row-reverse')) continue;
+            if (el.closest('[class*="bg-mimo-bg-message"]')) continue;
+            return el;
+        }
+        return null;
     }
 
 
@@ -674,7 +749,8 @@
                 id: 'deepseek',
                 label: 'DeepSeek',
                 lock1TimeoutMs: 10000,
-                watchdogMs: 60000,
+                watchdogMs: 120000,
+                watchdogHardCapMs: 360000,
                 silenceMs: 2000,
                 requiresNonEmptyPrompt: false,
                 getTextarea: findSiteTextarea,
@@ -720,19 +796,36 @@
                 getBubbleText: function (bubble) {
                     return bubble ? (bubble.textContent || '') : '';
                 },
+                getBubbleActivitySig: function (bubble, allBubbles) {
+                    if (!bubble) return '';
+                    const turnContainer = findDeepSeekTurnContainer(bubble, allBubbles);
+                    const turnLen = turnContainer ? (turnContainer.textContent || '').length : 0;
+                    return String(turnLen) + ':' + String(this.getBubbleText(bubble).length);
+                },
+                checkBubbleAborted: function () {
+                    return '';
+                },
+                getBubbleCompleteDiag: function (bubble, allBubbles, _silenceElapsedMs) {
+                    if (!bubble) return 'bubble=none';
+                    const turnContainer = findDeepSeekTurnContainer(bubble, allBubbles);
+                    const actionBtns = turnContainer.querySelectorAll(
+                        'div[role="button"].ds-button--iconLabelTertiary, div[role="button"].ds-button--borderlessNeutral'
+                    );
+                    let validActCount = 0;
+                    for (let i = 0; i < actionBtns.length; i += 1) {
+                        const btn = actionBtns[i];
+                        if (!btn.closest('.ds-greeting') && !isExcludedElement(btn)) {
+                            validActCount += 1;
+                        }
+                    }
+                    const ta = findSiteTextarea();
+                    const sendBtn = this.getSendButton(ta);
+                    const arrowRestored = sendBtn ? hasSvgPathToken(sendBtn, 'M8.3125') : false;
+                    return 'act=' + validActCount + ',arrow=' + arrowRestored;
+                },
                 checkBubbleComplete: function (bubble, allBubbles, silenceElapsedMs) {
                     if (!bubble) return false;
-                    const candidate = bubble.closest('.ds-virtual-list-visible-items > div');
-                    let turnContainer;
-                    if (
-                        candidate &&
-                        !isExcludedElement(candidate) &&
-                        candidate.querySelectorAll('.ds-message').length <= 1
-                    ) {
-                        turnContainer = candidate;
-                    } else {
-                        turnContainer = findIsolatedTurnContainer(bubble, allBubbles, 6);
-                    }
+                    const turnContainer = findDeepSeekTurnContainer(bubble, allBubbles);
 
 
                     const actionBtns = turnContainer.querySelectorAll(
@@ -764,6 +857,7 @@
                 label: 'MiMo',
                 lock1TimeoutMs: 25000,
                 watchdogMs: 180000,
+                watchdogHardCapMs: 180000,
                 silenceMs: 3000,
                 requiresNonEmptyPrompt: true,
                 getTextarea: findSiteTextarea,
@@ -781,18 +875,35 @@
                     if (!btn) return false;
                     if (btn.disabled) return false;
                     if (btn.getAttribute('aria-disabled') === 'true') return false;
-                    return true;
+                    const aria = (btn.getAttribute('aria-label') || '').trim();
+                    if (MIMO_STOP_LABEL_RE.test(aria) || btn.querySelector('svg rect')) {
+                        return false;
+                    }
+                    return hasSvgPathToken(btn, MIMO_SEND_ICON_TOKEN) || MIMO_SEND_LABEL_RE.test(aria);
                 },
-                isGenerating: function (_btn) {
+                isGenerating: function (btn) {
+                    if (!btn) return false;
+                    const aria = (btn.getAttribute('aria-label') || '').trim();
+                    if (btn.querySelector('svg rect')) return true;
+                    if (aria && MIMO_STOP_LABEL_RE.test(aria)) return true;
+                    if (
+                        aria &&
+                        !MIMO_SEND_LABEL_RE.test(aria) &&
+                        !hasSvgPathToken(btn, MIMO_SEND_ICON_TOKEN)
+                    ) {
+                        return true;
+                    }
                     return false;
                 },
                 getStartSignalCount: function () {
                     const list = document.querySelectorAll('[data-track-id="chat_react_status_toggle"]');
                     let count = 0;
                     for (let i = 0; i < list.length; i += 1) {
-                        if (!isExcludedElement(list[i])) {
-                            count += 1;
-                        }
+                        const el = list[i];
+                        if (isExcludedElement(el)) continue;
+                        if (el.closest('.flex.w-full.flex-row-reverse')) continue;
+                        if (el.closest('[class*="bg-mimo-bg-message"]')) continue;
+                        count += 1;
                     }
                     return count;
                 },
@@ -814,20 +925,95 @@
                     const prose = bubble.querySelector('.markdown-prose');
                     return (prose ? prose.textContent : bubble.textContent) || '';
                 },
+                getBubbleActivitySig: function (bubble, allBubbles) {
+                    if (!bubble) return '';
+                    const turnContainer = findMimoTurnContainer(bubble, allBubbles);
+                    return String(turnContainer ? (turnContainer.textContent || '').length : 0);
+                },
+                checkBubbleAborted: function (bubble, allBubbles) {
+                    if (!bubble) return '';
+                    const turnContainer = findMimoTurnContainer(bubble, allBubbles);
+                    const thinkToggle = queryMimoInTurn(
+                        turnContainer,
+                        '[data-track-id="chat_react_status_toggle"]'
+                    );
+                    if (thinkToggle) {
+                        const thinkText = (thinkToggle.textContent || '').trim();
+                        if (MIMO_STOPPED_TEXT_RE.test(thinkText)) {
+                            return '思考條顯示：' + thinkText.slice(0, 24);
+                        }
+                    }
+
+
+                    if (turnContainer) {
+                        const walker = document.createTreeWalker(
+                            turnContainer,
+                            NodeFilter.SHOW_TEXT,
+                            {
+                                acceptNode: function (node) {
+                                    const parent = node.parentElement;
+                                    if (!parent) return NodeFilter.FILTER_REJECT;
+                                    if (isExcludedElement(parent)) return NodeFilter.FILTER_REJECT;
+                                    if (
+                                        parent.closest(
+                                            '.markdown-prose, pre, code, .flex.w-full.flex-row-reverse, [class*="bg-mimo-bg-message"]'
+                                        )
+                                    ) {
+                                        return NodeFilter.FILTER_REJECT;
+                                    }
+                                    return NodeFilter.FILTER_ACCEPT;
+                                },
+                            }
+                        );
+                        let tNode = walker.nextNode();
+                        while (tNode) {
+                            const txt = tNode.nodeValue || '';
+                            if (MIMO_STOPPED_BODY_RE.test(txt)) {
+                                return '系統提示：已停止本次回答';
+                            }
+                            tNode = walker.nextNode();
+                        }
+                    }
+                    return '';
+                },
+                getBubbleCompleteDiag: function (bubble, allBubbles, _silenceElapsedMs) {
+                    if (!bubble) return 'bubble=none';
+                    const turnContainer = findMimoTurnContainer(bubble, allBubbles);
+                    const thinkToggle = queryMimoInTurn(
+                        turnContainer,
+                        '[data-track-id="chat_react_status_toggle"]'
+                    );
+                    let thinkState = 'none';
+                    if (thinkToggle) {
+                        const thinkText = thinkToggle.textContent || '';
+                        if (MIMO_STOPPED_TEXT_RE.test(thinkText)) thinkState = 'stopped';
+                        else if (MIMO_THINK_DONE_RE.test(thinkText)) thinkState = 'done';
+                        else thinkState = 'pending';
+                    }
+                    const copyBtn = queryMimoInTurn(
+                        turnContainer,
+                        'button[data-track-id="msg_copy_btn"]'
+                    );
+                    const ta = findSiteTextarea();
+                    const sendBtn = this.getSendButton(ta);
+                    const sendReady = Boolean(sendBtn && this.isSendButtonReady(sendBtn));
+                    return (
+                        'think=' +
+                        thinkState +
+                        ',copy=' +
+                        Boolean(copyBtn) +
+                        ',sendReady=' +
+                        sendReady
+                    );
+                },
                 checkBubbleComplete: function (bubble, allBubbles, silenceElapsedMs) {
                     if (!bubble) return false;
-                    const preferredTurn =
-                        bubble.closest('.flex.min-w-0.flex-1.flex-col') ||
-                        bubble.closest('.group');
-                    const isolatedTurn = findIsolatedTurnContainer(bubble, allBubbles, 6);
-                    const turnContainer =
-                        preferredTurn && !isExcludedElement(preferredTurn)
-                            ? preferredTurn
-                            : isolatedTurn;
+                    const turnContainer = findMimoTurnContainer(bubble, allBubbles);
 
 
                     // 思考錨點：有則須完成（含「共用时」）；無則直接略過（防短回覆卡死 180s）
-                    const thinkToggle = turnContainer.querySelector(
+                    const thinkToggle = queryMimoInTurn(
+                        turnContainer,
                         '[data-track-id="chat_react_status_toggle"]'
                     );
                     if (thinkToggle) {
@@ -838,7 +1024,8 @@
                     }
 
 
-                    const copyBtn = turnContainer.querySelector(
+                    const copyBtn = queryMimoInTurn(
+                        turnContainer,
                         'button[data-track-id="msg_copy_btn"]'
                     );
                     const textLen = this.getBubbleText(bubble).trim().length;
@@ -1218,6 +1405,9 @@
         if (totalBytes <= 0) return;
         segments.push({
             kind: 'file',
+            prefixRole: '',
+            isPrePrefixLastFile: false,
+            prePrefixCount: 0,
             textPayload: '',
             rawPrefixPart: '',
             attachedPrefix: null,
@@ -1951,7 +2141,7 @@
         let prefixInfo = null; // null 或 { start, end, size, text }
         let prefixMeta = null; // null 或 { split, part1Bytes, part2Bytes }
         let prefixBypassed = false;
-        let queue = []; // { kind, textPayload, rawPrefixPart, attachedPrefix, start, end, byteRanges, lines, size, name, status, sent, fileRef, fileIndex, fileTotal }
+        let queue = []; // { kind, prefixRole, isPrePrefixLastFile, prePrefixCount, textPayload, rawPrefixPart, attachedPrefix, start, end, byteRanges, lines, size, name, status, sent, fileRef, fileIndex, fileTotal }
         let currentIndex = 0;
         let pausedAtFinalConfirm = false;
         let finalPauseConfirmed = false;
@@ -2103,7 +2293,7 @@
             type: 'button',
             id: 'qatp-relay-btn-toggle-prefix',
             className: 'qatp-btn',
-            title: '於剝離改貼對話框與還原整檔直切間切換',
+            title: '於剝離改獨立純文字送出與還原整檔直切間切換',
         }, '還原整檔直切');
         prefixBar.appendChild(prefixBarText);
         prefixBar.appendChild(btnTogglePrefix);
@@ -2190,7 +2380,13 @@
         fFirst.appendChild(createEl('label', { className: 'qatp-field-label' }, '首包提示詞（Option C）'));
         const txtFirst = createEl('textarea', { className: 'qatp-textarea', id: 'qatp-set-first' });
         fFirst.appendChild(txtFirst);
-        fFirst.appendChild(createEl('span', { className: 'qatp-field-hint' }, '啟動時若網站輸入框已有字，會保留原字不覆蓋。'));
+        fFirst.appendChild(
+            createEl(
+                'span',
+                { className: 'qatp-field-hint' },
+                '啟動時若網站輸入框已有字，會保留原字不覆蓋。MiMo 若回覆過長，可改填「收到後只回覆 OK 二字，禁止分析與展開思考」。'
+            )
+        );
 
 
         const fMidDS = createEl('div', { className: 'qatp-field' });
@@ -2255,13 +2451,13 @@
 
         const prefixTargetRow = createEl('div', { className: 'qatp-row' });
         const prefixTargetLabel = createEl('label', { className: 'qatp-check-label' });
-        prefixTargetLabel.appendChild(createEl('span', {}, '前綴植入位置'));
+        prefixTargetLabel.appendChild(createEl('span', {}, '前綴送出時序'));
         const selSetPrefixTarget = createEl('select', {
             className: 'qatp-select',
             id: 'qatp-set-prefix-target',
         });
-        selSetPrefixTarget.appendChild(createEl('option', { value: 'final' }, '末包對話框（預設）'));
-        selSetPrefixTarget.appendChild(createEl('option', { value: 'first' }, '首包對話框'));
+        selSetPrefixTarget.appendChild(createEl('option', { value: 'final' }, '全檔傳完後純文字送出（預設）'));
+        selSetPrefixTarget.appendChild(createEl('option', { value: 'first' }, '全檔傳送前純文字送出'));
         prefixTargetLabel.appendChild(selSetPrefixTarget);
         prefixTargetRow.appendChild(prefixTargetLabel);
         fPrefix.appendChild(prefixTargetRow);
@@ -2526,7 +2722,7 @@
                 return;
             }
             const totalKb = (prefixInfo.size / 1024).toFixed(1);
-            const targetText = config.qaPrefixTarget === 'first' ? '首包' : '末包';
+            const isFirst = config.qaPrefixTarget === 'first';
             prefixBar.style.display = 'flex';
             if (prefixBypassed) {
                 prefixBarText.textContent =
@@ -2535,19 +2731,26 @@
             } else if (prefixMeta && prefixMeta.split) {
                 const p1Kb = (prefixMeta.part1Bytes / 1024).toFixed(1);
                 const p2Kb = (prefixMeta.part2Bytes / 1024).toFixed(1);
-                prefixBarText.textContent =
-                    '已偵測 QA 前綴（' +
-                    totalKb +
-                    ' KB）→ 拆 2 段（' +
-                    p1Kb +
-                    '／' +
-                    p2Kb +
-                    ' KB）改貼' +
-                    targetText;
+                prefixBarText.textContent = isFirst
+                    ? '已偵測 QA 前綴（' +
+                      totalKb +
+                      ' KB）→ 全檔前先拆 2 段純文字（' +
+                      p1Kb +
+                      '／' +
+                      p2Kb +
+                      ' KB）送出'
+                    : '已偵測 QA 前綴（' +
+                      totalKb +
+                      ' KB）→ 全檔傳完後拆 2 段純文字（' +
+                      p1Kb +
+                      '／' +
+                      p2Kb +
+                      ' KB）送出';
                 btnTogglePrefix.textContent = '還原整檔直切';
             } else {
-                prefixBarText.textContent =
-                    '已偵測 QA 前綴（' + totalKb + ' KB）→ 改貼' + targetText + '對話框';
+                prefixBarText.textContent = isFirst
+                    ? '已偵測 QA 前綴（' + totalKb + ' KB）→ 全檔前獨立純文字送出'
+                    : '已偵測 QA 前綴（' + totalKb + ' KB）→ 全檔傳完後獨立純文字送出';
                 btnTogglePrefix.textContent = '還原整檔直切';
             }
             btnTogglePrefix.disabled = busy || isScanning;
@@ -2581,8 +2784,23 @@
 
 
         function getRoleInfo(item) {
-            if (item && item.kind === 'prefix_text') {
+            if (item && item.prefixRole === 'part1') {
                 return { text: '[前綴1/2]', cls: 'qatp-q-role qatp-q-role-prefix' };
+            }
+            if (
+                item &&
+                (item.prefixRole === 'part2_final' || item.prefixRole === 'part2_first')
+            ) {
+                return { text: '[前綴2/2]', cls: 'qatp-q-role qatp-q-role-prefix' };
+            }
+            if (
+                item &&
+                (item.prefixRole === 'single_final' || item.prefixRole === 'single_first')
+            ) {
+                return { text: '[前綴]', cls: 'qatp-q-role qatp-q-role-prefix' };
+            }
+            if (item && item.kind === 'prefix_text') {
+                return { text: '[前綴]', cls: 'qatp-q-role qatp-q-role-prefix' };
             }
             const fIdx = item && item.fileIndex ? item.fileIndex : 1;
             const fTotal = item && item.fileTotal ? item.fileTotal : 1;
@@ -2593,7 +2811,9 @@
                 return { text: '[首]', cls: 'qatp-q-role qatp-q-role-first' };
             }
             if (fIdx === fTotal) {
-                return { text: '[末]', cls: 'qatp-q-role qatp-q-role-last' };
+                return item && item.isPrePrefixLastFile
+                    ? { text: '[末檔]', cls: 'qatp-q-role qatp-q-role-last' }
+                    : { text: '[末]', cls: 'qatp-q-role qatp-q-role-last' };
             }
             return { text: '[' + fIdx + ']', cls: 'qatp-q-role' };
         }
@@ -2638,9 +2858,6 @@
                     metaParts.push('~' + item.lines + ' 行');
                 }
                 metaParts.push(formatBytes(item.size));
-                if (item.attachedPrefix) {
-                    metaParts.push(prefixMeta && prefixMeta.split ? '＋前綴2/2' : '＋前綴');
-                }
                 info.appendChild(createEl('span', { className: 'qatp-q-meta' }, metaParts.join(' · ')));
                 row.appendChild(info);
 
@@ -2917,6 +3134,13 @@
 
 
         function assembleQueueWithPrefix(fileSegs, detectedPrefix, bypassed) {
+            for (let i = 0; i < fileSegs.length; i += 1) {
+                fileSegs[i].attachedPrefix = null;
+                fileSegs[i].isPrePrefixLastFile = false;
+                fileSegs[i].prePrefixCount = 0;
+            }
+
+
             if (!detectedPrefix || bypassed || !detectedPrefix.text) {
                 return { builtQueue: fileSegs, builtMeta: null };
             }
@@ -2930,15 +3154,80 @@
                     : [detectedPrefix.text];
 
 
+            const fileTotal = fileSegs.length;
+
+
             if (prefixParts.length === 2) {
                 const p1Bytes = getUtf8ByteLength(prefixParts[0]);
                 const p2Bytes = getUtf8ByteLength(prefixParts[1]);
-                const prefix1Item = {
+
+
+                if (config.qaPrefixTarget === 'first') {
+                    const prefix1Item = {
+                        kind: 'prefix_text',
+                        prefixRole: 'part1',
+                        isPrePrefixLastFile: false,
+                        prePrefixCount: 0,
+                        name: '[純文字] QA前綴 1/2',
+                        textPayload:
+                            prefixParts[0] +
+                            '\n\n（以上為獨立覆核任務前綴 1/2，請確認收到即可，勿提前開始審查；待下一包補齊 2/2 與檔案。）',
+                        rawPrefixPart: prefixParts[0],
+                        attachedPrefix: null,
+                        start: 0,
+                        end: 0,
+                        byteRanges: [],
+                        lines: 0,
+                        size: p1Bytes,
+                        status: 'idle',
+                        sent: false,
+                        fileRef: null,
+                        fileIndex: 0,
+                        fileTotal: fileTotal,
+                    };
+                    const prefix2Item = {
+                        kind: 'prefix_text',
+                        prefixRole: 'part2_first',
+                        isPrePrefixLastFile: false,
+                        prePrefixCount: 0,
+                        name: '[純文字] QA前綴 2/2',
+                        textPayload:
+                            prefixParts[1] +
+                            '\n\n（以上為獨立覆核任務前綴 2/2，前綴已傳齊，請確認收到即可，接著將依序上傳檔案。）',
+                        rawPrefixPart: prefixParts[1],
+                        attachedPrefix: null,
+                        start: 0,
+                        end: 0,
+                        byteRanges: [],
+                        lines: 0,
+                        size: p2Bytes,
+                        status: 'idle',
+                        sent: false,
+                        fileRef: null,
+                        fileIndex: 0,
+                        fileTotal: fileTotal,
+                    };
+                    return {
+                        builtQueue: [prefix1Item, prefix2Item].concat(fileSegs),
+                        builtMeta: { split: true, part1Bytes: p1Bytes, part2Bytes: p2Bytes },
+                    };
+                }
+
+
+                // 預設 final 模式：全檔傳完後獨立純文字 1/2 -> 2/2（併入 finalPrompt）
+                if (fileTotal >= 2) {
+                    fileSegs[fileTotal - 1].isPrePrefixLastFile = true;
+                    fileSegs[fileTotal - 1].prePrefixCount = 2;
+                }
+                const prefix1FinalItem = {
                     kind: 'prefix_text',
+                    prefixRole: 'part1',
+                    isPrePrefixLastFile: false,
+                    prePrefixCount: 0,
                     name: '[純文字] QA前綴 1/2',
                     textPayload:
                         prefixParts[0] +
-                        '\n\n（以上為獨立覆核任務前綴 1/2，請確認收到即可，待下一包補齊 2/2 與附件。）',
+                        '\n\n（以上為獨立覆核任務前綴 1/2，請確認收到即可，勿提前開始審查；待下一包補齊 2/2 與最終結論指令。）',
                     rawPrefixPart: prefixParts[0],
                     attachedPrefix: null,
                     start: 0,
@@ -2950,40 +3239,96 @@
                     sent: false,
                     fileRef: null,
                     fileIndex: 0,
-                    fileTotal: fileSegs.length,
+                    fileTotal: fileTotal,
                 };
-
-
-                let built;
-                if (config.qaPrefixTarget === 'first') {
-                    fileSegs[0].attachedPrefix = prefixParts[1];
-                    built = [prefix1Item].concat(fileSegs);
-                } else {
-                    fileSegs[fileSegs.length - 1].attachedPrefix = prefixParts[1];
-                    if (fileSegs.length >= 2) {
-                        built = fileSegs.slice(0, fileSegs.length - 1).concat([
-                            prefix1Item,
-                            fileSegs[fileSegs.length - 1],
-                        ]);
-                    } else {
-                        built = [prefix1Item, fileSegs[0]];
-                    }
-                }
+                const prefix2FinalItem = {
+                    kind: 'prefix_text',
+                    prefixRole: 'part2_final',
+                    isPrePrefixLastFile: false,
+                    prePrefixCount: 0,
+                    name: '[純文字] QA前綴 2/2',
+                    textPayload:
+                        prefixParts[1] +
+                        '\n\n（以上為獨立覆核任務前綴 2/2，所有檔案與前綴均已傳齊。）',
+                    rawPrefixPart: prefixParts[1],
+                    attachedPrefix: null,
+                    start: 0,
+                    end: 0,
+                    byteRanges: [],
+                    lines: 0,
+                    size: p2Bytes,
+                    status: 'idle',
+                    sent: false,
+                    fileRef: null,
+                    fileIndex: 0,
+                    fileTotal: fileTotal,
+                };
                 return {
-                    builtQueue: built,
+                    builtQueue: fileSegs.concat([prefix1FinalItem, prefix2FinalItem]),
                     builtMeta: { split: true, part1Bytes: p1Bytes, part2Bytes: p2Bytes },
                 };
             }
 
 
-            if (fileSegs.length === 1 || config.qaPrefixTarget === 'first') {
-                fileSegs[0].attachedPrefix = prefixParts[0];
-            } else {
-                fileSegs[fileSegs.length - 1].attachedPrefix = prefixParts[0];
+            // 未拆分單段獨立純文字包
+            const singleBytes = getUtf8ByteLength(prefixParts[0]);
+            if (config.qaPrefixTarget === 'first') {
+                const prefixSingleFirst = {
+                    kind: 'prefix_text',
+                    prefixRole: 'single_first',
+                    isPrePrefixLastFile: false,
+                    prePrefixCount: 0,
+                    name: '[純文字] QA前綴',
+                    textPayload:
+                        prefixParts[0] +
+                        '\n\n（以上為獨立覆核任務前綴，請確認收到即可，接著將依序上傳檔案。）',
+                    rawPrefixPart: prefixParts[0],
+                    attachedPrefix: null,
+                    start: 0,
+                    end: 0,
+                    byteRanges: [],
+                    lines: 0,
+                    size: singleBytes,
+                    status: 'idle',
+                    sent: false,
+                    fileRef: null,
+                    fileIndex: 0,
+                    fileTotal: fileTotal,
+                };
+                return {
+                    builtQueue: [prefixSingleFirst].concat(fileSegs),
+                    builtMeta: { split: false, part1Bytes: singleBytes, part2Bytes: 0 },
+                };
             }
+
+
+            if (fileTotal >= 2) {
+                fileSegs[fileTotal - 1].isPrePrefixLastFile = true;
+                fileSegs[fileTotal - 1].prePrefixCount = 1;
+            }
+            const prefixSingleFinal = {
+                kind: 'prefix_text',
+                prefixRole: 'single_final',
+                isPrePrefixLastFile: false,
+                prePrefixCount: 0,
+                name: '[純文字] QA前綴',
+                textPayload: prefixParts[0],
+                rawPrefixPart: prefixParts[0],
+                attachedPrefix: null,
+                start: 0,
+                end: 0,
+                byteRanges: [],
+                lines: 0,
+                size: singleBytes,
+                status: 'idle',
+                sent: false,
+                fileRef: null,
+                fileIndex: 0,
+                fileTotal: fileTotal,
+            };
             return {
-                builtQueue: fileSegs,
-                builtMeta: { split: false, part1Bytes: detectedPrefix.size, part2Bytes: 0 },
+                builtQueue: fileSegs.concat([prefixSingleFinal]),
+                builtMeta: { split: false, part1Bytes: singleBytes, part2Bytes: 0 },
             };
         }
 
@@ -3084,13 +3429,13 @@
                 if (prefixInfo && !prefixBypassed) {
                     if (prefixMeta && prefixMeta.split) {
                         prefixNote =
-                            '（已拆 2 段 QA 前綴：' +
+                            '（已拆 2 段純文字 QA 前綴：' +
                             (prefixMeta.part1Bytes / 1024).toFixed(1) +
                             '／' +
                             (prefixMeta.part2Bytes / 1024).toFixed(1) +
                             ' KB）';
                     } else {
-                        prefixNote = '（已剝離 QA 前綴 ' + (prefixInfo.size / 1024).toFixed(1) + ' KB）';
+                        prefixNote = '（已剝離獨立純文字 QA 前綴 ' + (prefixInfo.size / 1024).toFixed(1) + ' KB）';
                     }
                 } else if (prefixInfo && prefixBypassed) {
                     prefixNote = '（已還原整檔直切）';
@@ -3154,6 +3499,9 @@
             queue = sorted.map(function (f, idx) {
                 return {
                     kind: 'file',
+                    prefixRole: '',
+                    isPrePrefixLastFile: false,
+                    prePrefixCount: 0,
                     textPayload: '',
                     rawPrefixPart: '',
                     attachedPrefix: null,
@@ -3181,7 +3529,7 @@
         }
 
 
-        // ==================== 三段式提示詞決策與 QA 前綴植入 ====================
+        // ==================== 三段式提示詞決策與獨立純文字 QA 前綴 ====================
         function isPrefixAlreadyInTextarea(existingTextareaText, targetPrefixText) {
             if (!existingTextareaText || !targetPrefixText) return false;
             return (
@@ -3202,15 +3550,30 @@
             if (item && item.kind === 'prefix_text') {
                 hasInjectedPrefix = true;
                 const dedupTarget = item.rawPrefixPart || item.textPayload;
+                const fileTot = item.fileTotal || 1;
+                let fullPayload = item.textPayload;
+
+
+                if (
+                    item.prefixRole === 'part2_final' ||
+                    item.prefixRole === 'single_final'
+                ) {
+                    const finalText = replaceTemplateVars(config.finalPrompt, fileTot, fileTot);
+                    if (finalText && finalText.trim().length > 0) {
+                        fullPayload = item.textPayload + '\n\n' + finalText;
+                    }
+                }
+
+
                 if (hasExisting && isPrefixAlreadyInTextarea(existingTextareaText, dedupTarget)) {
                     keepExisting = true;
                     prompt = existingTextareaText;
                 } else if (index0Based === 0 && hasExisting) {
                     keepExisting = false;
-                    prompt = existingTextareaText + '\n\n' + item.textPayload;
+                    prompt = existingTextareaText + '\n\n' + fullPayload;
                 } else {
                     keepExisting = false;
-                    prompt = item.textPayload;
+                    prompt = fullPayload;
                 }
 
 
@@ -3234,9 +3597,26 @@
             const isLastFile = fileIdx === fileTot;
 
 
-            if (isFirstFile) {
-                // Option C：框有字保留不覆蓋；空框帶首包模板（單檔 N=1 同規則）
-                if (hasExisting) {
+            if (item && item.isPrePrefixLastFile && fileTot >= 2) {
+                prompt =
+                    item.prePrefixCount === 2
+                        ? '全部檔案已傳完（共 ' +
+                          fileTot +
+                          ' 檔），收到確認即可，接著將分 2 段傳送獨立覆核任務前綴，請勿提前開始審查。'
+                        : '全部檔案已傳完（共 ' +
+                          fileTot +
+                          ' 檔），收到確認即可，接著將傳送獨立覆核任務前綴，請勿提前開始審查。';
+            } else if (isFirstFile) {
+                if (fileTot === 1 && index0Based > 0) {
+                    // first 模式（前綴在前）之唯一檔案包，作為最終結論送出包
+                    if (hasExisting) {
+                        keepExisting = true;
+                        prompt = existingTextareaText;
+                    } else {
+                        prompt = replaceTemplateVars(config.finalPrompt, fileIdx, fileTot);
+                    }
+                } else if (hasExisting) {
+                    // Option C：框有字保留不覆蓋；空框帶首包模板（單檔 N=1 同規則）
                     keepExisting = true;
                     prompt = existingTextareaText;
                 } else {
@@ -3253,31 +3633,10 @@
             }
 
 
-            const attachedPrefix = item && item.attachedPrefix ? item.attachedPrefix : '';
-            if (attachedPrefix) {
-                hasInjectedPrefix = true;
-                if (hasExisting && isPrefixAlreadyInTextarea(existingTextareaText, attachedPrefix)) {
-                    keepExisting = true;
-                    prompt = existingTextareaText;
-                } else {
-                    keepExisting = false;
-                    if (isFirstFile) {
-                        if (hasExisting) {
-                            prompt = existingTextareaText + '\n\n' + attachedPrefix;
-                        } else {
-                            prompt = prompt ? prompt + '\n\n' + attachedPrefix : attachedPrefix;
-                        }
-                    } else {
-                        prompt = prompt ? attachedPrefix + '\n\n' + prompt : attachedPrefix;
-                    }
-                }
-            }
-
-
             // MiMo 強制非空保底：第 1 輪墊 "1"，第 2 輪起墊當前包序 "{i}"（異常 fallback "2"）
             if (adapter.requiresNonEmptyPrompt && (!prompt || prompt.trim().length === 0)) {
                 keepExisting = false;
-                if (fileIdx === 1) {
+                if (fileIdx === 1 && index0Based === 0) {
                     prompt = '1';
                 } else {
                     prompt = Number.isInteger(fileIdx) && fileIdx >= 2 ? String(fileIdx) : '2';
@@ -3540,9 +3899,11 @@
                 }
 
 
-                // 步驟 3 前置：快照 prevAiCount 與起跑訊號基準 prevStartSignalCount
+                // 步驟 3 前置：快照氣泡節點身分集（DS-01）與起跑訊號基準 prevStartSignalCount
                 const prevAiBubbles = adapter.getAiBubbles();
                 const prevAiCount = prevAiBubbles.length;
+                const prevBubbleSet = new Set(prevAiBubbles);
+                const prevLastBubble = prevAiCount > 0 ? prevAiBubbles[prevAiCount - 1] : null;
                 const prevStartSignalCount =
                     typeof adapter.getStartSignalCount === 'function'
                         ? adapter.getStartSignalCount()
@@ -3622,7 +3983,7 @@
                 }
 
 
-                // 步驟 6：依三段式真值表與前綴設定決定提示詞（含 HF-01 防重複）
+                // 步驟 6：依三段式真值表與獨立前綴設定決定提示詞（含 HF-01 防重複）
                 const activeTa = adapter.getTextarea();
                 if (!activeTa) {
                     pauseWithError('寫入提示詞前找不到輸入框 textarea', idx);
@@ -3677,11 +4038,19 @@
                 }
 
 
-                // 步驟 9：記錄送出前輸入框長度快照，點擊送出鈕，標記 sent 並切入 WAITING_AI
+                // 步驟 9：點擊前硬護欄（MM-02），記錄送出前輸入框長度快照，點擊送出鈕並標記 sent
                 const taBeforeSend = adapter.getTextarea() || activeTa;
                 const preSendLen = (taBeforeSend.value || '').trim().length;
+                const liveSendBtn = adapter.getSendButton(taBeforeSend) || readySendBtn;
+                if (adapter.isGenerating(liveSendBtn) || !adapter.isSendButtonReady(liveSendBtn)) {
+                    pauseWithError(
+                        '安全護欄攔截：偵測到送出鈕已處於停止／生成中態，已禁止點擊以避免誤停 AI 回覆',
+                        idx
+                    );
+                    return;
+                }
                 try {
-                    readySendBtn.click();
+                    liveSendBtn.click();
                     item.sent = true;
                 } catch (err) {
                     pauseWithError('點擊送出鈕失敗：' + (err && err.message ? err.message : String(err)), idx);
@@ -3714,7 +4083,12 @@
                             : 0;
 
 
-                    const bubbleIncreased = curBubbles.length > prevAiCount;
+                    const bubbleIncreased = hasNewAiBubble(
+                        curBubbles,
+                        prevAiCount,
+                        prevBubbleSet,
+                        prevLastBubble
+                    );
                     const inputCleared =
                         preSendLen > 0 && liveTa && (liveTa.value || '').trim().length === 0;
                     const generatingFlag = adapter.isGenerating(liveSend);
@@ -3759,50 +4133,164 @@
                 }
 
 
-                // 步驟 11：鎖二（吐完訊號，DeepSeek 60s ／ MiMo 180s）
+                // 步驟 11：鎖二（吐完訊號，DeepSeek 120s 軟展延至 360s ／ MiMo 180s）
                 const lock2Start = Date.now();
-                const lock2Deadline = lock2Start + adapter.watchdogMs;
-                const maxWatchSec = Math.round(adapter.watchdogMs / 1000);
+                const baseWatchSec = Math.round(adapter.watchdogMs / 1000);
+                let softDeadline = lock2Start + adapter.watchdogMs;
+                const hardDeadline = lock2Start + (adapter.watchdogHardCapMs || adapter.watchdogMs);
+                const hardSec = Math.round((hardDeadline - lock2Start) / 1000);
+                const hasExtension = hardDeadline > softDeadline;
+
+
                 let finished = false;
+                let sawNewBubble = false;
                 let lastObservedLen = -1;
-                let lastChangeAt = Date.now();
+                let lastTextChangeAt = Date.now();
+                let lastActivitySig = '';
 
 
-                while (Date.now() < lock2Deadline) {
+                while (Date.now() < softDeadline) {
                     const okPoll = await sleep(POLL_INTERVAL_MS, myRunId);
                     if (!okPoll) return;
 
 
                     const curBubbles = adapter.getAiBubbles();
-                    const elapsedSec = Math.round((Date.now() - lock2Start) / 1000);
+                    const isNewBubble = hasNewAiBubble(
+                        curBubbles,
+                        prevAiCount,
+                        prevBubbleSet,
+                        prevLastBubble
+                    );
 
 
-                    if (curBubbles.length > prevAiCount) {
-                        // 僅檢查索引 >= prevAiCount 之最新 AI 氣泡，嚴格隔離歷史氣泡
+                    if (isNewBubble) {
+                        sawNewBubble = true;
                         const latestBubble = curBubbles[curBubbles.length - 1];
+
+
+                        // MM-04：優先檢查是否已被用戶／系統中止
+                        if (typeof adapter.checkBubbleAborted === 'function') {
+                            const abortReason = adapter.checkBubbleAborted(latestBubble, curBubbles);
+                            if (abortReason) {
+                                pauseWithError(
+                                    '偵測到 AI 回覆已被停止，未完成本回合（' +
+                                        abortReason +
+                                        '｜sent=true）。請確認是否重送或改按「⏭ 手動下一包」推進！',
+                                    idx,
+                                    true
+                                );
+                                return;
+                            }
+                        }
+
+
+                        // 靜默時鐘（僅追蹤正文長度，不被思考區跳表干擾）
                         const curTextLen = adapter.getBubbleText(latestBubble).length;
                         if (curTextLen !== lastObservedLen) {
                             lastObservedLen = curTextLen;
-                            lastChangeAt = Date.now();
+                            lastTextChangeAt = Date.now();
                         }
-                        const silenceElapsed = Date.now() - lastChangeAt;
+                        const silenceElapsed = Date.now() - lastTextChangeAt;
                         if (adapter.checkBubbleComplete(latestBubble, curBubbles, silenceElapsed)) {
                             finished = true;
                             break;
                         }
+
+
+                        // DS-03：活動軟展延（僅當 hardDeadline > softDeadline）
+                        if (hasExtension) {
+                            const curActivitySig =
+                                typeof adapter.getBubbleActivitySig === 'function'
+                                    ? adapter.getBubbleActivitySig(latestBubble, curBubbles)
+                                    : String(curTextLen);
+                            const activityChanged = curActivitySig !== lastActivitySig;
+                            if (activityChanged) {
+                                lastActivitySig = curActivitySig;
+                            }
+                            const liveTa = adapter.getTextarea();
+                            const liveSend = adapter.getSendButton(liveTa);
+                            const generatingNow = adapter.isGenerating(liveSend);
+                            if (
+                                (activityChanged || generatingNow) &&
+                                softDeadline - Date.now() < SOFT_EXTEND_STEP_MS
+                            ) {
+                                softDeadline = Math.min(
+                                    hardDeadline,
+                                    Math.max(softDeadline, Date.now() + SOFT_EXTEND_STEP_MS)
+                                );
+                            }
+                        }
+                    } else if (hasExtension) {
+                        const liveTa = adapter.getTextarea();
+                        const liveSend = adapter.getSendButton(liveTa);
+                        if (
+                            adapter.isGenerating(liveSend) &&
+                            softDeadline - Date.now() < SOFT_EXTEND_STEP_MS
+                        ) {
+                            softDeadline = Math.min(
+                                hardDeadline,
+                                Math.max(softDeadline, Date.now() + SOFT_EXTEND_STEP_MS)
+                            );
+                        }
                     }
 
 
+                    const elapsedSec = Math.round((Date.now() - lock2Start) / 1000);
+                    const curCapSec = Math.round((softDeadline - lock2Start) / 1000);
+                    const timeDesc =
+                        hasExtension && curCapSec > baseWatchSec
+                            ? elapsedSec + 's / ' + curCapSec + 's，上限 ' + hardSec + 's'
+                            : elapsedSec + 's / ' + curCapSec + 's';
                     setStatus(
-                        '👀 [' + k + '/' + total + '] 等待 AI 回覆完成…（' + elapsedSec + 's / ' + maxWatchSec + 's）',
+                        '👀 [' + k + '/' + total + '] 等待 AI 回覆完成…（' + timeDesc + '）',
                         'normal'
                     );
                 }
 
 
-                // 步驟 12：逾時轉 PAUSED 紅警；通過標記 ✅
+                // 步驟 12：逾時轉 PAUSED 紅警（DS-02 完整診斷＋防誤重送）；通過標記 ✅
                 if (!finished) {
-                    pauseWithError('鎖二看門狗逾時（' + maxWatchSec + 's）：AI 回覆完成判定未通過', idx);
+                    const finalCurBubbles = adapter.getAiBubbles();
+                    const finalElapsedSec = Math.round((Date.now() - lock2Start) / 1000);
+                    const finalSilenceSec =
+                        lastObservedLen >= 0
+                            ? Math.round((Date.now() - lastTextChangeAt) / 1000)
+                            : 0;
+                    const finalLatestBubble =
+                        finalCurBubbles.length > 0
+                            ? finalCurBubbles[finalCurBubbles.length - 1]
+                            : null;
+                    const finalDiag =
+                        sawNewBubble &&
+                        finalLatestBubble &&
+                        typeof adapter.getBubbleCompleteDiag === 'function'
+                            ? adapter.getBubbleCompleteDiag(
+                                  finalLatestBubble,
+                                  finalCurBubbles,
+                                  Date.now() - lastTextChangeAt
+                              )
+                            : 'noNewBubble';
+                    pauseWithError(
+                        '鎖二看門狗逾時（' +
+                            finalElapsedSec +
+                            's/' +
+                            hardSec +
+                            's｜ai:' +
+                            prevAiCount +
+                            '→' +
+                            finalCurBubbles.length +
+                            '｜newNode:' +
+                            sawNewBubble +
+                            '｜len:' +
+                            lastObservedLen +
+                            '｜silence:' +
+                            finalSilenceSec +
+                            's｜' +
+                            finalDiag +
+                            '｜sent=true）。若 AI 已回覆完畢，請按「⏭ 手動下一包」推進，勿按「▶ 繼續」以免重複送出！',
+                        idx,
+                        true
+                    );
                     return;
                 }
 
@@ -4018,12 +4506,29 @@
 
         btnDefaultSet.addEventListener('click', function () {
             if (isBusy()) return;
+            const prevAutoSlice = config.autoSliceEnabled;
             const prevLines = config.linesPerChunk;
             const prevPrefixEnabled = config.extractQaPrefixEnabled;
             const prevPrefixSplitKB = config.qaPrefixSplitKB;
             const prevPrefixTarget = config.qaPrefixTarget;
+            const hadItems = queue.length > 0 || sourceFile !== null;
+
+
             config = saveConfig(Object.assign({}, DEFAULT_CONFIG));
             syncSettingsFormFromConfig();
+
+
+            // QA-01：autoSliceEnabled 由手動切換回自動切片時清空異質佇列
+            if (config.autoSliceEnabled !== prevAutoSlice && hadItems) {
+                clearQueue(true);
+                setStatus(
+                    '已恢復所有預設設定值，並因切換模式清空前一模式佇列，請重新載入檔案。',
+                    'warn'
+                );
+                return;
+            }
+
+
             setStatus('已恢復所有預設設定值。', 'ok');
             if (
                 (config.linesPerChunk !== prevLines ||
@@ -4234,6 +4739,31 @@
         // 狀態機控制按鈕
         btnStart.addEventListener('click', function () {
             if (isBusy() || isScanning || queue.length === 0) return;
+
+
+            // DS-02 誤重送硬護欄：PAUSED 且當前項已送出過（非末包前確認）
+            if (
+                machineState === STATE.PAUSED &&
+                !pausedAtFinalConfirm &&
+                queue[currentIndex] &&
+                queue[currentIndex].sent === true
+            ) {
+                const curIdx1 = currentIndex + 1;
+                const totalCnt = queue.length;
+                const curName = queue[currentIndex].name;
+                const confirmedResend = window.confirm(
+                    '目前第 [' +
+                        curIdx1 +
+                        '/' +
+                        totalCnt +
+                        '] 包（' +
+                        curName +
+                        '）先前已點擊送出過；繼續執行將會重複送出！若 AI 已收到或回覆完成，請按「取消」並改按「⏭ 手動下一包」推進。確定要強制重送嗎？'
+                );
+                if (!confirmedResend) return;
+            }
+
+
             if (completedAll || currentIndex >= queue.length) {
                 currentIndex = 0;
                 completedAll = false;
