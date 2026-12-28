@@ -5767,4 +5767,3 @@ ${targetGistUrl}
   document.addEventListener('turbo:load', init);
   document.addEventListener('pjax:end', init);
 })();
-
